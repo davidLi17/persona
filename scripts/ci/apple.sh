@@ -177,6 +177,11 @@ if [ "$LANE" = vision ]; then
     "${TEST_SIGNING[@]}" build 2>&1 | tee "$OUTPUT/vision-build.log"
   app="$OUTPUT/vision/Build/Products/Debug-xrsimulator/Persona.app"
   ci_run 'No CallKit in the visionOS build' 300 python3 "$CI_ROOT/scripts/release/check_no_callkit.py" "$app"
+  if [ "${PERSONA_TEST_VISION_PAIRING:-0}" = 1 ]; then
+    source "$CI_ROOT/scripts/ci/vision_pairing.sh"
+    vision_pairing
+    exit 0
+  fi
   SIM_STARTED=1
   ci_run 'Create owned Vision Pro simulator' 120 xcrun simctl create "$SIM_NAME" \
     "$vision_device" "$vision_runtime" | tee "$OUTPUT/vision-simulator.log"

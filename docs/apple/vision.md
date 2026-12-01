@@ -58,6 +58,17 @@ nonempty `vision-demo.png`, and check that the app is still running after captur
 window; the script does not compare it to a reference. The lane removes only its own simulator. It uses ad hoc simulator
 signing and does not verify a real Hub connection, developer or distribution signing, or physical Vision Pro behavior.
 
+### Pairing and reconnection
+
+On Vision Pro, choose **Paste Pairing Link** on the welcome screen, paste the link from your Hub,
+then select **Continue** and confirm the Hub address. **Other ways** accepts the address and code separately.
+
+Run `PERSONA_TEST_VISION_PAIRING=1 scripts/ci/apple.sh vision` for the pairing UI tests. For a locally
+installed 27.2 runtime, add `PERSONA_VISION_RUNTIME_VERSION=27.2`. Each appearance gets its own simulator
+and loopback test Hub. The test accepts the link, waits for a new authenticated connection after a Hub
+restart, and cold-launches the app to verify it reuses its saved pairing. The output directory holds
+the light and dark result bundles and exported screenshots in `pairing-Light/` and `pairing-Dark/`.
+
 ```bash
 eval "$(python3 scripts/persona_config.py env)"
 python3 scripts/persona_config.py xcconfig

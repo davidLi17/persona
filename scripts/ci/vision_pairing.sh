@@ -1,0 +1,49 @@
+#!/bin/bash
+
+vision_pairing_case() (
+  set -euo pipefail
+  local appearance="$1" mock_pid='' device_id='' address='' evidence
+  evidence="$OUTPUT/pairing-$appearance"
+  mkdir "$evidence"
+  local name="$SIM_NAME Pairing $appearance"
+  release_case() {
+    if [ -n "$mock_pid" ]; then
+      kill "$mock_pid" 2>/dev/null || true
+      wait "$mock_pid" || true
+    fi
+    cleanup_device "$device_id" "$name" 1
+  }
+  trap release_case EXIT
+  ci_run "Create $appearance pairing simulator" 120 xcrun simctl create "$name" "$vision_device" "$vision_runtime" > "$evidence/device.log"
+  device_id=$(simulator_udid "$evidence/device.log")
+  ci_run 'Boot pairing simulator' 120 xcrun simctl boot "$device_id"
+  ci_run 'Wait for pairing simulator' 600 xcrun simctl bootstatus "$device_id" -b
+  local pair_code="jp_vision_pairing_$appearance"
+  PORT=0 MOCK_PAIR_TOKEN="$pair_code" MOCK_PAIR_GRACE=2 MOCK_RESTART=1 python3 -B -u "$SOURCE/scripts/mock/mock_hub.py" > "$evidence/hub.log" 2>&1 &
+  mock_pid=$!
+  for ((attempt=0; attempt<120; attempt++)); do
+    kill -0 "$mock_pid" || return 1
+    address=$(sed -nE 's/^mock hub on (127\.0\.0\.1:[0-9]+)$/http:\/\/\1/p' "$evidence/hub.log")
+    [ -z "$address" ] || break
+    sleep 0.5
+  done
+  [ -n "$address" ] || { echo 'pairing fixture did not publish its address' >&2; return 1; }
+  TEST_RUNNER_PERSONA_MOCK_HUB="$address" TEST_RUNNER_PERSONA_PAIR_CODE="$pair_code" \
+    ci_run "Test $appearance pairing and reconnection" 1200 "${pairing_xcode[@]}" \
+      -destination "id=$device_id" -parallel-testing-enabled NO \
+      "-only-testing:PersonaVisionUITests/PairingReconnectTests/test${appearance}PairAndReconnect" \
+      -resultBundlePath "$evidence/tests.xcresult" test-without-building
+  ci_run 'Verify pairing test executed' 120 python3 "$CI_ROOT/scripts/ci/apple_result.py" \
+    "$evidence/tests.xcresult" PairingReconnectTests
+  ci_run 'Export pairing screenshots' 120 xcrun xcresulttool export attachments \
+    --path "$evidence/tests.xcresult" --output-path "$evidence/attachments"
+)
+
+vision_pairing() {
+  local pairing_xcode=("${XCODE[@]}" -scheme PersonaVision -derivedDataPath "$OUTPUT/vision"
+    -disableAutomaticPackageResolution "${TEST_SIGNING[@]}")
+  ci_run 'Build Vision Pro pairing tests' 1200 "${pairing_xcode[@]}" \
+    -destination 'generic/platform=visionOS Simulator' ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES build-for-testing
+  vision_pairing_case Light
+  vision_pairing_case Dark
+}
