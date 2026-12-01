@@ -341,6 +341,9 @@ func (d *DB) migrate(ctx context.Context) error {
 	return d.migrateFrom(ctx, migrations)
 }
 
+// ErrUnsupportedGeneration means this build cannot write the track's data generation.
+var ErrUnsupportedGeneration = errors.New("unsupported database data generation")
+
 // renumbered are migrations a database may have recorded under the number they had before a merge gave them another
 // one (two lines of work picked the same number). Such a record would make migrate skip the migration that has the old
 // number now, and run the renumbered one again; so it is moved to the new number first, or dropped when the new number
@@ -398,23 +401,30 @@ func (d *DB) migrateFrom(ctx context.Context, fsys fs.FS) error {
 	if err := splitSchemaMigrations(ctx, conn); err != nil {
 		return err
 	}
-	recs, err := readSchemaRecords(ctx, conn)
+	ledger, err := readSchemaRecords(ctx, conn, true)
 	if err != nil {
 		return err
 	}
+	for _, part := range parts {
+		track := MigrationTrack{part}
+		gen := ledger.Generation(track)
+		if !CurrentCompatibility(track).Write.includes(gen) {
+			return fmt.Errorf("%w: %s generation %d", ErrUnsupportedGeneration, track, gen)
+		}
+	}
 	for _, r := range renumbered {
-		if !recs.named(r.from) {
+		if !ledger.records.named(r.from) {
 			continue // renumberMigration would change no row
 		}
 		if err := renumberMigration(ctx, conn, r.from, r.to); err != nil {
 			return fmt.Errorf("renumber migration %s: %w", r.from, err)
 		}
-		if recs, err = readSchemaRecords(ctx, conn); err != nil {
+		if ledger, err = readSchemaRecords(ctx, conn, true); err != nil {
 			return err
 		}
 	}
 	for _, part := range parts {
-		if err := migrateSet(ctx, conn, fsys, part, plan[part], recs); err != nil {
+		if err := migrateSet(ctx, conn, fsys, part, plan[part], ledger.records); err != nil {
 			return err
 		}
 	}
@@ -471,21 +481,6 @@ type schemaRecord struct {
 
 // schemaRecords are schema_migrations' rows by version.
 type schemaRecords map[int64][]schemaRecord
-
-func readSchemaRecords(ctx context.Context, conn *pgxpool.Conn) (schemaRecords, error) {
-	rows, err := conn.Query(ctx, `SELECT version, name, part FROM schema_migrations`)
-	if err != nil {
-		return nil, err
-	}
-	recs := schemaRecords{}
-	var version int64
-	var r schemaRecord
-	_, err = pgx.ForEachRow(rows, []any{&version, &r.name, &r.part}, func() error {
-		recs[version] = append(recs[version], r)
-		return nil
-	})
-	return recs, err
-}
 
 // named says whether a row records the file name.
 func (recs schemaRecords) named(name string) bool {
