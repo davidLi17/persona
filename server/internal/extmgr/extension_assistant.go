@@ -75,14 +75,16 @@ func (ps *extensions) extensionSkills(platform string) []ExtensionSkill {
 				if s, ok := withPrograms[dir]; ok {
 					// The 8 MB are counted as this platform's computer gets the skill: its own builds only.
 					// A skill not sent does not count against the others.
+					// Logged once per (skill, platform) while it lasts: the assistant asks with every refresh.
+					key := "programs/" + p.Record.ID + "/" + dir + "/" + platform
 					b, ok, err := ps.programSkill(p, s, platform)
 					switch {
-					// Logged once per (skill, platform) while it lasts: the assistant asks with every refresh.
 					case !ok:
-						ps.dataLog("programs/"+p.Record.ID+"/"+dir+"/"+platform, fmt.Sprintf("plugin %s: skill %s: not sent, no build of its programs for %q", p.Record.ID, dir, platform))
+						ps.dataLog(key, fmt.Sprintf("plugin %s: skill %s: not sent, no build of its programs for %q", p.Record.ID, dir, platform))
 					case err != nil || total+b.size > extensionSkillMost:
-						ps.dataLog("programs/"+p.Record.ID+"/"+dir+"/"+platform, fmt.Sprintf("plugin %s: skill %s: not sent (%v, %d bytes for %s)", p.Record.ID, dir, err, total+b.size, platform))
+						ps.dataLog(key, fmt.Sprintf("plugin %s: skill %s: not sent (%v, %d bytes for %s)", p.Record.ID, dir, err, total+b.size, platform))
 					default:
+						ps.dataLogged.Delete(key)
 						total += b.size
 						add(ExtensionSkill{Name: filepath.Base(root), Extension: p.Record.ID, Digest: b.digest,
 							Programs: slices.Sorted(maps.Keys(s.Programs)), programFiles: ps.programFilesLoader(p, s, platform, b.digest)})

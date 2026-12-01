@@ -144,15 +144,17 @@ func (ps *extensions) programSkill(p *extension.Extension, s extension.SkillItem
 // nil and logged when they cannot be read or the package changed since (their digest then is not the one listed).
 func (ps *extensions) programFilesLoader(p *extension.Extension, s extension.SkillItem, platform, digest string) func() map[string][]byte {
 	return func() map[string][]byte {
+		key := "programs/" + p.Record.ID + "/" + s.Dir + "/" + platform + "/files"
 		files, _, ok, err := programSkillFiles(p, s, platform)
 		if !ok || err != nil {
-			ps.logf("plugin %s: skill %s: files not sent (%v)", p.Record.ID, s.ID, err)
+			ps.dataLog(key, fmt.Sprintf("plugin %s: skill %s: files not sent (%v)", p.Record.ID, s.ID, err))
 			return nil
 		}
 		if d := assistantskills.SkillDigest(files); d != digest {
-			ps.logf("plugin %s: skill %s: changed while being sent (%s, now %s)", p.Record.ID, s.ID, digest, d)
+			ps.dataLog(key, fmt.Sprintf("plugin %s: skill %s: changed while being sent (%s, now %s)", p.Record.ID, s.ID, digest, d))
 			return nil
 		}
+		ps.dataLogged.Delete(key)
 		return files
 	}
 }
