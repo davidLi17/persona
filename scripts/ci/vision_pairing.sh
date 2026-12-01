@@ -25,6 +25,7 @@ vision_pairing_case() (
   python3 "$CI_ROOT/scripts/ci/vision_pairing_capture.py" "$device_id" "$evidence" > "$evidence/capture.log" 2>&1 &
   capture_pid=$!
   local pair_code="jp_vision_pairing_$appearance"
+  : > "$evidence/hub.log"
   PORT=0 MOCK_PAIR_TOKEN="$pair_code" MOCK_PAIR_GRACE=2 MOCK_RESTART=1 python3 -B -u "$SOURCE/scripts/mock/mock_hub.py" > "$evidence/hub.log" 2>&1 &
   mock_pid=$!
   for ((attempt=0; attempt<120; attempt++)); do
