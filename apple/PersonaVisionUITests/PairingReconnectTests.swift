@@ -44,7 +44,7 @@ final class PairingReconnectTests: XCTestCase {
         XCTAssertTrue(approve.wait(for: \.isHittable, toEqual: true, timeout: 10))
         let beforeApproval = try await mock.status(token: "jd_mock_1")
         XCTAssertEqual(beforeApproval, 401, "The exchange must wait for Connect")
-        capture(app, "\(appearance)-pairing")
+        try await capture("pairing", appearance)
         approve.tap()
 
         // The mock accepts its temporary token until the first exchange plus its grace period.
@@ -58,7 +58,7 @@ final class PairingReconnectTests: XCTestCase {
             try await mock.clients().contains(where: \.ready)
         }
         try await verifyPaired(app)
-        capture(app, "\(appearance)-paired")
+        try await capture("paired", appearance)
 
         let beforeRestart = Set(try await mock.clients().map(\.id))
         let restarted = try await mock.restartState(gapMilliseconds: 1500)
@@ -67,7 +67,7 @@ final class PairingReconnectTests: XCTestCase {
             try await mock.clients().contains { $0.ready && !beforeRestart.contains($0.id) }
         }
         try await verifyPaired(app)
-        capture(app, "\(appearance)-restart-reconnected")
+        try await capture("restart-reconnected", appearance)
 
         app.terminate()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
@@ -83,7 +83,7 @@ final class PairingReconnectTests: XCTestCase {
         // mock_hub.py numbers every issued token sequentially for the lifetime of this process.
         let secondCredential = try await mock.status(token: "jd_mock_2")
         XCTAssertEqual(secondCredential, 401, "A second exchange issued another credential")
-        capture(app, "\(appearance)-cold-reconnected")
+        try await capture("cold-reconnected", appearance)
     }
 
     @MainActor private func verifyPaired(_ app: XCUIApplication) async throws {
@@ -96,11 +96,16 @@ final class PairingReconnectTests: XCTestCase {
         }
     }
 
-    @MainActor private func capture(_ app: XCUIApplication, _ name: String) {
-        let png = app.screenshot().pngRepresentation
-        XCTAssertFalse(png.isEmpty, "Missing screenshot \(name)")
+    @MainActor private func capture(_ phase: String, _ appearance: String) async throws {
+        let port = try XCTUnwrap(ProcessInfo.processInfo.environment["PERSONA_CAPTURE_PORT"].flatMap(Int.init))
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/\(phase)"))
+        var request = URLRequest(url: url, timeoutInterval: 130)
+        request.httpMethod = "POST"
+        let (png, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertTrue(png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
         let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
-        attachment.name = name
+        attachment.name = "\(appearance)-\(phase)"
         attachment.lifetime = .keepAlways
         add(attachment)
     }
