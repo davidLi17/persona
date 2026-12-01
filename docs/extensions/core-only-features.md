@@ -241,5 +241,3 @@ Each of these needs a Core change today; none is worked around by the sample (#1
 4. **Have Core show your own stored data while you are off** (above).
 5. **`personad extension test` for a program that always serves HTTP**: the command starts the program without a
    socket and the Go SDK then stops. Serve HTTP only when `ext.Env().Socket` is set, as the sample does.
-6. **The bounded `storage.*` store from Go**: only the TypeScript SDK has its client; a Go extension keeps a file in
-   its data directory.
