@@ -1,0 +1,438 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/wireids"
+)
+
+// Durable log of notify_user and scheduled-task push records persisted in manager Postgres settings
+// (`assistant.notifications`). Bounded by count and age so clients can display a unified timeline
+// even when push grading is off or a scheduled task's conversation is not listed in sidebar Recent.
+
+const (
+	notificationsKey          = "assistant.notifications"
+	maxNotificationRecords    = 200
+	defaultNotificationLimit  = 100
+	maxNotificationAge        = 30 * 24 * time.Hour
+	maxNotificationTitleRunes = 160
+	maxNotificationBodyRunes  = 600
+	runNotificationPrefix     = "run:"
+	runNotificationDedupSpan  = 10 * time.Minute
+)
+
+type persistedNotifications struct {
+	Items     []assistantwire.NotificationRecord `json:"items"`
+	AckedRuns map[string]time.Time               `json:"acked_runs,omitempty"`
+}
+
+type notificationBook struct {
+	mu        sync.Mutex
+	loaded    bool
+	items     []assistantwire.NotificationRecord
+	ackedRuns map[string]time.Time
+}
+
+type notificationEntry struct {
+	id                string
+	kind              assistantwire.NotificationKind
+	source            string
+	title             string
+	body              string
+	at                time.Time
+	machineID         string
+	sessionID         string
+	conversationTitle string
+	todoID            string
+	taskID            string
+	taskTitle         string
+	runID             string
+	runStatus         string
+	space             string
+	held              bool
+	heldReason        string
+}
+
+func (s *Service) notificationRoutes() {
+	s.handle("GET /api/v1/assistant/notifications", s.listNotifications)
+	s.handle("POST /api/v1/assistant/notifications/{id}/ack", s.ackNotification)
+}
+
+// loadNotificationsLocked reads persisted notifications from Postgres once per process (retrying after a failed read).
+func (s *Service) loadNotificationsLocked(ctx context.Context) error {
+	if s.notifs.loaded {
+		return nil
+	}
+	if s.store() == nil {
+		s.notifs.loaded = true
+		return nil
+	}
+	var saved persistedNotifications
+	found, err := s.store().Setting(ctx, notificationsKey, &saved)
+	if err != nil {
+		return err
+	}
+	if found {
+		s.notifs.items = saved.Items
+		if len(saved.AckedRuns) > 0 {
+			s.notifs.ackedRuns = saved.AckedRuns
+		}
+	}
+	s.notifs.loaded = true
+	return nil
+}
+
+// saveNotificationsLocked prunes stale entries and persists the bounded notification book.
+func (s *Service) saveNotificationsLocked(ctx context.Context, now time.Time) error {
+	cutoff := now.Add(-maxNotificationAge)
+	s.notifs.items = slices.DeleteFunc(s.notifs.items, func(it assistantwire.NotificationRecord) bool {
+		return !it.At.IsZero() && it.At.Before(cutoff)
+	})
+	if len(s.notifs.items) > maxNotificationRecords {
+		s.notifs.items = append([]assistantwire.NotificationRecord(nil), s.notifs.items[len(s.notifs.items)-maxNotificationRecords:]...)
+	}
+	for id, at := range s.notifs.ackedRuns {
+		if at.Before(cutoff) {
+			delete(s.notifs.ackedRuns, id)
+		}
+	}
+	if s.store() == nil {
+		return nil
+	}
+	return s.store().PutSetting(ctx, notificationsKey, persistedNotifications{
+		Items:     s.notifs.items,
+		AckedRuns: s.notifs.ackedRuns,
+	})
+}
+
+// scheduledTaskForSession returns the scheduled task (id, title) whose own conversation is session, if any.
+func (s *Service) scheduledTaskForSession(ctx context.Context, machine, session string) (id, title string, ok bool) {
+	if session == "" {
+		return "", "", false
+	}
+	sc, err := s.lockedSchedule(ctx)
+	if err != nil {
+		return "", "", false
+	}
+	defer sc.mu.Unlock()
+	l := s.lang(ctx)
+	for _, t := range sc.tasks {
+		if t.RunSessionID == session && (machine == "" || t.RunMachineID == "" || t.RunMachineID == machine) {
+			return t.ID, t.labelIn(l), true
+		}
+	}
+	return "", "", false
+}
+
+// recordNotification appends a notify_user or scheduled-task push record to the durable log and broadcasts an update.
+func (s *Service) recordNotification(ctx context.Context, in notificationEntry) {
+	title := clip(strings.TrimSpace(in.title), maxNotificationTitleRunes)
+	body := clip(strings.TrimSpace(in.body), maxNotificationBodyRunes)
+	if title == "" && body == "" {
+		return
+	}
+	id := in.id
+	if id == "" {
+		id = "ntf_" + randomHex(8)
+	}
+	at := in.at.UTC()
+	if in.at.IsZero() {
+		at = time.Now().UTC()
+	}
+	todoID := in.todoID
+	if todoID == "" && in.machineID != "" && in.sessionID != "" {
+		if t, ok := s.todoOfSession(ctx, in.machineID, in.sessionID); ok {
+			todoID = t.ID
+		}
+	}
+	taskID, taskTitle := in.taskID, in.taskTitle
+	if taskID == "" && in.sessionID != "" {
+		if tid, title, ok := s.scheduledTaskForSession(ctx, in.machineID, in.sessionID); ok {
+			taskID = tid
+			if taskTitle == "" {
+				taskTitle = title
+			}
+		}
+	}
+	convTitle := in.conversationTitle
+	if convTitle == "" && in.machineID != "" && in.sessionID != "" {
+		if c, ok := s.session(ctx, in.machineID, in.sessionID); ok && strings.TrimSpace(c.Title) != "" {
+			convTitle = clip(strings.TrimSpace(c.Title), maxNotificationTitleRunes)
+		}
+	}
+
+	rec := assistantwire.NotificationRecord{
+		ID:                assistantwire.NotificationID(id),
+		Kind:              in.kind,
+		Source:            in.source,
+		Title:             title,
+		Body:              body,
+		At:                at,
+		MachineID:         wireids.MachineID(in.machineID),
+		SessionID:         wireids.SessionID(in.sessionID),
+		ConversationTitle: convTitle,
+		TodoID:            wireids.TodoID(todoID),
+		TaskID:            assistantwire.ScheduledTaskID(taskID),
+		TaskTitle:         clip(strings.TrimSpace(taskTitle), maxNotificationTitleRunes),
+		RunID:             assistantwire.ScheduleRunID(in.runID),
+		RunStatus:         in.runStatus,
+		Space:             in.space,
+		Held:              in.held,
+		HeldReason:        in.heldReason,
+	}
+
+	s.notifs.mu.Lock()
+	_ = s.loadNotificationsLocked(ctx)
+	if idx := slices.IndexFunc(s.notifs.items, func(x assistantwire.NotificationRecord) bool { return x.ID == rec.ID }); idx >= 0 {
+		if rec.AckedAt == nil && s.notifs.items[idx].AckedAt != nil {
+			rec.AckedAt = s.notifs.items[idx].AckedAt
+		}
+		s.notifs.items[idx] = rec
+	} else {
+		s.notifs.items = append(s.notifs.items, rec)
+	}
+	if err := s.saveNotificationsLocked(ctx, rec.At); err != nil {
+		s.logf("assistant: save notifications: %v", err)
+	}
+	s.notifs.mu.Unlock()
+	s.broadcastEvent(ctx, map[string]any{"type": assistantwire.EventNotificationsChanged})
+}
+
+func notificationCoversRun(items []assistantwire.NotificationRecord, run ScheduleRun) bool {
+	for _, it := range items {
+		if run.ID != "" && string(it.RunID) == run.ID {
+			return true
+		}
+		if run.SessionID != "" && string(it.SessionID) == run.SessionID && !run.At.IsZero() && !it.At.IsZero() {
+			diff := it.At.Sub(run.At)
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff <= runNotificationDedupSpan {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func runToNotification(run ScheduleRun, acked map[string]time.Time) assistantwire.NotificationRecord {
+	var ackedAt *time.Time
+	if at, ok := acked[run.ID]; ok && !at.IsZero() {
+		t := at.UTC()
+		ackedAt = &t
+	}
+	return assistantwire.NotificationRecord{
+		ID:        assistantwire.NotificationID(runNotificationPrefix + run.ID),
+		Kind:      assistantwire.NotificationKindRoutinePush,
+		Source:    "schedule_run",
+		Title:     clip(strings.TrimSpace(run.Title), maxNotificationTitleRunes),
+		Body:      clip(strings.TrimSpace(run.Error), maxNotificationBodyRunes),
+		At:        run.At.UTC(),
+		MachineID: wireids.MachineID(run.MachineID),
+		SessionID: wireids.SessionID(run.SessionID),
+		TaskID:    assistantwire.ScheduledTaskID(run.RefID),
+		TaskTitle: clip(strings.TrimSpace(run.Title), maxNotificationTitleRunes),
+		RunID:     assistantwire.ScheduleRunID(run.ID),
+		RunStatus: run.Status,
+		AckedAt:   ackedAt,
+	}
+}
+
+func (s *Service) listNotifications(w http.ResponseWriter, r *http.Request) {
+	if !userOnly(w, r) {
+		return
+	}
+	limit := defaultNotificationLimit
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			apierr.Write(w, http.StatusBadRequest, errors.New("limit must be a positive integer"))
+			return
+		}
+		limit = min(n, maxNotificationRecords)
+	}
+
+	ctx := r.Context()
+	s.notifs.mu.Lock()
+	if err := s.loadNotificationsLocked(ctx); err != nil {
+		s.notifs.mu.Unlock()
+		apierr.Write(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	recorded := append([]assistantwire.NotificationRecord(nil), s.notifs.items...)
+	ackedRuns := make(map[string]time.Time, len(s.notifs.ackedRuns))
+	for k, v := range s.notifs.ackedRuns {
+		ackedRuns[k] = v
+	}
+	s.notifs.mu.Unlock()
+
+	// Merge recent scheduled runs that have no dedicated notification record yet (e.g., historical runs or
+	// runs mirrored directly to a channel), skipping owner/condition skips, ended markers, and dashboard routines.
+	var runEntries []assistantwire.NotificationRecord
+	if sc, err := s.lockedSchedule(ctx); err == nil {
+		pageTasks := make(map[string]bool)
+		for _, t := range sc.tasks {
+			if t.PageID != "" {
+				pageTasks[t.ID] = true
+			}
+		}
+		for i := len(sc.runs) - 1; i >= 0; i-- {
+			run := sc.runs[i]
+			if run.ID == "" || run.OwnerSkipped || run.ConditionSkipped || run.Ended || pageTasks[run.RefID] {
+				continue
+			}
+			if run.SessionID == "" && run.Status != runFailed {
+				continue
+			}
+			if notificationCoversRun(recorded, run) {
+				continue
+			}
+			runEntries = append(runEntries, runToNotification(run, ackedRuns))
+		}
+		sc.mu.Unlock()
+	}
+
+	out := make([]assistantwire.NotificationRecord, 0, len(recorded)+len(runEntries))
+	out = append(out, recorded...)
+	out = append(out, runEntries...)
+	for i := range out {
+		if out[i].ConversationTitle == "" && out[i].MachineID != "" && out[i].SessionID != "" {
+			if c, ok := s.session(ctx, string(out[i].MachineID), string(out[i].SessionID)); ok && strings.TrimSpace(c.Title) != "" {
+				out[i].ConversationTitle = clip(strings.TrimSpace(c.Title), maxNotificationTitleRunes)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b assistantwire.NotificationRecord) int {
+		if !a.At.Equal(b.At) {
+			if a.At.After(b.At) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(string(b.ID), string(a.ID))
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	apierr.WriteJSON(w, assistantwire.NotificationsResponse{Notifications: out})
+}
+
+func (s *Service) ackNotification(w http.ResponseWriter, r *http.Request) {
+	if !userOnly(w, r) {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		apierr.Write(w, http.StatusBadRequest, errors.New("notification id is required"))
+		return
+	}
+	handled := true
+	if r.Body != nil {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 1024))
+		if err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		if len(strings.TrimSpace(string(raw))) > 0 {
+			var in assistantwire.NotificationAckRequest
+			if err := json.Unmarshal(raw, &in); err != nil {
+				apierr.Write(w, http.StatusBadRequest, err)
+				return
+			}
+			if in.Handled != nil {
+				handled = *in.Handled
+			}
+		}
+	}
+
+	ctx := r.Context()
+	now := time.Now().UTC()
+
+	if runID, isRun := strings.CutPrefix(id, runNotificationPrefix); isRun {
+		if runID == "" {
+			apierr.Write(w, http.StatusNotFound, errors.New("notification not found"))
+			return
+		}
+		var foundRun ScheduleRun
+		found := false
+		if sc, err := s.lockedSchedule(ctx); err == nil {
+			for i := len(sc.runs) - 1; i >= 0; i-- {
+				if sc.runs[i].ID == runID {
+					foundRun = sc.runs[i]
+					found = true
+					break
+				}
+			}
+			sc.mu.Unlock()
+		}
+		if !found {
+			apierr.Write(w, http.StatusNotFound, errors.New("notification not found"))
+			return
+		}
+		s.notifs.mu.Lock()
+		if err := s.loadNotificationsLocked(ctx); err != nil {
+			s.notifs.mu.Unlock()
+			apierr.Write(w, http.StatusServiceUnavailable, err)
+			return
+		}
+		if s.notifs.ackedRuns == nil {
+			s.notifs.ackedRuns = map[string]time.Time{}
+		}
+		if handled {
+			s.notifs.ackedRuns[runID] = now
+		} else {
+			delete(s.notifs.ackedRuns, runID)
+		}
+		if err := s.saveNotificationsLocked(ctx, now); err != nil {
+			s.notifs.mu.Unlock()
+			apierr.Write(w, http.StatusServiceUnavailable, err)
+			return
+		}
+		rec := runToNotification(foundRun, s.notifs.ackedRuns)
+		s.notifs.mu.Unlock()
+		s.broadcastEvent(ctx, map[string]any{"type": assistantwire.EventNotificationsChanged})
+		apierr.WriteJSON(w, assistantwire.NotificationAckResponse{Notification: rec})
+		return
+	}
+
+	s.notifs.mu.Lock()
+	if err := s.loadNotificationsLocked(ctx); err != nil {
+		s.notifs.mu.Unlock()
+		apierr.Write(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	targetID := assistantwire.NotificationID(id)
+	idx := slices.IndexFunc(s.notifs.items, func(x assistantwire.NotificationRecord) bool { return x.ID == targetID })
+	if idx < 0 {
+		s.notifs.mu.Unlock()
+		apierr.Write(w, http.StatusNotFound, errors.New("notification not found"))
+		return
+	}
+	if handled {
+		t := now
+		s.notifs.items[idx].AckedAt = &t
+	} else {
+		s.notifs.items[idx].AckedAt = nil
+	}
+	rec := s.notifs.items[idx]
+	if err := s.saveNotificationsLocked(ctx, now); err != nil {
+		s.notifs.mu.Unlock()
+		apierr.Write(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	s.notifs.mu.Unlock()
+	s.broadcastEvent(ctx, map[string]any{"type": assistantwire.EventNotificationsChanged})
+	apierr.WriteJSON(w, assistantwire.NotificationAckResponse{Notification: rec})
+}

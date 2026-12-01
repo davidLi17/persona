@@ -389,6 +389,17 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	}
 	s.deliver(Notification{Kind: assistantwire.NotifyDone, DeviceID: machine, Subtitle: place, SessionID: id, Title: head,
 		Body: text, TookMS: took.Milliseconds(), LongMS: long.Milliseconds()})
+	if s.taskSessionRep(machine, id) {
+		s.recordNotification(bg, notificationEntry{
+			kind:      assistantwire.NotificationKindRoutinePush,
+			source:    "routine_done",
+			title:     head,
+			body:      text,
+			machineID: machine,
+			sessionID: id,
+			space:     space,
+		})
+	}
 	// The same finished turn's one Feishu card (#4674); the sender re-checks the pushes switch and the conversations
 	// with their own Feishu path (main, scheduled task, health).
 	go s.feishuAgentDone(machine, sess, head, text, place, redact)
