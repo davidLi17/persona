@@ -10,6 +10,7 @@ data class AgentsDisplaySettings(
     @SerialName("show_botmux") val showBotmux: Boolean,
     val configured: Boolean,
     @SerialName("use_herdr_tab_name") val useHerdrTabName: Boolean? = null,
+    @SerialName("hide_agent_introduced_unread") val hideAgentIntroducedUnread: Boolean? = null,
 )
 
 interface AgentDisplayApi {
@@ -19,6 +20,9 @@ interface AgentDisplayApi {
     /** Persists the hub-wide "Use the herdr tab name as the session name" preference (#13899). */
     suspend fun setUseHerdrTabName(enabled: Boolean): AgentsDisplaySettings =
         throw UnsupportedOperationException("Updating use_herdr_tab_name is unsupported")
+    /** Persists the hub-wide "Quiet Agent-introduced sessions" preference. */
+    suspend fun setHideAgentIntroducedUnread(enabled: Boolean): AgentsDisplaySettings =
+        throw UnsupportedOperationException("Updating hide_agent_introduced_unread is unsupported")
 }
 
 /** Stable pairing identity for the cache; namespace is only the row's identifier in the merged list. */

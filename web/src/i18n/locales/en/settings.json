@@ -215,5 +215,8 @@
   "botmux_owner_source": "You can find it in ~/.botmux/bots.json on the computer running BotMux (ownerUnionId or allowedUsers), or in the Feishu / Lark Open Platform.",
   "sort_by_activity": "Sort Agents by recent activity",
   "sort_by_activity_hint": "Off keeps the stable order. On orders by latest activity, moving only while the pointer is off the sidebar.",
-  "botmux_owner_details": "Message as the bot owner"
+  "botmux_owner_details": "Message as the bot owner",
+  "hide_agent_introduced_unread": "Quiet Agent-introduced sessions",
+  "hide_agent_introduced_unread_hint": "Skip finished notifications and hide sessions introduced by Agents (Codex, Antigravity, Claude, or Persona) from Unread by default. Approvals and questions always stay visible. Syncs across your devices.",
+  "hide_agent_introduced_unread_saving": "Saving Unread noise setting…"
 }

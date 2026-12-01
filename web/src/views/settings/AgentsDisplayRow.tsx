@@ -29,7 +29,10 @@ export function AgentsDisplayRow() {
     {value?.sort_by_activity !== undefined && <Row label={t("settings.sort_by_activity")} hint={t("settings.sort_by_activity_hint")} wrapHint anchor="agents-sort-by-activity">
       <Switch on={value.sort_by_activity} disabled={saving} onChange={(on) => void saveAgentsDisplay({ sort_by_activity: on })} label={t("settings.sort_by_activity")} />
     </Row>}
-    {saving && <SettingsHint><span role="status">{change && "use_herdr_tab_name" in change ? t("settings.herdr_tab_name_saving") : change && "botmux_owner_union_id" in change ? t("settings.botmux_owner_saving") : t("settings.botmux_saving")}</span></SettingsHint>}
+    {value?.hide_agent_introduced_unread !== undefined && <Row label={t("settings.hide_agent_introduced_unread")} hint={t("settings.hide_agent_introduced_unread_hint")} wrapHint anchor="quiet-agent-introduced-unread">
+      <Switch on={value.hide_agent_introduced_unread} disabled={saving} onChange={(on) => void saveAgentsDisplay({ hide_agent_introduced_unread: on })} label={t("settings.hide_agent_introduced_unread")} />
+    </Row>}
+    {saving && <SettingsHint><span role="status">{change && "use_herdr_tab_name" in change ? t("settings.herdr_tab_name_saving") : change && "hide_agent_introduced_unread" in change ? t("settings.hide_agent_introduced_unread_saving") : change && "botmux_owner_union_id" in change ? t("settings.botmux_owner_saving") : t("settings.botmux_saving")}</span></SettingsHint>}
     {error !== undefined && <RowFailed text={errorText(error)} retry={t("app.retry")} onRetry={() => void retryAgentsDisplay()} />}
   </>;
 }

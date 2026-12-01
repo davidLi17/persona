@@ -42,6 +42,8 @@ class HttpHubPreferencesTransport(
         request("PUT", displayPath, """{"show_botmux":false,"only_if_unset":true}"""))
     override suspend fun setUseHerdrTabName(enabled: Boolean) = JsonCodec.decodeFromString<AgentsDisplaySettings>(
         request("PUT", displayPath, """{"use_herdr_tab_name":$enabled}"""))
+    override suspend fun setHideAgentIntroducedUnread(enabled: Boolean) = JsonCodec.decodeFromString<AgentsDisplaySettings>(
+        request("PUT", displayPath, """{"hide_agent_introduced_unread":$enabled}"""))
 
     private companion object { val displayPath = listOf("agents", "display-settings") }
 }

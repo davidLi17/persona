@@ -283,6 +283,9 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 				n.setBackgroundWait(&s) // bgwait.go (#6045, #13744)
 				s.Loop, s.Goal, s.Plan = m.loop, m.goal, m.plan
 				s.Subagents = n.subagents(id)
+				if m.agentIntroduced {
+					s.SetAgentIntroduced(true)
+				}
 			}
 		}
 		if codexPaneHome != "" && pass.homeUnavailable(codexPaneHome) {
@@ -361,6 +364,9 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 				if runtimeRow, preview, ok := n.runtimes.agyPaneRuntimeRow(runtimeID); ok {
 					hasRuntimeRow = true
 					companionPreview = preview
+					if runtimeRow.AgentIntroduced() {
+						s.SetAgentIntroduced(true)
+					}
 					if s.Model == "" {
 						s.Model = runtimeRow.Model
 					}
@@ -446,6 +452,15 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			}
 		case otherAgent(a):
 			s.ReadOnlyReason = otherNoReader(a.Agent)
+		}
+		if !s.AgentIntroduced() && a.ForegroundPID > 0 && (a.Agent == "claude" || a.Agent == "codex" || a.Agent == agyAgent) {
+			ownID := id
+			if a.Agent == agyAgent && agyConversations[id] != "" {
+				ownID = agyConversations[id]
+			}
+			if agentIntroducedByEnv(paneEnvOfPID(a.ForegroundPID), a.Agent, ownID) {
+				s.SetAgentIntroduced(true)
+			}
 		}
 		if n.codexBlocked(id) {
 			markCodexConflict(&s)
@@ -722,6 +737,9 @@ func (n *Node) decorateIn(s *proto.Session, pass *codexListPass) {
 		s.BypassAvailable, _ = n.canBypassKnownIn(nil, s.SessionID, pass) // modes.go claudeCanBypass
 	} else {
 		s.BypassAvailable = n.hooks.canBypass(s.SessionID)
+	}
+	if !s.AgentIntroduced() && s.IsAgentIntroduced() {
+		s.SetAgentIntroduced(true)
 	}
 	n.modeRestartRow(s) // mode_restart.go
 	n.ultracodeRow(s, pass)

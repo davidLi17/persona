@@ -53,4 +53,7 @@
     <string name="settings_use_herdr_tab_name_hint">エージェントが動いているタブの名前を表示します。この設定はデバイス間で同期されます。</string>
     <string name="settings_herdr_tab_name_saving">セッション名の設定を保存中…</string>
     <string name="settings_herdr_tab_name_retry">再試行</string>
+    <string name="settings_hide_agent_introduced_unread">エージェント開始セッションの未読通知を抑える</string>
+    <string name="settings_hide_agent_introduced_unread_hint">エージェント（Codex、Antigravity、Claude、Persona）が開始したセッションの完了通知を省略し、既定で「未読」から非表示にします。承認や質問、エラーはそのまま通知されます。デバイス間で同期されます。</string>
+    <string name="settings_hide_agent_introduced_unread_saving">未読フィルター設定を保存中…</string>
 </resources>
