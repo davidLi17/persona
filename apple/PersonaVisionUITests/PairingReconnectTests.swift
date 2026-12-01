@@ -90,7 +90,8 @@ final class PairingReconnectTests: XCTestCase {
         // RootView can show engine selection, the onboarding checklist, or the visionOS tab ornament.
         try await waitUntil("a paired Persona Vision screen") {
             guard !app.buttons["welcome.pair"].exists, !app.buttons["pair.confirm"].exists else { return false }
-            return app.buttons["engine.save"].exists || app.buttons["checklist.later"].exists
+            return app.staticTexts["Which engine does this computer use?"].exists
+                || app.buttons["engine.save"].exists || app.buttons["checklist.later"].exists
                 || app.buttons["checklist.done"].exists || app.tabBars.firstMatch.exists || app.buttons["Persona"].exists
         }
     }
