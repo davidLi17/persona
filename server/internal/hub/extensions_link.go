@@ -213,7 +213,7 @@ func machineExtrasEqual(a, b map[string]extwire.MachineExtras) bool {
 	for k, x := range a {
 		y, ok := b[k]
 		if !ok || string(x.Computer) != string(y.Computer) || string(x.Browser) != string(y.Browser) || string(x.IPhone) != string(y.IPhone) ||
-			x.ScreenPort != y.ScreenPort {
+			string(x.Desktop) != string(y.Desktop) || x.ScreenPort != y.ScreenPort {
 			return false
 		}
 	}

@@ -55,3 +55,45 @@ func TestLinuxDesktopFromTheManagersReport(t *testing.T) {
 		t.Fatalf("no server (or offline): no VNC, the port shut: %+v", s.Desktop)
 	}
 }
+
+func TestMachineExtrasEqualDesktop(t *testing.T) {
+	mustJSON := func(d proto.Desktop) json.RawMessage {
+		t.Helper()
+		b, err := json.Marshal(d)
+		if err != nil {
+			t.Fatalf("marshal desktop: %v", err)
+		}
+		return b
+	}
+
+	port5900 := map[string]extwire.MachineExtras{
+		"m1": {Desktop: mustJSON(proto.Desktop{VNC: true, Port: 5900, Version: "RFB 003.008", SecurityTypes: []int{2}}), ScreenPort: true},
+	}
+	port5900Same := map[string]extwire.MachineExtras{
+		"m1": {Desktop: mustJSON(proto.Desktop{VNC: true, Port: 5900, Version: "RFB 003.008", SecurityTypes: []int{2}}), ScreenPort: true},
+	}
+	port5901 := map[string]extwire.MachineExtras{
+		"m1": {Desktop: mustJSON(proto.Desktop{VNC: true, Port: 5901, Version: "RFB 003.008", SecurityTypes: []int{2}}), ScreenPort: true},
+	}
+	handshakeChanged := map[string]extwire.MachineExtras{
+		"m1": {Desktop: mustJSON(proto.Desktop{VNC: true, Port: 5900, Version: "RFB 003.008", SecurityTypes: []int{19, 2}}), ScreenPort: true},
+	}
+	nilDesktop := map[string]extwire.MachineExtras{"m1": {Desktop: nil}}
+	emptyDesktop := map[string]extwire.MachineExtras{"m1": {Desktop: json.RawMessage{}}}
+
+	if !machineExtrasEqual(port5900, port5900Same) {
+		t.Fatal("identical Desktop payloads must compare equal")
+	}
+	if !machineExtrasEqual(nilDesktop, emptyDesktop) {
+		t.Fatal("nil and empty Desktop payloads must compare equal")
+	}
+	if machineExtrasEqual(port5900, port5901) {
+		t.Fatal("a Linux VNC port change while VNC stays up must compare unequal so apps receive the new port")
+	}
+	if machineExtrasEqual(port5900, handshakeChanged) {
+		t.Fatal("a Linux VNC handshake change while VNC stays up must compare unequal so apps receive the updated handshake")
+	}
+	if machineExtrasEqual(nilDesktop, port5900) {
+		t.Fatal("Desktop appearing must compare unequal")
+	}
+}
