@@ -98,20 +98,24 @@ func (n *Node) assistantRoots() map[int]string {
 // the hub with: a conversation's, the warm spare's (its MCP server lists the tools as it starts, before a conversation
 // adopts it), and a Codex process's key until its thread exists (the key its MCP server says, resolveAssistantKey).
 func (n *Node) localAssistantRoots() map[int]string {
-	roots := map[int]string{}
+	type root struct {
+		id, start string
+	}
+	found := map[int]root{}
 	add := func(id string, p *assistantProc) {
-		if p == nil || p.cmd == nil || p.cmd.Process == nil {
+		// A process that has exited, or whose Wait has returned, no longer owns its pid: the system may have given it
+		// to another process, which must not speak as this conversation.
+		if p == nil || p.cmd == nil || p.cmd.Process == nil || !p.attributable() {
 			return
 		}
 		if id == "" && p.cx != nil {
 			id = p.cx.key
 		}
 		if id != "" {
-			roots[p.cmd.Process.Pid] = id
+			found[p.cmd.Process.Pid] = root{id, p.pidStart}
 		}
 	}
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	for id, p := range n.procs {
 		add(id, p)
 	}
@@ -120,6 +124,17 @@ func (n *Node) localAssistantRoots() map[int]string {
 	}
 	if n.spare != nil {
 		add(n.spare.id, n.spare)
+	}
+	n.mu.Unlock()
+	roots := make(map[int]string, len(found))
+	for pid, r := range found {
+		// Read outside n.mu (it reads the system's process table). A pid whose start mark has changed since the
+		// process started is another process now; without a mark at start ("" where the system does not tell) the
+		// liveness above is all there is.
+		if r.start != "" && procStartMarkOf(pid) != r.start {
+			continue
+		}
+		roots[pid] = r.id
 	}
 	return roots
 }
@@ -131,6 +146,12 @@ func (n *Node) localAssistantRoots() map[int]string {
 // MCP server is `personad mcp` too), nil for one this node runs itself.
 func (n *Node) mcpSession(c net.Conn, req sockRequest) (string, bool, *runtimeConn) {
 	if !req.Assistant {
+		if bound, ok := n.assistantCaller(c); ok {
+			// A process spawned for an assistant conversation (including an attested origin:inbox worker)
+			// must never strip its session identity or origin by setting assistant=false. Keep assistant=false
+			// (no privilege escalation) while locking session_id to the OS-verified conversation.
+			return n.canonicalAssistantSession(bound), false, nil
+		}
 		return req.SessionID, false, nil
 	}
 	pid, err := peerPID(c)
@@ -170,10 +191,39 @@ func (n *Node) mcpAssistantOf(pid int, err error, parent func(int) (int, error),
 	if id, ok := assistantIn(line, n.localAssistantRoots()); ok {
 		return id, nil, true
 	}
-	if h := n.runtimes.assistantIn(line); h != nil && n.runtimeMayName(h, session) {
-		return session, h, true
+	if h := n.runtimes.assistantIn(line); h != nil {
+		// When the caller descends from a verified runtime assistant worker PID, force-bind to that worker's own
+		// session (ignoring any caller-supplied session_id) just like localAssistantRoots(), closing cross-session
+		// PERSONA_SESSION_ID spoofing from shells spawned inside an origin:inbox or ordinary assistant worker.
+		if workerSession, ok := n.runtimeWorkerInLine(h, line, parent); ok {
+			return workerSession, h, true
+		}
+		if n.runtimeMayName(h, session) {
+			return session, h, true
+		}
 	}
 	return "", nil, false
+}
+
+// runtimeWorkerInLine returns the session of the nearest verified assistant worker of h present in process lineage
+// line, ignoring any self-reported session ID.
+func (n *Node) runtimeWorkerInLine(h *runtimeConn, line []int, parent func(int) (int, error)) (string, bool) {
+	if h == nil || len(line) == 0 {
+		return "", false
+	}
+	roots := map[int]string{}
+	for _, w := range n.runtimes.assistantWorkers() {
+		if w.host != h {
+			continue
+		}
+		if strictDescendant(w.pid, w.runtimePID, parent) && n.runtimeAssistantChat(h, w.session) {
+			roots[w.pid] = w.session
+		}
+	}
+	if len(roots) == 0 {
+		return "", false
+	}
+	return assistantIn(line, roots)
 }
 
 // runtimeWorkerCaller: the process at the other end of c is session's own, when runtime rt reported the worker that
@@ -192,6 +242,43 @@ func (n *Node) runtimeWorkerCaller(c net.Conn, rt *runtimeConn, session string) 
 		return err == nil && slices.Contains(lineage(pid, parentPID), w.pid)
 	}
 	return true
+}
+
+// runtimeCallerImpersonates: the process at the other end of c descends from an assistant worker runtime rt reported
+// (runtime.assistant_pids, verified) for a conversation other than session, and from none of session's own: one
+// conversation's process naming another's session. Without reported workers, without the caller's pid (errNoPeer) or
+// when no reported worker is its ancestor, nothing says it is another conversation's, and the runtime's word stands.
+func (n *Node) runtimeCallerImpersonates(c net.Conn, rt *runtimeConn, session string) bool {
+	if rt == nil {
+		return false
+	}
+	workers := n.runtimes.assistantWorkers()
+	if len(workers) == 0 {
+		return false
+	}
+	pid, err := peerPID(c)
+	if err != nil {
+		return false
+	}
+	return otherAssistantWorker(workers, rt, session, lineage(pid, parentPID), func(worker string) bool {
+		return worker == session || n.canonicalAssistantSession(worker) == n.canonicalAssistantSession(session)
+	})
+}
+
+// otherAssistantWorker: line (a caller and its ancestors) holds a worker of rt's, and every such worker runs a
+// conversation other than session (same tells a worker's session is session's).
+func otherAssistantWorker(workers []runtimeAssistantWorker, rt *runtimeConn, session string, line []int, same func(worker string) bool) bool {
+	other := false
+	for _, w := range workers {
+		if w.host != rt || !slices.Contains(line, w.pid) {
+			continue
+		}
+		if same(w.session) {
+			return false
+		}
+		other = true
+	}
+	return other
 }
 
 // assistantSession: session is the one a process this node runs for the assistant goes to the hub with.
@@ -256,20 +343,43 @@ func (n *Node) mayCall(cwd, tool string) bool {
 // task_plan, the decisions of the Agent's own to-do, …). A call that names no known Agent session gets the assistant's
 // check below, unchanged; no Agent-side exception grants connector access.
 func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.ToolResult {
+	boundAsst, isAsstCaller := n.assistantCaller(c)
 	if slices.Contains(callerTools, req.Name) {
-		session, assistant := n.cliAgentCaller(req), false
-		if assistantwire.IsA2ATool(req.Name) || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || strings.HasPrefix(req.Name, "resource_") {
-			session, assistant = n.a2aCaller(c, req, session)
-			if session == "" {
-				msg := "A2A requires a verified local session"
-				if isOnePasswordReadTool(req.Name) {
-					msg = req.Name + " requires a verified local Persona session"
+		session, assistant := "", false
+		if isAsstCaller {
+			// Check OS-verified assistant lineage before cliAgentCaller so an assistant or origin:inbox
+			// worker can never spoof another pane or Codex thread via request parameters. Non-A2A agent
+			// callerTools (task_plan, todo_decisions, …) stay unrouted here so they hit the assistant
+			// refusal below (#12096) instead of borrowing a forged pane.
+			if assistantwire.IsA2ATool(req.Name) || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || strings.HasPrefix(req.Name, "resource_") {
+				session, assistant = n.a2aCaller(c, req, "")
+				if session == "" {
+					msg := "A2A requires a verified local session"
+					if isOnePasswordReadTool(req.Name) {
+						msg = req.Name + " requires a verified local Persona session"
+					}
+					return proto.ErrorResult(proto.ToolErrorUnavailable, msg, 0)
 				}
-				return proto.ErrorResult(proto.ToolErrorUnavailable, msg, 0)
 			}
-		} else if session == "" && c != nil {
-			if pid, err := peerPID(c); err == nil {
-				session, _ = n.runtimeAgentCaller(lineage(pid, parentPID), "")
+		} else {
+			session = n.cliAgentCaller(req)
+			if assistantwire.IsA2ATool(req.Name) || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || strings.HasPrefix(req.Name, "resource_") {
+				claimed := req.SessionID
+				if claimed == "" && req.CodexThreadID != "" {
+					claimed = session
+				}
+				session, assistant = n.a2aCaller(c, req, claimed)
+				if session == "" {
+					msg := "A2A requires a verified local session"
+					if isOnePasswordReadTool(req.Name) {
+						msg = req.Name + " requires a verified local Persona session"
+					}
+					return proto.ErrorResult(proto.ToolErrorUnavailable, msg, 0)
+				}
+			} else if session == "" && c != nil {
+				if pid, err := peerPID(c); err == nil {
+					session, _ = n.runtimeAgentCaller(lineage(pid, parentPID), "")
+				}
 			}
 		}
 		if session != "" {
@@ -280,6 +390,10 @@ func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.T
 			params := map[string]any{"name": req.Name, "args": req.Args, "session_id": session,
 				"assistant": assistant, "guest": n.guestOf(session) != nil}
 			n.putMCPCallerCwd(c, params, session)
+			n.putSourcePermission(c, params, session, req.Name, req.Args)
+			if origin := n.assistantOrigin(session); origin != "" {
+				params["origin"] = origin
+			}
 			if err := n.peer.Call(ctx, "mcp.call", params, &res); err != nil {
 				return proto.ErrorResult(proto.ToolErrorUnavailable, "Persona hub error: "+err.Error(), 0)
 			}
@@ -290,10 +404,10 @@ func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.T
 			return proto.ErrorResult(proto.ToolErrorUnavailable, "task_spawn is not available: no Agent session is known for this pane or Codex thread", 0)
 		}
 	}
-	session, ok := n.assistantCaller(c)
-	if !ok {
+	if !isAsstCaller {
 		return proto.ErrorResult(proto.ToolErrorUnavailable, "这个命令只能在助手的对话里用：这个进程不是 Persona 为助手起的", 0)
 	}
+	session := boundAsst
 	n.mu.Lock()
 	cwd := ""
 	p := n.procs[session]
@@ -389,6 +503,17 @@ func (n *Node) a2aAgentCallerOf(pid int, parent func(int) (int, error), req sock
 			return id
 		}
 		return ""
+	}
+	// Prefer a verified live Claude process in the caller's lineage over a pane
+	// binding: a pane can be stale after /clear or host a nested Claude process,
+	// and sourcePermission attributes permissions to the nearest live Claude PID.
+	for _, ancestor := range line {
+		if c, ok := n.liveClaudeForPID(ancestor); ok {
+			if (claimed == "" || claimed == c.SessionID) && !n.isAssistantSession(c.SessionID) {
+				return c.SessionID
+			}
+			return ""
+		}
 	}
 	for _, ancestor := range line {
 		if id := n.verifiedPaneAncestor(ancestor, req.Pane, claimed); id != "" {

@@ -307,8 +307,27 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 		if session == "" && !assistant && req.CodexThreadID != "" && slices.Contains(callerTools, req.Name) {
 			sid = n.taskCodexCaller(req.CodexThreadID)
 		}
-		if assistantwire.IsA2ATool(req.Name) || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) {
-			sid, assistant = n.a2aCaller(c, req, sid)
+		a2aScoped := assistantwire.IsA2ATool(req.Name) || req.Name == "secret_store" || isOnePasswordReadTool(req.Name)
+		// A runtime's assistant conversation names its own session: a process of another conversation's worker does
+		// not get to act as this one (todo_create filed under the wrong chat). Check req.SessionID as well because
+		// mcpAssistantOf locks known runtime workers to their own attested session_id.
+		if rt != nil && assistant && !a2aScoped && (n.runtimeCallerImpersonates(c, rt, sid) || (req.SessionID != "" && n.runtimeCallerImpersonates(c, rt, req.SessionID))) {
+			impersonated := sid
+			if req.SessionID != "" && n.runtimeCallerImpersonates(c, rt, req.SessionID) {
+				impersonated = req.SessionID
+			}
+			n.logf("mcp.call %s: the caller is another assistant conversation's process than %s: refused", req.Name, short(impersonated))
+			resp = proto.TextResult("this process belongs to another assistant conversation", true)
+			break
+		}
+		if a2aScoped {
+			// Pass the caller's explicit session claim (not the pane guess from mcpCaller)
+			// so a live Claude process's sessions/<pid>.json wins over a stale pane binding.
+			claimed := session
+			if claimed == "" && !assistant && req.CodexThreadID != "" {
+				claimed = sid
+			}
+			sid, assistant = n.a2aCaller(c, req, claimed)
 			if sid == "" {
 				msg := "A2A requires a verified local session"
 				if isOnePasswordReadTool(req.Name) {
@@ -345,7 +364,10 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			params["visibility_session_id"] = viewSession
 		}
 		n.putMCPCallerCwd(c, params, sid)
-		n.putSourcePermission(c, params, sid, req.Name, req.Args)
+		// Only attach live source_permission when the caller is not making a mismatched session claim.
+		if assistant || req.SessionID == "" || n.canonicalAssistantSession(req.SessionID) == sid {
+			n.putSourcePermission(c, params, sid, req.Name, req.Args)
+		}
 		if origin := n.assistantOrigin(sid); origin != "" {
 			params["origin"] = origin
 		}
