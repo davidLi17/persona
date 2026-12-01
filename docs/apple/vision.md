@@ -69,6 +69,24 @@ and loopback test Hub. The test accepts the link, waits for a new authenticated 
 restart, and cold-launches the app to verify it reuses its saved pairing. The output directory holds
 the light and dark result bundles and exported screenshots in `pairing-Light/` and `pairing-Dark/`.
 
+### Assistant and Agents navigation
+
+From the repository root, run the navigation journey with a locally installed 27.2 runtime and Homebrew rustup:
+
+```bash
+PATH="$(brew --prefix rustup)/bin:$PATH" PERSONA_VISION_RUNTIME_VERSION=27.2 \
+  PERSONA_VISION_JOURNEY=navigation scripts/ci/apple.sh vision
+```
+
+Each appearance starts with a fresh simulator and loopback Hub. The Debug app cold-launches with the
+fixture pairing link and Recently Used grouping. The test opens Main Chat, selects the Agents tab,
+opens the weather-widget session from its list row, and returns through the Persona tab. It checks
+transcript text unique to each chat. In the printed evidence directory, `navigation-Light/` and
+`navigation-Dark/` each contain four full simulator framebuffers, the result bundle and its exported
+attachments. The PNGs are named `assistant-main`, `agents-list`, `agent-chat` and `assistant-returned`.
+
+### Manual demo launch
+
 ```bash
 eval "$(python3 scripts/persona_config.py env)"
 python3 scripts/persona_config.py xcconfig

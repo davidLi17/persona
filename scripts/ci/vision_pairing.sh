@@ -1,11 +1,13 @@
 #!/bin/bash
 
-vision_pairing_case() (
+vision_journey_case() (
   set -euo pipefail
-  local appearance="$1" mock_pid='' capture_pid='' device_id='' address='' evidence
-  evidence="$OUTPUT/pairing-$appearance"
+  local appearance="$1" journey="$2" suite="$3" method="$4" mock_flag="$5"
+  shift 5 # remaining arguments are the allowed (and required) capture phases
+  local mock_pid='' capture_pid='' device_id='' address='' evidence
+  evidence="$OUTPUT/$journey-$appearance"
   mkdir "$evidence"
-  local name="$SIM_NAME Pairing $appearance"
+  local name="$SIM_NAME $journey $appearance"
   release_case() {
     if [ -n "$capture_pid" ]; then
       kill "$capture_pid" 2>/dev/null || true
@@ -18,15 +20,16 @@ vision_pairing_case() (
     cleanup_device "$device_id" "$name" 1
   }
   trap release_case EXIT
-  ci_run "Create $appearance pairing simulator" 120 xcrun simctl create "$name" "$vision_device" "$vision_runtime" > "$evidence/device.log"
+  ci_run "Create $appearance $journey simulator" 120 xcrun simctl create "$name" "$vision_device" "$vision_runtime" > "$evidence/device.log"
   device_id=$(simulator_udid "$evidence/device.log")
-  ci_run 'Boot pairing simulator' 120 xcrun simctl boot "$device_id"
-  ci_run 'Wait for pairing simulator' 600 xcrun simctl bootstatus "$device_id" -b
-  python3 "$CI_ROOT/scripts/ci/vision_pairing_capture.py" "$device_id" "$evidence" > "$evidence/capture.log" 2>&1 &
+  ci_run "Boot $journey simulator" 120 xcrun simctl boot "$device_id"
+  ci_run "Wait for $journey simulator" 600 xcrun simctl bootstatus "$device_id" -b
+  python3 "$CI_ROOT/scripts/ci/vision_pairing_capture.py" "$device_id" "$evidence" "$@" > "$evidence/capture.log" 2>&1 &
   capture_pid=$!
-  local pair_code="jp_vision_pairing_$appearance"
+  local pair_code="jp_vision_${journey}_$appearance"
   : > "$evidence/hub.log"
-  PORT=0 MOCK_PAIR_TOKEN="$pair_code" MOCK_PAIR_GRACE=2 MOCK_RESTART=1 python3 -B -u "$SOURCE/scripts/mock/mock_hub.py" > "$evidence/hub.log" 2>&1 &
+  env ${mock_flag:+"$mock_flag=1"} PORT=0 MOCK_PAIR_TOKEN="$pair_code" MOCK_PAIR_GRACE=2 \
+    python3 -B -u "$SOURCE/scripts/mock/mock_hub.py" > "$evidence/hub.log" 2>&1 &
   mock_pid=$!
   for ((attempt=0; attempt<120; attempt++)); do
     kill -0 "$mock_pid" || return 1
@@ -35,24 +38,44 @@ vision_pairing_case() (
     if [ -n "$address" ] && [ -s "$evidence/capture-port" ]; then break; fi
     sleep 0.5
   done
-  [ -n "$address" ] || { echo 'pairing fixture did not publish its address' >&2; return 1; }
+  [ -n "$address" ] && [ -s "$evidence/capture-port" ] || { echo 'vision fixtures did not publish their ports' >&2; return 1; }
   TEST_RUNNER_PERSONA_CAPTURE_PORT="$(cat "$evidence/capture-port")" \
     TEST_RUNNER_PERSONA_MOCK_HUB="$address" TEST_RUNNER_PERSONA_PAIR_CODE="$pair_code" \
-    ci_run "Test $appearance pairing and reconnection" 1200 "${pairing_xcode[@]}" \
+    ci_run "Test $appearance $journey" 1200 "${journey_xcode[@]}" \
       -destination "id=$device_id" -parallel-testing-enabled NO \
-      "-only-testing:PersonaVisionUITests/PairingReconnectTests/test${appearance}PairAndReconnect" \
+      "-only-testing:PersonaVisionUITests/$suite/test${appearance}$method" \
       -resultBundlePath "$evidence/tests.xcresult" test-without-building
-  ci_run 'Verify pairing test executed' 120 python3 "$CI_ROOT/scripts/ci/apple_result.py" \
-    "$evidence/tests.xcresult" PairingReconnectTests
-  ci_run 'Export pairing screenshots' 120 xcrun xcresulttool export attachments \
+  ci_run "Verify $journey test executed" 120 python3 "$CI_ROOT/scripts/ci/apple_result.py" \
+    "$evidence/tests.xcresult" "$suite"
+  ci_run "Export $journey screenshots" 120 xcrun xcresulttool export attachments \
     --path "$evidence/tests.xcresult" --output-path "$evidence/attachments"
+  for phase in "$@"; do
+    [ -s "$evidence/$phase.png" ] || { echo "Missing $journey framebuffer: $phase" >&2; return 1; }
+  done
 )
 
-vision_pairing() {
-  local pairing_xcode=("${XCODE[@]}" -scheme PersonaVision -derivedDataPath "$OUTPUT/vision"
+# Each checked-in case supplies a method suffix (testLight… / testDark…), one optional
+# boolean mock flag, and literal capture phases. Only the journey name comes from the caller.
+vision_journey() {
+  local journey="$1" mock_flag="$4" appearance
+  if [ -n "$mock_flag" ] && ! [[ "$mock_flag" =~ ^MOCK_[A-Z0-9_]+$ ]]; then
+    echo "Invalid mock flag: $mock_flag" >&2; return 2
+  fi
+  local journey_xcode=("${XCODE[@]}" -scheme PersonaVision -derivedDataPath "$OUTPUT/vision"
     -disableAutomaticPackageResolution "${TEST_SIGNING[@]}")
-  ci_run 'Build Vision Pro pairing tests' 1200 "${pairing_xcode[@]}" \
+  ci_run "Build Vision Pro $journey tests" 1200 "${journey_xcode[@]}" \
     -destination 'generic/platform=visionOS Simulator' ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES build-for-testing
-  vision_pairing_case Light
-  vision_pairing_case Dark
+  for appearance in Light Dark; do
+    vision_journey_case "$appearance" "$@"
+  done
+}
+
+vision_pairing() {
+  case "$1" in
+    pairing) vision_journey pairing PairingReconnectTests PairAndReconnect MOCK_RESTART \
+               pairing paired restart-reconnected cold-reconnected ;;
+    navigation) vision_journey navigation NavigationTests AssistantAndAgents '' \
+                  assistant-main agents-list agent-chat assistant-returned ;;
+    *) echo "Unknown vision journey: $1" >&2; return 2 ;;
+  esac
 }
