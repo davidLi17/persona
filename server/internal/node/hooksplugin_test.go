@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"github.com/nwverse/persona/server/internal/assistantskills"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
