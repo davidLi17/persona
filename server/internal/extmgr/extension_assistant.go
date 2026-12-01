@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -76,10 +77,11 @@ func (ps *extensions) extensionSkills(platform string) []ExtensionSkill {
 					// A skill not sent does not count against the others.
 					b, ok, err := ps.programSkill(p, s, platform)
 					switch {
+					// Logged once per (skill, platform) while it lasts: the assistant asks with every refresh.
 					case !ok:
-						ps.logf("plugin %s: skill %s: not sent, no build of its programs for %q", p.Record.ID, dir, platform)
+						ps.dataLog("programs/"+p.Record.ID+"/"+dir+"/"+platform, fmt.Sprintf("plugin %s: skill %s: not sent, no build of its programs for %q", p.Record.ID, dir, platform))
 					case err != nil || total+b.size > extensionSkillMost:
-						ps.logf("plugin %s: skill %s: not sent (%v, %d bytes for %s)", p.Record.ID, dir, err, total+b.size, platform)
+						ps.dataLog("programs/"+p.Record.ID+"/"+dir+"/"+platform, fmt.Sprintf("plugin %s: skill %s: not sent (%v, %d bytes for %s)", p.Record.ID, dir, err, total+b.size, platform))
 					default:
 						total += b.size
 						add(ExtensionSkill{Name: filepath.Base(root), Extension: p.Record.ID, Digest: b.digest,
