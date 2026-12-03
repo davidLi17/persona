@@ -480,8 +480,8 @@ func isShell(fg *herdrcore.Foreground) bool {
 // then takes the PowerShell handoff (windowsPaneShellDecision).
 func hcShell(name string) bool { return shellProgram(name) || windowsPowerShellProgram(name) }
 
-// shellProgram: a program name or path ("-zsh", "/bin/bash") is a shell's.
-func shellProgram(name string) bool { return shells[strings.TrimPrefix(filepath.Base(name), "-")] }
+// shellProgram reports whether a foreground program's name or path identifies a shell.
+func shellProgram(name string) bool { return shells[windowsShellName(name)] }
 
 // nestedHerdr: the terminal's foreground program is classic herdr's client. The claude in one of herdr's panes may
 // report its OSC 7501 state through it, so this terminal would look like claude's own; it is not an agent here.

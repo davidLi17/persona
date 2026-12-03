@@ -102,6 +102,25 @@ func typed(prompt, launcher string) string {
 func shellBack() bool { return true }
 func shellAway() bool { return false }
 
+func TestStartProbeRecognizesWindowsGitBashStartFile(t *testing.T) {
+	const path = "C:/node's dir \u96ea/agent-start-123.sh"
+	p := &startProbe{anchor: probeID, program: "claude", launcher: "claude"}
+	line := startLine(path, probeID, windowsGitBashShell)
+	p.typed(&typedStart{path: path, line: line})
+
+	missing := path + ": line 2: claude: command not found"
+	if err, _ := p.verdict(missing+"\n"+line, shellBack); err != nil {
+		t.Fatalf("used an error before the anchor: %v", err)
+	}
+	if err, _ := p.verdict(line+"\n"+missing, shellBack); rpcCode(err) != proto.CodeClaudeMissing {
+		t.Fatalf("missing launcher verdict: %v", err)
+	}
+	rejected := "bash: " + path + ": Permission denied"
+	if err, _ := p.verdict(line+"\n"+rejected, shellBack); err == nil || err.Error() != (&startLineRejected{line: rejected}).Error() {
+		t.Fatalf("start line rejection verdict: %v", err)
+	}
+}
+
 // Which lines on a start's screen end it, and as what: the command's own name (anywhere after the command, fish
 // reprinting the command after its error), a missing claude once the shell is back after the last echo; never the
 // echo itself, older scrollback, rc noise before the command's last echo, or another command's line.

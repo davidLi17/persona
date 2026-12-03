@@ -21,9 +21,11 @@ var shells = map[string]bool{
 	"csh": true, "nu": true, "pwsh": true, "elvish": true, "xonsh": true,
 }
 
-// ShellProgram reports whether name or path ("-zsh", "/bin/bash") names a shell.
+// ShellProgram reports whether a program name or path identifies a shell.
 func ShellProgram(name string) bool {
-	return shells[strings.TrimPrefix(filepath.Base(name), "-")]
+	name = name[strings.LastIndexAny(name, `/\`)+1:]
+	name = strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(name), "-"), ".exe")
+	return shells[name]
 }
 
 // StripSpinner drops a leading non-alphanumeric Unicode glyph and space that a busy TUI puts before its title.
