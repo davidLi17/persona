@@ -359,6 +359,7 @@ func screenTail(plain string, n int) []string {
 func (b *tuiBridge) awaitReady(ctx context.Context) error {
 	deadline := time.Now().Add(tuiStartTimeout)
 	streak, bypassTries, head := 0, 0, ""
+	answered := map[string]int{} // times each other start-up dialog (or a guide) was answered: startDialogAnswerTries
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
@@ -376,8 +377,17 @@ func (b *tuiBridge) awaitReady(ctx context.Context) error {
 				return errors.New(bypassNotAccepted)
 			}
 		}
+		name := ""
+		if d != nil && d.Name != startDialogBypass {
+			name = d.Name
+		}
 		if keys == nil && screen.Guide(plain) != "" {
-			keys = screen.GuideKeys
+			keys, name = screen.GuideKeys, "guide"
+		}
+		if keys != nil && name != "" {
+			if answered[name]++; answered[name] > startDialogAnswerTries {
+				return startDialogRepeatedError(name)
+			}
 		}
 		if keys != nil {
 			_ = b.tm.Keys(ctx, tuiPane, keys...)

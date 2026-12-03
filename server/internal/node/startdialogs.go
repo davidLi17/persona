@@ -39,7 +39,20 @@ const (
 	startDialogBypass          = "claude_bypass_confirm"
 	startDialogAutoMode        = "claude_auto_mode_default"
 	startDialogExternalImports = "claude_external_imports"
+	startDialogAutocompact     = "claude_autocompact_threshold"
 )
+
+// startDialogAnswerTries is how many times a start answers the same start-up dialog (other than the Bypass
+// Permissions confirmation, which has bypassConfirmTries). A dialog still on screen after that is reported with its
+// screen (startDialogRepeatedError) instead of being answered again until the start's deadline.
+const startDialogAnswerTries = 3
+
+// startDialogRepeatedError is why a start ended on a dialog it answered startDialogAnswerTries times. It is a
+// claudeStalled, so the start keeps its tab and reports the whole screen.
+func startDialogRepeatedError(name string) error {
+	return &claudeStalled{fmt.Errorf("Claude Code's start-up dialog %s was still on screen after Persona answered it %d times; "+
+		"the tab is kept: read its screen and answer it, or retry", name, startDialogAnswerTries)}
+}
 
 type startDialogPolicy struct {
 	AcceptBypass           bool
@@ -53,7 +66,7 @@ func (p startDialogPolicy) permits(d *startDialog) bool {
 // claudeStartDialogs are Claude Code's start-up dialogs, in the order a start looks for them (claudeready.go
 // waitReady, assistant_tui_term.go awaitReady): the folder's trust, the first-run style picker and security notes, the
 // Bypass Permissions confirmation on a start that asked for it, and the offers to make auto mode the default or
-// import external instructions.
+// import external instructions, and the notice that the auto-compact threshold changed (kept as it is).
 var claudeStartDialogs = []startDialog{
 	{Name: "claude_folder_trust", Keys: trustKeys, ChangesUserSettings: true, Started: true,
 		Shows: func(s string) bool {
@@ -65,6 +78,7 @@ var claudeStartDialogs = []startDialog{
 	{Name: startDialogBypass, Keys: bypassConfirmKeys, ChangesUserSettings: true, Started: true, OnlyAcceptBypass: true},
 	{Name: startDialogAutoMode, Keys: autoModeDefaultKeys, Started: true, Shows: autoModeDefaultShown},
 	{Name: startDialogExternalImports, Keys: externalImportsKeys, Started: true, Shows: externalImportsShown, OnlyDeclineExternalImports: true},
+	{Name: startDialogAutocompact, Keys: autocompactThresholdKeys, Started: true, Shows: autocompactThresholdShown},
 }
 
 // codexStartDialogs are Codex's: its folder trust dialog and its update offer, skipped (codex_start.go,
@@ -158,7 +172,26 @@ func autoModeDefaultKeys(s string) []string {
 	if !autoModeDefaultShown(s) {
 		return nil
 	}
-	return declineStartDialog(s)
+	return declineStartDialog(s, false)
+}
+
+// autocompactThresholdShown: the screen announces a new default auto-compact threshold (Claude Code 2.1.335: "Autocompact
+// now defaults to 400k tokens", choices "Apply (all models)" under the cursor, "Apply (<model> only)" and "Keep 1M",
+// "Enter to confirm · Esc to close"). Matched loosely, in any case and across a frame's wrapped rows, so a reworded
+// threshold still matches; a screen without those words stays an unknown dialog that stops the start.
+func autocompactThresholdShown(s string) bool {
+	low := strings.ToLower(unframed(s))
+	return strings.Contains(low, "autocompact") && strings.Contains(low, "defaults to") && strings.Contains(low, "token")
+}
+
+// autocompactThresholdKeys keep the user's current threshold: "Keep …" when the parser reads it, Esc ("Esc to close")
+// otherwise. Enter alone would apply the new threshold to every model, which changes the user's settings (不改用户设置),
+// so an "Apply" choice is never picked.
+func autocompactThresholdKeys(s string) []string {
+	if !autocompactThresholdShown(s) {
+		return nil
+	}
+	return declineStartDialog(s, true)
 }
 
 func externalImportsShown(s string) bool {
@@ -170,10 +203,13 @@ func externalImportsKeys(s string) []string {
 	if !externalImportsShown(s) {
 		return nil
 	}
-	return declineStartDialog(s)
+	return declineStartDialog(s, false)
 }
 
-func declineStartDialog(s string) []string {
+// declineStartDialog picks the dialog's choice that keeps the user's setting, or Esc. strict: the choice is reached
+// only from a cursor the screen shows (dialogCursorKnown), never from a guessed first row, for a dialog whose default
+// choice changes a setting more widely than the others.
+func declineStartDialog(s string, strict bool) []string {
 	d := screen.ParseDialog(s)
 	if d == nil || len(d.Options) == 0 {
 		if inputBoxVisible(s) {
@@ -183,6 +219,9 @@ func declineStartDialog(s string) []string {
 	}
 	for i, o := range d.Options {
 		if keepSettingRE.MatchString(optionText(o.Label)) {
+			if strict && !dialogCursorKnown(d, i) {
+				return []string{"esc"} // never guess where the cursor is: Enter could land on a choice that changes a setting
+			}
 			return dialogKeysTo(d, i)
 		}
 	}
@@ -196,6 +235,16 @@ func optionText(label string) string {
 		t = strings.TrimSpace(t[i+2:])
 	}
 	return t
+}
+
+// dialogCursorKnown reports whether dialogKeysTo(d, target) moves from where the cursor really is: d names a cursor
+// that is one of its options, or (an unnumbered list) the target's own keys are the arrow moves from it.
+func dialogCursorKnown(d *screen.Dialog, target int) bool {
+	if d.Cursor == "" {
+		k := d.Options[target].Keys
+		return len(k) > 0 && k[len(k)-1] == "enter" && arrowsOnly(k[:len(k)-1])
+	}
+	return slices.ContainsFunc(d.Options, func(o screen.Option) bool { return o.Key == d.Cursor })
 }
 
 // arrowsOnly: keys are all up or down moves (none: the option is under the cursor).

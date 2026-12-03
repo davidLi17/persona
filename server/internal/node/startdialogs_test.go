@@ -282,3 +282,129 @@ func TestHerdrStartExternalImports(t *testing.T) {
 		})
 	}
 }
+
+// autocompactNotice is Claude Code 2.1.335's notice that auto-compact now defaults to 400k tokens, as captured from a
+// real start, with the given choice rows (each whole, cursor included).
+func autocompactNotice(choices ...string) string {
+	return " ▐▛███▛█   Claude Code v2.1.335\n▝▜██████▀  Opus 5.5 · API Usage Billing\n\n" +
+		"────────────────────────────────────────────────────────────────────────────────\n" +
+		"  Autocompact now defaults to 400k tokens\n\n" +
+		"  Auto will now compact near 400k tokens instead of 1M. Quality should stay the same for most tasks at lower usage\n" +
+		"  and cost, especially on long sessions. You can change your model's compaction threshold at any time with\n" +
+		"  /autocompact.\n\n" +
+		strings.Join(choices, "\n") + "\n\n" +
+		"  Enter to confirm · Esc to close\n"
+}
+
+// The auto-compact notice keeps the user's threshold: "Keep 1M" wherever the cursor is, Esc when no keep choice is
+// read or the cursor is not known. It never presses Enter on an "Apply" choice.
+func TestAutocompactNoticeKeepsTheThreshold(t *testing.T) {
+	captured := autocompactNotice("  ❯ Apply (all models)", "    Apply (Opus 5.5 only)", "    Keep 1M")
+	for _, tc := range []struct {
+		name, screen string
+		want         []string
+	}{
+		{"captured: cursor on Apply (all models)", captured, []string{"down", "down", "enter"}},
+		{"cursor on Keep", autocompactNotice("    Apply (all models)", "    Apply (Opus 5.5 only)", "  ❯ Keep 1M"), []string{"enter"}},
+		{"cursor below Keep", autocompactNotice("    Keep 1M", "    Apply (all models)", "  ❯ Apply (Opus 5.5 only)"),
+			[]string{"up", "up", "enter"}},
+		{"numbered, cursor on Apply", autocompactNotice("  ❯ 1. Apply (all models)", "    2. Apply (Opus 5.5 only)", "    3. Keep 1M"),
+			[]string{"down", "down", "enter"}},
+		{"numbered, no cursor drawn", autocompactNotice("    1. Apply (all models)", "    2. Apply (Opus 5.5 only)", "    3. Keep 1M"),
+			[]string{"esc"}},
+		{"no keep choice", autocompactNotice("  ❯ Apply (all models)", "    Apply (Opus 5.5 only)"), []string{"esc"}},
+		{"unread choices", autocompactNotice("  [Apply]  [Keep 1M]"), []string{"esc"}},
+		{"reworded threshold", strings.Replace(captured, "400k tokens\n", "300K tokens\n", 1), []string{"down", "down", "enter"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, keys := matchStartDialog(claudeStartDialogs, tc.screen, startDialogPolicy{})
+			if d == nil || d.Name != startDialogAutocompact || !d.Started || d.ChangesUserSettings || !slices.Equal(keys, tc.want) {
+				t.Fatalf("got %s %v, want %v", dialogName(d), keys, tc.want)
+			}
+			if d := unknownStartDialog(tc.screen, startDialogPolicy{}); d != nil {
+				t.Errorf("reported as unknown: %+v", d)
+			}
+		})
+	}
+}
+
+// Only the notice is answered: the input box with the word in the conversation, the model picker and the trust and
+// Bypass dialogs keep their own handling.
+func TestAutocompactNoticeLeavesOtherScreens(t *testing.T) {
+	banner := "Autocompact now defaults to 400k tokens; see /autocompact\n" + screenFixture(t, "claude-2.1.312-empty-162.txt")
+	if keys := autocompactThresholdKeys(banner); keys != nil {
+		t.Errorf("banner over the input box: %v", keys)
+	}
+	for _, name := range []string{"claude-2.1.312-model-picker-162.txt", "claude-2.1.312-trust-162.txt", "claude-2.1.312-empty-162.txt"} {
+		if autocompactThresholdShown(screenFixture(t, name)) {
+			t.Errorf("%s read as the auto-compact notice", name)
+		}
+	}
+	if d, _ := matchStartDialog(claudeStartDialogs, bypassConfirm(t), startDialogPolicy{}); d != nil {
+		t.Errorf("bypass confirmation answered on a start that did not ask for bypass: %s", d.Name)
+	}
+	if d := unknownStartDialog(screenFixture(t, "claude-2.1.312-model-picker-162.txt"), startDialogPolicy{}); d == nil {
+		t.Error("model picker no longer reported as unknown")
+	}
+}
+
+// A start that meets the notice keeps the threshold (down, down, enter on "Keep 1M") and goes on: the first message goes
+// in once the input box shows. Before, it stopped as agent_start_stalled on an unrecognized dialog.
+func TestHerdrStartKeepsTheAutocompactThreshold(t *testing.T) {
+	n, f, home := herdrNode(t)
+	cwd := mkdir(t, filepath.Join(home, "proj"))
+	f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": "w1:p2"}})
+	startHerdr(f, "w1:p2", proto.StatusIdle)
+	f.screenSteps("w1:p2", isKeys(), autocompactNotice("  ❯ Apply (all models)", "    Apply (Opus 5.5 only)", "    Keep 1M"),
+		screenFixture(t, "claude-2.1.312-empty-162.txt"))
+	promptLands(t, f, home, cwd)
+	if _, err := request(t, n, "session.start", map[string]any{"cwd": cwd, "workspace_id": "w1", "prompt": "fix the build"}); err != nil {
+		t.Fatal(err)
+	}
+	n.firstWait.Wait()
+	// Only the notice's answer is this test's business: how the first message is submitted afterwards differs by
+	// platform (the auto mode test above pins it where it holds).
+	got := f.trace("pane.send_keys")
+	if len(got) == 0 || got[0] != sendKeys("w1:p2", "down", "down", "enter") {
+		t.Fatalf("trace %v", got)
+	}
+	if n := strings.Count(strings.Join(got, " "), `"down"`); n != 2 {
+		t.Errorf("moved the cursor %d times after the notice: %v", n, got)
+	}
+}
+
+// A known dialog that stays after startDialogAnswerTries answers ends the start as stalled with the tab kept, instead
+// of being answered again on every look until the start's deadline.
+func TestHerdrStartStopsAnsweringADialogThatStays(t *testing.T) {
+	n, f, home := herdrNode(t)
+	withStartWaits(n, time.Minute, time.Minute)
+	n.readyPoll = 20 * time.Millisecond
+	cwd := mkdir(t, filepath.Join(home, "proj"))
+	f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": "w1:p2"}})
+	f.reply("pane.list", map[string]any{"panes": []any{map[string]any{"pane_id": "w1:p2", "tab_id": "w1:t2"}}})
+	startHerdr(f, "w1:p2", proto.StatusIdle)
+	f.setScreen("w1:p2", autocompactNotice("  ❯ Apply (all models)", "    Apply (Opus 5.5 only)", "    Keep 1M"))
+	began := time.Now()
+	_, err := request(t, n, "session.start", map[string]any{"cwd": cwd, "workspace_id": "w1", "prompt": "fix the build"})
+	if err == nil || !strings.Contains(err.Error(), startDialogAutocompact) || rpcCode(err) != proto.CodeAgentStartStalled {
+		t.Fatalf("start: %v", err)
+	}
+	if d := time.Since(began); d > 20*time.Second {
+		t.Errorf("waited %s on a dialog that stays", d)
+	}
+	keys := f.trace("pane.send_keys")
+	if len(keys) != startDialogAnswerTries {
+		t.Errorf("answered %d times: %v", len(keys), keys)
+	}
+	for _, k := range keys {
+		if k != sendKeys("w1:p2", "down", "down", "enter") {
+			t.Errorf("unexpected keys %s", k)
+		}
+	}
+	if got := f.trace("agent.prompt"); len(got) != 0 {
+		t.Errorf("first message typed: %v", got)
+	}
+	if got := f.trace("tab.close"); len(got) != 0 {
+		t.Errorf("closed the tab: %v", got)
+	}
+}

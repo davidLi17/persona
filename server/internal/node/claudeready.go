@@ -78,13 +78,14 @@ func (n *Node) waitReady(ctx context.Context, pane string, probe *startProbe) (*
 		}
 	}
 	readyStreak := 0
-	unrecognised := false   // at the last look herdr knew no claude in the pane while its input box was on screen
-	sawClaude := false      // herdr has named claude in the pane
-	var goneSince time.Time // since when herdr has named no agent there after sawClaude, with only a shell in front
-	shellSaid := ""         // a not-found line the tab's shell printed after the command, of something else than it
-	bypassTries := 0        // times the Bypass Permissions confirmation was accepted (acceptBypass)
-	gone := 0               // looks in a row at which the pane's host listed no such pane (errNoOrcaTerminal)
-	dialogLooks := 0        // looks in a row at which a dialog none of claudeStartDialogs is was on screen
+	unrecognised := false        // at the last look herdr knew no claude in the pane while its input box was on screen
+	sawClaude := false           // herdr has named claude in the pane
+	var goneSince time.Time      // since when herdr has named no agent there after sawClaude, with only a shell in front
+	shellSaid := ""              // a not-found line the tab's shell printed after the command, of something else than it
+	bypassTries := 0             // times the Bypass Permissions confirmation was accepted (acceptBypass)
+	answered := map[string]int{} // times each other start-up dialog was answered (startDialogAnswerTries)
+	gone := 0                    // looks in a row at which the pane's host listed no such pane (errNoOrcaTerminal)
+	dialogLooks := 0             // looks in a row at which a dialog none of claudeStartDialogs is was on screen
 	var dialog *screenDialog
 	var exited paneStartExit
 	policy := startDialogPolicy{
@@ -122,10 +123,20 @@ func (n *Node) waitReady(ctx context.Context, pane string, probe *startProbe) (*
 				}
 				bypassTries++
 				log.Printf("start in pane %s: accepting Claude Code's Bypass Permissions confirmation (the start asked for bypass)", pane)
-			} else if d.Name == startDialogAutoMode {
-				log.Printf("start in pane %s: declining Claude Code's offer to make auto mode the default (keys %v)", pane, keys)
-			} else if d.Name == startDialogExternalImports {
-				log.Printf("start in pane %s: declining Claude Code's external instructions import (keys %v)", pane, keys)
+			} else {
+				if answered[d.Name] >= startDialogAnswerTries {
+					log.Printf("start in pane %s: Claude Code's %s dialog came back after %d answers", pane, d.Name, answered[d.Name])
+					return nil, startDialogRepeatedError(d.Name)
+				}
+				answered[d.Name]++
+				switch d.Name {
+				case startDialogAutoMode:
+					log.Printf("start in pane %s: declining Claude Code's offer to make auto mode the default (keys %v)", pane, keys)
+				case startDialogExternalImports:
+					log.Printf("start in pane %s: declining Claude Code's external instructions import (keys %v)", pane, keys)
+				case startDialogAutocompact:
+					log.Printf("start in pane %s: keeping the current auto-compact threshold (keys %v)", pane, keys)
+				}
 			}
 			if d.Started {
 				started()
