@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -22,8 +23,9 @@ func TestShellProgramRecognizesWindowsPaths(t *testing.T) {
 		`C:\Program Files\Git\usr\bin\bash.exe`,
 		"bash.exe", "BASH.EXE", "-bash", "/bin/sh", "PWSh.EXE",
 	} {
-		if !shellProgram(name) {
-			t.Errorf("%q was not recognized as a shell", name)
+		want := runtime.GOOS == "windows" || name == "-bash" || name == "/bin/sh"
+		if got := shellProgram(name); got != want {
+			t.Errorf("shellProgram(%q) on %s = %t, want %t", name, runtime.GOOS, got, want)
 		}
 	}
 	for _, name := range []string{"powershell.exe", "cmd.exe", "claude.exe", "bash.exe.bak", ""} {
@@ -34,6 +36,9 @@ func TestShellProgramRecognizesWindowsPaths(t *testing.T) {
 }
 
 func TestShellSettlesOnWindowsGitBash(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the foreground fixture reports a Windows executable")
+	}
 	n, f, _ := herdrNode(t)
 	watchShell(n)
 	f.setScreen("w1:p2", "bash$ ")

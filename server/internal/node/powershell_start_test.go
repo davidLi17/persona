@@ -302,6 +302,35 @@ func TestWindowsClassicGitBashUsesShortStartFile(t *testing.T) {
 	}
 }
 
+func TestWindowsGitBashStartFilePreservesWorkAgentPrompt(t *testing.T) {
+	const prompt = "first\r\n```sh\nprintf '%s' value\n```\rlast"
+	for _, launcher := range []string{"pi", "cursor-agent", traexAgent} {
+		t.Run(launcher, func(t *testing.T) {
+			n, f, _ := herdrNode(t)
+			n.dir = t.TempDir()
+			shells := windowsPaneShellDecision(true, "", []string{powerShellTestBash}, "")
+			launch := n.hosts.Get(host.Herdr).(*herdrHost)
+			created := &host.Created{Pane: host.PaneRef{Kind: host.Herdr, ID: "w1:p2"}}
+			cmd := otherAgentCommand(launcher, "", prompt, shells...)
+			typed, err := n.typeStart(context.Background(), launch, created, "w1", "", cmd, shells...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer typed.done()
+			body, err := os.ReadFile(typed.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := launcher + " " + shellQuote(prompt) + "\n"; !strings.HasSuffix(string(body), want) {
+				t.Fatalf("start file changed the prompt: %q, want command %q", body, want)
+			}
+			if inputs := sent(f, "w1:p2"); len(inputs) != 1 || inputs[0] != ". "+shellQuote(typed.path) || strings.ContainsAny(inputs[0], "\r\n") {
+				t.Fatalf("pane received more than the source line: %q", inputs)
+			}
+		})
+	}
+}
+
 func TestWindowsGitBashStartLineQuotesWindowsPath(t *testing.T) {
 	got := startLine(`C:\node's dir `+"\u96ea"+`\agent-start.sh`, "session id", windowsGitBashShell)
 	if want := `. 'C:/node'\''s dir ` + "\u96ea" + `/agent-start.sh' && true 'session id'`; got != want {

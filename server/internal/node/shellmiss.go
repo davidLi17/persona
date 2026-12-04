@@ -135,6 +135,15 @@ func localShellMiss(line string, known func(string) bool, startFile string) (she
 	if shell == "" && (startFile == "" || prefix != startFile) {
 		return shellMiss{}, false
 	}
+	// Match the known path before splitting fields: a Windows drive colon belongs to the path, and gettext may
+	// put a space before the message separator. A suffix such as .old must still name a different file.
+	if tail, ok := strings.CutPrefix(strings.TrimSpace(rest), startFile); shell != "" && startFile != "" && ok && known(startFile) {
+		for _, separator := range []string{":", "："} {
+			if reason, ok := strings.CutPrefix(strings.TrimSpace(tail), separator); ok && strings.TrimSpace(reason) != "" {
+				return shellMiss{Word: startFile, Kind: missNoSuchFile, Shell: shell, Line: line}, true
+			}
+		}
+	}
 	parts := strings.FieldsFunc(rest, func(r rune) bool { return r == ':' || r == '：' })
 	word, others := "", 0
 	for _, part := range parts {
