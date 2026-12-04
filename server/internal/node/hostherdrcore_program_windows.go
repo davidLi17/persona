@@ -85,7 +85,7 @@ func herdrCoreClaudeVersion(ctx context.Context) string {
 // command is Persona's generated launcher line, before any shell-only prefixes.
 // Split removes its quoting without expanding or executing it. Launcher functions
 // are resolved by the PowerShell profile; POSIX rc functions must be migrated there.
-func (n *Node) prepareHerdrCoreProgram(ctx context.Context, launch host.Launcher, command string) (context.Context, error) {
+func (n *Node) prepareHerdrCoreProgram(ctx context.Context, launch host.Launcher, command, expectedSessionID string) (context.Context, error) {
 	if _, ok := launch.(*herdrCoreHost); !ok {
 		return ctx, nil
 	}
@@ -151,7 +151,10 @@ func (n *Node) prepareHerdrCoreProgram(ctx context.Context, launch host.Launcher
 	if err := codexStartCommandLine(argv); err != nil {
 		return ctx, err
 	}
-	program := &herdrcore.RunOpts{Argv: argv, Env: env}
+	program := &herdrCoreProgram{
+		RunOpts:           herdrcore.RunOpts{Argv: argv, Env: env},
+		expectedSessionID: expectedSessionID,
+	}
 	if backend := backendLaunchFrom(ctx); backend != nil {
 		program.Cwd = backend.executor.journal.Plan.RootPath
 	}

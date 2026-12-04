@@ -9,7 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 )
 
-func (n *Node) prepareHerdrCoreProgram(ctx context.Context, _ host.Launcher, _ string) (context.Context, error) {
+func (n *Node) prepareHerdrCoreProgram(ctx context.Context, _ host.Launcher, _, _ string) (context.Context, error) {
 	return ctx, nil
 }
 

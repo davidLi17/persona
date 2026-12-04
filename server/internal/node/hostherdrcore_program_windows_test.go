@@ -56,7 +56,7 @@ func TestHerdrCoreNativeProgramTransport(t *testing.T) {
 	for _, word := range want {
 		quoted = append(quoted, shellQuote(word))
 	}
-	ctx, err := n.prepareHerdrCoreProgram(context.Background(), h, "CLAUDE_CONFIG_DIR="+shellQuote(dir)+" "+strings.Join(quoted, " "))
+	ctx, err := n.prepareHerdrCoreProgram(context.Background(), h, "CLAUDE_CONFIG_DIR="+shellQuote(dir)+" "+strings.Join(quoted, " "), sidA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestHerdrCoreNativeManagedAndCodexHelper(t *testing.T) {
 		for _, arg := range tail {
 			cmd += " " + shellQuote(arg)
 		}
-		ctx, err := n.prepareHerdrCoreProgram(context.Background(), h, cmd)
+		ctx, err := n.prepareHerdrCoreProgram(context.Background(), h, cmd, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,12 +124,12 @@ func TestHerdrCoreNativeManagedAndCodexHelper(t *testing.T) {
 		}
 	}
 	// Other engines retain their exact existing shell launch path.
-	ctx, err := n.prepareHerdrCoreProgram(context.Background(), &herdrHost{}, "arbitrary shell syntax; untouched")
+	ctx, err := n.prepareHerdrCoreProgram(context.Background(), &herdrHost{}, "arbitrary shell syntax; untouched", "")
 	if err != nil || herdrCoreProgramIn(ctx) != nil {
 		t.Fatalf("other host changed: %v", err)
 	}
 	for _, command := range []string{"claude; echo extra", "claude > output", "claude $(echo bad)"} {
-		if _, err := n.prepareHerdrCoreProgram(context.Background(), h, command); err == nil {
+		if _, err := n.prepareHerdrCoreProgram(context.Background(), h, command, ""); err == nil {
 			t.Fatalf("accepted %q", command)
 		}
 	}
@@ -144,7 +144,7 @@ func TestHerdrCoreNativePowerShellFallback(t *testing.T) {
 	}
 	t.Setenv("PATH", dir)
 	n := &Node{dir: dir, home: dir}
-	ctx, err := n.prepareHerdrCoreProgram(context.Background(), hcHost(nativeFakeHC(t)), "custom-launcher --model "+shellQuote("x' & $()\nnext"))
+	ctx, err := n.prepareHerdrCoreProgram(context.Background(), hcHost(nativeFakeHC(t)), "custom-launcher --model "+shellQuote("x' & $()\nnext"), "")
 	if err != nil {
 		t.Fatal(err)
 	}

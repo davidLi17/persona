@@ -71,7 +71,7 @@ func TestHerdrCoreNativeLive(t *testing.T) {
 				}
 				command = shellQuote(bin) + " codex-start " + shellQuote(file)
 			}
-			ctx, err := n.prepareHerdrCoreProgram(ctx, h, command)
+			ctx, err := n.prepareHerdrCoreProgram(ctx, h, command, "")
 			if err != nil {
 				t.Fatal(err)
 			}

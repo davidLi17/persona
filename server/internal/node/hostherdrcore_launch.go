@@ -311,6 +311,12 @@ func (h *herdrCoreHost) openShell(ctx context.Context, cwd string, labels map[st
 		}
 		opts.Env = maps.Clone(opts.Env)
 		maps.Copy(opts.Env, program.Env)
+		// For a native start, terminal.run dispatches the agent before typeStart can run.
+		if backend := backendLaunchFrom(ctx); backend != nil {
+			if err := backend.beforeDispatch(program.expectedSessionID); err != nil {
+				return nil, err
+			}
+		}
 	}
 	t, err := h.c.Run(ctx, opts)
 	if err != nil {

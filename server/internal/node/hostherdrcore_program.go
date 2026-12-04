@@ -10,7 +10,12 @@ import (
 // creation, so terminal.run starts the program before any screen or readiness checks.
 type herdrCoreProgramKey struct{}
 
-func herdrCoreProgramIn(ctx context.Context) *herdrcore.RunOpts {
-	p, _ := ctx.Value(herdrCoreProgramKey{}).(*herdrcore.RunOpts)
+type herdrCoreProgram struct {
+	herdrcore.RunOpts
+	expectedSessionID string
+}
+
+func herdrCoreProgramIn(ctx context.Context) *herdrCoreProgram {
+	p, _ := ctx.Value(herdrCoreProgramKey{}).(*herdrCoreProgram)
 	return p
 }
