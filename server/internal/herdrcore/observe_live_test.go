@@ -31,9 +31,11 @@ func TestHerdrCoreLivePhoneProgram(t *testing.T) {
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		fmt.Printf("\r\nINPUT:%s", line)
 	}()
+	paint := time.NewTicker(50 * time.Millisecond)
+	defer paint.Stop()
 	for i := 0; i < 400; i++ {
 		fmt.Printf("\x1b[2;1H\x1b[31mphone-live-%d\x1b[0m", i)
-		time.Sleep(50 * time.Millisecond)
+		<-paint.C
 	}
 }
 
@@ -156,11 +158,41 @@ func TestHerdrCoreLivePhoneObserve(t *testing.T) {
 		t.Fatalf("arbitrary text key: %v", err)
 	} // i18n-ignore
 	t.Log("terminal.keys rejected arbitrary Unicode text with invalid_params")
-	probe := func(observe bool) (net.Conn, uint32) {
+	framedCall := func(conn net.Conn, r *bufio.Reader, id int64, method string, params any, out any) {
+		var request strings.Builder
+		if err := writeRequest(&request, id, method, params); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeFrame(conn, wireFrame{data: []byte(strings.TrimSuffix(request.String(), "\n"))}); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			f, err := readFrame(r)
+			if err != nil {
+				t.Fatalf("%s reply: %v", method, err)
+			}
+			if f.channel != 0 || f.kind != streamData {
+				continue
+			}
+			var reply response
+			if err := json.Unmarshal(f.data, &reply); err != nil {
+				t.Fatalf("%s reply: %v", method, err)
+			}
+			if string(reply.ID) != fmt.Sprint(id) {
+				continue
+			}
+			if err := reply.decode(out); err != nil {
+				t.Fatalf("%s reply: %v", method, err)
+			}
+			return
+		}
+	}
+	probe := func(observe bool) (net.Conn, *bufio.Reader, uint32) {
 		conn, err := c.dial(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { _ = conn.Close() })
 		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
 		r := bufio.NewReader(conn)
 		if err := writeRequest(conn, 1, "hello", map[string]any{"framed": true}); err != nil {
@@ -169,29 +201,20 @@ func TestHerdrCoreLivePhoneObserve(t *testing.T) {
 		if _, err := readLine(r, maxLine); err != nil {
 			t.Fatal(err)
 		}
-		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "terminal.attach", "params": map[string]any{"terminal": term.Address, "observe": observe, "resize_notifications": true, "history": 0, "cols": 47, "rows": 11}})
-		if err := writeFrame(conn, wireFrame{data: b}); err != nil {
-			t.Fatal(err)
-		}
-		f, err := readFrame(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var resp response
-		_ = json.Unmarshal(f.data, &resp)
 		var out struct {
 			Channel uint32 `json:"channel"`
 		}
-		if err := resp.decode(&out); err != nil {
-			t.Fatal(err)
-		}
-		return conn, out.Channel
+		framedCall(conn, r, 2, "terminal.attach", map[string]any{
+			"terminal": term.Address, "observe": observe, "resize_notifications": true, "history": 0, "cols": 47, "rows": 11,
+		}, &out)
+		return conn, r, out.Channel
 	}
-	observer, ch := probe(true)
+	observer, reader, ch := probe(true)
 	if err := writeFrame(observer, wireFrame{ch, streamData, []byte("observer-input\r")}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	// A reply on the same connection confirms the core consumed the preceding DATA before we close it.
+	framedCall(observer, reader, 3, "terminal.get", map[string]any{"terminal": term.Address}, nil)
 	_ = observer.Close()
 	plain, err = c.Read(ctx, term.Address, 0)
 	if err != nil {
@@ -201,7 +224,7 @@ func TestHerdrCoreLivePhoneObserve(t *testing.T) {
 		t.Fatal("observer input reached fixture")
 	}
 	t.Log("observe DATA input was ignored")
-	active, ch := probe(false)
+	active, _, ch := probe(false)
 	after, err = c.Get(ctx, term.Address)
 	if err != nil {
 		t.Fatal(err)
@@ -212,30 +235,35 @@ func TestHerdrCoreLivePhoneObserve(t *testing.T) {
 	if err := writeFrame(active, wireFrame{ch, streamData, []byte("active-draft")}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(100 * time.Millisecond)
-	plain, err = c.Read(ctx, term.Address, 0)
-	if err != nil {
-		t.Fatal(err)
+	waitForScreen := func(marker string) string {
+		t.Helper()
+		waitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			screen, err := c.Read(waitCtx, term.Address, 0)
+			if strings.Contains(screen, marker) {
+				return screen
+			}
+			if err != nil {
+				t.Fatalf("waiting for %q: %v", marker, err)
+			}
+			select {
+			case <-ticker.C:
+			case <-waitCtx.Done():
+				t.Fatalf("screen did not show %q: %q", marker, screen)
+			}
+		}
 	}
+	plain = waitForScreen("active-draft")
 	if strings.Contains(plain, "INPUT:") {
 		t.Fatal("raw DATA unexpectedly submitted")
 	}
 	if err := writeFrame(active, wireFrame{ch, streamData, []byte("\r")}); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(2 * time.Second); ; {
-		plain, err = c.Read(ctx, term.Address, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(plain, "INPUT:active-draft") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("active input not received after Enter")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitForScreen("INPUT:active-draft")
 	_ = active.Close()
 	t.Logf("active DATA can type without Enter, but attach changed grid %dx%d -> 47x11", before.Cols, before.Rows)
 	if _, err := c.Kill(ctx, term.Address); err != nil {
