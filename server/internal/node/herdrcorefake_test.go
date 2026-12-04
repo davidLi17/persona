@@ -33,6 +33,8 @@ type fakeHC struct {
 	screen    map[string]string
 	on        map[string]func(p map[string]any) any
 	listDelay time.Duration
+	framed    func(net.Conn, *bufio.Reader)
+	stop      func() error
 	subs      []net.Conn
 	subbed    chan struct{}
 }
@@ -49,10 +51,12 @@ func newFakeHC(t *testing.T) *fakeHC {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	f := &fakeHC{sock: filepath.Join(dir, "c.sock"), screen: map[string]string{}, on: map[string]func(map[string]any) any{},
 		subbed: make(chan struct{}, 8), docVer: 1}
-	ln, err := net.Listen("unix", f.sock)
+	ln, sock, err := listenHCTest(f.sock)
+	f.sock = sock
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.stop = ln.Close
 	t.Cleanup(func() {
 		ln.Close()
 		f.mu.Lock()
@@ -88,6 +92,12 @@ func (f *fakeHC) serveConn(c net.Conn) {
 	_ = json.Unmarshal(line, &req)
 	if req.Params == nil {
 		req.Params = map[string]any{}
+	}
+	if req.Method == "hello" && req.Params["framed"] == true && f.framed != nil {
+		defer c.Close()
+		f.write(c, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"features": []string{"framed", "attach", "resize_notifications"}}})
+		f.framed(c, r)
+		return
 	}
 	if req.Method == "events.subscribe" {
 		f.write(c, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"seq": 0, "terminals": []any{}}})
@@ -216,7 +226,7 @@ func (f *fakeHC) trace(methods ...string) []string {
 	var out []string
 	for _, c := range f.log {
 		if len(methods) > 0 && !slices.Contains(methods, c.Method) ||
-			len(methods) == 0 && (c.Method == "terminal.list" || c.Method == "doc.get") {
+			len(methods) == 0 && (c.Method == "terminal.list" || c.Method == "doc.get" || c.Method == "hello") {
 			continue
 		}
 		out = append(out, c.String())

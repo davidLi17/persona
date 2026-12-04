@@ -22,7 +22,7 @@ import (
 // herdrCoreHost is herdr-core (hc), the runtime behind the Herdr desktop app (docs/integrations/herdr-core.md "herdr-core
 // host"). A pane is a terminal, its id the terminal's address ("t7"), which a core never gives to another terminal.
 // Listing, state, plain-text reads, prompts and keys, process → session, events, closing; starting and renaming through
-// the app's layout document (hostherdrcore_launch.go). No colors, no typing without submitting, no live stream.
+// the app's layout document (hostherdrcore_launch.go). Passive live/color viewing uses hostherdrcore_stream.go.
 type herdrCoreHost struct {
 	c         *herdrcore.Client
 	listProcs func(context.Context) (map[int]proc, error) // nil uses listProcs; overridden in tests
@@ -60,7 +60,7 @@ const dirSpace = "dir:"
 
 func (h *herdrCoreHost) Kind() string      { return host.HerdrCore }
 func (h *herdrCoreHost) PaneEnv() string   { return herdrCorePaneEnv }
-func (h *herdrCoreHost) PlainScreen() bool { return true }
+func (h *herdrCoreHost) PlainScreen() bool { return !h.CanObserve() }
 func (h *herdrCoreHost) CanTypeText() bool { return false }
 
 func (h *herdrCoreHost) Version(ctx context.Context) string { return h.c.Version(ctx) }
@@ -249,12 +249,25 @@ func (h *herdrCoreHost) Agent(ctx context.Context, pane host.PaneRef) (*host.Age
 	return &a, nil
 }
 
-// Read is terminal.read of the screen only (lines 0), as plain text with soft-wrapped rows joined: asking for history
+// Read uses a passive attach for ANSI, or terminal.read (lines 0) for plain text with soft wraps joined. Asking for history
 // makes herdr-core scroll a full-screen program with wheel events to stitch it, holding the user's keys meanwhile, so
 // "recent" reads the screen too. Lines cuts it to its last rows.
 func (h *herdrCoreHost) Read(ctx context.Context, pane host.PaneRef, o host.ReadOpts) (string, error) {
 	if o.ANSI {
-		return "", fmt.Errorf("%w: herdr-core reads screens as plain text only", host.ErrUnsupported)
+		if !h.CanObserve() {
+			return "", fmt.Errorf("%w: herdr-core observer size notifications unavailable", host.ErrUnsupported)
+		}
+		text, err := h.c.ReadANSI(ctx, pane.ID)
+		if err != nil {
+			return "", hcErr(err)
+		}
+		if o.Lines > 0 {
+			rows := strings.Split(text, "\r\n")
+			if len(rows) > o.Lines {
+				text = strings.Join(rows[len(rows)-o.Lines:], "\r\n")
+			}
+		}
+		return text, nil
 	}
 	text, err := h.c.Read(ctx, pane.ID, 0)
 	if err != nil {
@@ -269,7 +282,7 @@ func (h *herdrCoreHost) Read(ctx context.Context, pane host.PaneRef, o host.Read
 }
 
 // SendText: herdr-core cannot type text without submitting it (terminal.send always presses enter; raw input exists
-// only on an attach, which would take the terminal's size).
+// only on an active attach, which changes viewer size/focus; observer input is ignored).
 func (h *herdrCoreHost) SendText(context.Context, host.PaneRef, string) error {
 	return fmt.Errorf("%w: herdr-core cannot type text without submitting it", host.ErrUnsupported)
 }
