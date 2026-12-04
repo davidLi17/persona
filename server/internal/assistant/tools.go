@@ -372,13 +372,14 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if !res.Held && decision.ConsumeQuoteKey != "" {
 			s.consumeOwnerNotifyQuote(ctx, decision.ConsumeQuoteKey, time.Now())
 		}
-		// The Feishu bot and the channels with pushes on (channels_copies.go), unless the hub's low-distraction mode or
-		// default decision-rights gate held the notice off the phone: a copy there would interrupt where the phone does
-		// not, as a conclusion's card would (push_quiet.go). A held notice marks no channel pushed, so a turn-end mirror
-		// goes as it would without it (#8268).
+		// The Feishu bot and the channels with pushes on (channels_copies.go), unless the hub deliberately suppressed
+		// this exact notice through grading, the default decision-rights gate, a session mute or the keyless cooldown:
+		// a copy there would interrupt where the phone does not. A suppressed notice marks no channel pushed, so a
+		// turn-end mirror goes as it would without it (#8268). no_device and filtered outcomes keep their existing
+		// channel-copy behavior.
 		var copies *copyReport
-		if res.Held {
-			s.logf("assistant: notify_user held (%s): no copy to the chat channels", res.Reason)
+		if notifySuppressesCopies(res) {
+			s.logf("assistant: notify_user suppressed (%s): no copy to the chat channels", res.Reason)
 		} else {
 			copies = s.channelsCopiedFor(notifID, machine, self, a.Title, a.Body)
 		}
@@ -756,6 +757,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		// The user's attachments, copied to the agent's computer when it is another one: the text ends with them, the
 		// pictures in the <attached_images> block a picture sent straight to the agent ends with (#2437).
 		params := sendParams(c.SessionID, text, a.DismissNotice)
+		params["steer"] = true // agent_send interjections steer a running turn mid-turn instead of waiting in a local queue
 		inputID := ""
 		if handoff != nil {
 			inputID = handoff.ID

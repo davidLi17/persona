@@ -5,6 +5,8 @@ import { isPairingLink } from '../core/WireCompatibility';
 import { encodeContinuationState } from '../core/ContinuationState';
 import { parseXiaoYiWant } from '../core/XiaoYiRoutes';
 import { DeviceFeatures, deviceFeatures } from '../models/DeviceFeatures';
+import { UrgentCallCenter, urgentCallCenter } from '../models/UrgentCallCenter';
+import { nativeVoipCall } from '../platform/NativeVoipCall';
 import { XiaoYiRuntimeContext } from '../xiaoyi/XiaoYiRuntimeContext';
 import { IntentSuggestionsService } from '../xiaoyi/IntentSuggestionsService';
 import { ShareReceiver } from '../xiaoyi/ShareReceiver';
@@ -35,11 +37,28 @@ import { deviceLook } from '../models/DeviceLook';
 import { NativeDictation } from '../platform/NativeDictation';
 import { nativeEnvironment } from '../platform/NativeEnvironment';
 import { parseShortcutWant, resolveShortcutRoute } from '../core/NativeShortcuts';
-import { clearShortcutsOnForget, syncShortcutsOnStatus } from '../platform/NativeShortcutsSync';
+import {
+  SHORTCUT_ACTION_OPEN_CHAT,
+  encodeHomeShortcutRoute,
+  parseHomeLaunchWant
+} from '../core/HomeShortcuts';
+import {
+  clearHomeShortcutsOnForget,
+  nativeHomeShortcuts,
+  readCachedRecentChatShortcutsSync,
+  syncHomeShortcutsFromModel
+} from '../platform/NativeHomeShortcuts';
 import { nativeHandPreference } from '../platform/NativeHandPreference';
 import { nativeReadAloud } from '../platform/NativeReadAloud';
 import { nativeHarmonyShare } from '../platform/NativeHarmonyShare';
-import { refreshWidgetFromModelNow } from '../platform/NativeFormSync';
+import {
+  drainPendingWidgetTodoToggles,
+  prunePendingWidgetTogglesForHub,
+  refreshWidgetFromModelNow
+} from '../platform/NativeFormSync';
+import { cancelWorkSchedulerOnForget, nativeWorkScheduler } from '../platform/NativeWorkScheduler';
+import { clipboardOfferWatcher } from '../platform/NativeClipboardOffer';
+import { documentScanBridge } from '../platform/NativeVisionTools';
 
 class WidgetCallParcelable implements rpc.Parcelable {
   marshalling(_dataOut: rpc.MessageSequence): boolean { return true; }
@@ -61,6 +80,8 @@ export default class EntryAbility extends UIAbility {
   private visible: boolean = true;
   private pendingNotification: Record<string, Object> | undefined;
   private pendingXiaoYiRoute: string = '';
+  private drainingWidgetToggles: boolean = false;
+  private reconcilingBackgroundFlag: boolean = false;
   private unsubscribeNet: (() => void) | undefined;
   private unsubscribeTaskCancel: (() => void) | undefined;
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -76,6 +97,9 @@ export default class EntryAbility extends UIAbility {
       }
       if (activeKinds.includes('voip')) {
         deviceFeatures.stopBackgroundVoiceIfCancelled().catch(() => {});
+        if (!this.visible && urgentCallCenter.hasActiveCall()) {
+          urgentCallCenter.hangUp().catch(() => {});
+        }
         if (!this.visible) client.suspendBackgroundTransport();
       }
     });
@@ -97,8 +121,27 @@ export default class EntryAbility extends UIAbility {
     XiaoYiRuntimeContext.bind(this.context);
     ClientModel.registerForgetHook(clearXiaoYiSuggestionsOnForget);
     ClientModel.registerStatusHook(syncXiaoYiSuggestionsOnStatus);
-    ClientModel.registerForgetHook(clearShortcutsOnForget);
-    ClientModel.registerStatusHook(syncShortcutsOnStatus);
+    // Single authoritative forget/sync registration: scoped per-Hub shortcut cleanup, widget toggle pruning & WorkScheduler lifecycle.
+    ClientModel.registerForgetHook(async (hubId: string, context: common.Context): Promise<void> => {
+      const activeId = client.profile?.id || '';
+      const remainingOtherHubs = Array.isArray(client.profiles)
+        ? client.profiles.filter((p) => p.id !== hubId).length
+        : 0;
+      const shouldCancelWork = !activeId || activeId === hubId || remainingOtherHubs === 0;
+      await clearHomeShortcutsOnForget(hubId, context, activeId);
+      await prunePendingWidgetTogglesForHub(context, hubId);
+      await cancelWorkSchedulerOnForget(hubId, context, shouldCancelWork);
+    });
+    ClientModel.registerModelSyncHook((model: ClientModel, context: common.Context): void => {
+      syncHomeShortcutsFromModel(model, context);
+      if (model.demo) {
+        nativeWorkScheduler.cancelPeriodicRefresh(context);
+      }
+      if (model.ready && (model.connected || model.demo)) {
+        this.reconcileBackgroundWorkOnResume();
+      }
+    });
+    nativeHomeShortcuts.loadRecentChats(this.context).catch(() => {});
     phoneTextSize.attach(this.context);
     nativeHandPreference.attach(this.context).catch(() => {});
     try {
@@ -114,12 +157,39 @@ export default class EntryAbility extends UIAbility {
     this.receiveContinuation(want, launchParam);
     if (want.action === NOTIFICATION_ACTION || want.action === LIVE_VIEW_ACTION) this.pendingNotification = Wire.record(want.parameters);
     client.initialize(this.context).then(() => {
+      if (client.demo) {
+        nativeWorkScheduler.cancelPeriodicRefresh(this.context);
+      } else if (client.profile.id) {
+        nativeWorkScheduler.schedulePeriodicRefresh(this.context);
+      }
+      this.reconcileBackgroundWorkOnResume();
+      syncHomeShortcutsFromModel(client, this.context);
       if (!this.visible) return;
       this.context.getApplicationContext().setColorMode(client.appearance === 1 ? ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT :
         client.appearance === 2 ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK : ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
       this.dispatchNotification();
       this.dispatchXiaoYiRoute();
     }).catch(() => { client.error = 'failed'; client.ready = true; });
+  }
+  private reconcileBackgroundWorkOnResume(): void {
+    if (!client.ready) return;
+    if (client.connected && !this.reconcilingBackgroundFlag) {
+      this.reconcilingBackgroundFlag = true;
+      nativeWorkScheduler.peekReconcileNeededOnResume(this.context).then(async (flag): Promise<void> => {
+        if (flag && flag.pendingCount > 0 && client.ready && client.connected) {
+          await client.reconcileWrites();
+          await nativeWorkScheduler.clearReconcileNeededOnResume(this.context);
+        }
+      }).catch(() => {}).finally((): void => {
+        this.reconcilingBackgroundFlag = false;
+      });
+    }
+    if ((client.connected || client.demo) && !this.drainingWidgetToggles) {
+      this.drainingWidgetToggles = true;
+      drainPendingWidgetTodoToggles(this.context, client).catch(() => {}).finally((): void => {
+        this.drainingWidgetToggles = false;
+      });
+    }
   }
   private receiveWant(want: Want): void {
     const params = Wire.record(want.parameters);
@@ -145,12 +215,31 @@ export default class EntryAbility extends UIAbility {
         this.pendingXiaoYiRoute = JSON.stringify(Wire.payload(['dest'], [decided.dest]));
         return;
       }
-      const widgetDest = params['personaWidgetDest'];
-      if (widgetDest === 'assistant' || widgetDest === 'todos' || widgetDest === 'usage') {
-        this.pendingXiaoYiRoute = JSON.stringify(Wire.payload(['dest'], [widgetDest]));
+      const cachedRecents = readCachedRecentChatShortcutsSync(this.context);
+      const rawShortcutAction = Wire.text(params, 'personaShortcutAction') || (want.action || '');
+      if (
+        rawShortcutAction === SHORTCUT_ACTION_OPEN_CHAT &&
+        !Wire.text(params, 'machine') &&
+        cachedRecents.length === 0
+      ) {
+        const gen = ++this.shareGeneration;
+        nativeHomeShortcuts.loadRecentChats(this.context).then((loaded) => {
+          if (gen !== this.shareGeneration || this.destroyed) return;
+          const resolved = parseHomeLaunchWant(want.action, params, loaded);
+          if (resolved) {
+            this.pendingXiaoYiRoute = encodeHomeShortcutRoute(resolved);
+            this.dispatchXiaoYiRoute();
+          }
+        }).catch(() => {});
         return;
       }
-      const route = parseXiaoYiWant(uri, params);
+      const homeRoute = parseHomeLaunchWant(want.action, params, cachedRecents);
+      if (homeRoute) {
+        this.pendingXiaoYiRoute = encodeHomeShortcutRoute(homeRoute);
+        return;
+      }
+      const deepLink = Wire.text(params, 'deep_link');
+      const route = parseXiaoYiWant(uri || deepLink, params);
       if (route) { this.pendingXiaoYiRoute = JSON.stringify(route); return; }
       if (!uri && params['personaPage'] === 'projects') client.projectsRequested = true;
     }
@@ -259,7 +348,15 @@ export default class EntryAbility extends UIAbility {
         nativeBackgroundContinuity.acquireContinuousTask('voice:active', 'voip', tr('background_task_voice_title')).catch(() => {});
       } else {
         nativeBackgroundContinuity.releaseContinuousTask('voice:active').catch(() => {});
-        if (!this.visible) client.suspendBackgroundTransport();
+        if (!this.visible && !urgentCallCenter.hasActiveCall()) client.suspendBackgroundTransport();
+      }
+    };
+    UrgentCallCenter.onUrgentCallLifecycle = (active: boolean, title?: string): void => {
+      if (active) {
+        nativeBackgroundContinuity.acquireContinuousTask('urgent_call:active', 'voip', title || tr('background_task_voice_title')).catch(() => {});
+      } else {
+        nativeBackgroundContinuity.releaseContinuousTask('urgent_call:active').catch(() => {});
+        if (!this.visible && !deviceFeatures.voiceActive) client.suspendBackgroundTransport();
       }
     };
   }
@@ -291,15 +388,20 @@ export default class EntryAbility extends UIAbility {
   }
   onWindowStageDestroy(): void { nativeEnvironment.unbindWindow(); }
   onBackground(): void {
+    clipboardOfferWatcher.onBackground();
+    documentScanBridge.cancelActive();
     nativeEnvironment.foreground = false;
     nativeHandPreference.onBackground();
     nativeHarmonyShare.suspend();
     NativeDictation.cancelActive();
+    if (client.ready && !client.demo && client.profile.id) {
+      nativeWorkScheduler.schedulePeriodicRefresh(this.context);
+    }
     this.visible = false;
     this.lifecycle++;
     deviceLook.bind(undefined).catch(() => {});
     const keepRecordingAlive = KnowledgeRecording.hasActiveCapture() && nativeBackgroundContinuity.hasActiveMode('audio_recording');
-    const keepVoiceAlive = deviceFeatures.voiceActive && nativeBackgroundContinuity.hasActiveMode('voip');
+    const keepVoiceAlive = (deviceFeatures.voiceActive || urgentCallCenter.hasActiveCall()) && nativeBackgroundContinuity.hasActiveMode('voip');
     nativeBackgroundContinuity.runWithSuspendDelay('persona_background_flush', async (): Promise<void> => {
       await Promise.all([
         KnowledgeRecording.backgroundAll(keepRecordingAlive).then(() => {
@@ -322,7 +424,12 @@ export default class EntryAbility extends UIAbility {
     nativeNotifications.refresh().then(async (): Promise<void> => {
       if (!this.visible || epoch !== this.lifecycle) return;
       await client.foregrounded();
-      if (this.visible && epoch === this.lifecycle) { this.dispatchNotification(); this.dispatchXiaoYiRoute(); }
+      if (this.visible && epoch === this.lifecycle) {
+        this.dispatchNotification();
+        this.dispatchXiaoYiRoute();
+        this.reconcileBackgroundWorkOnResume();
+        clipboardOfferWatcher.onForeground(this.context, client).catch(() => {});
+      }
     }).catch(() => { if (this.visible && epoch === this.lifecycle) client.error = 'failed'; });
     deviceFeatures.foreground().catch(() => {});
   }
@@ -338,17 +445,22 @@ export default class EntryAbility extends UIAbility {
     KnowledgeRecording.onRecordingLiveEvent = undefined;
     KnowledgeRecording.onUploadLifecycle = undefined;
     DeviceFeatures.onVoiceLifecycle = undefined;
+    UrgentCallCenter.onUrgentCallLifecycle = undefined;
     try { this.callee.off('refreshWidget'); } catch (_) {}
     IntentSuggestionsService.resetSchedule();
     phoneTextSize.detach();
     nativeHandPreference.detach();
     nativeHarmonyShare.unregisterAll();
     nativeReadAloud.shutdown().catch(() => {});
+    urgentCallCenter.hangUp().catch(() => {});
+    nativeVoipCall.cleanup().catch(() => {});
     nativeEnvironment.foreground = false;
     nativeLiveView.stopRecording().catch(() => {});
     nativeLiveView.stopNow().catch(() => {});
     nativeBackgroundContinuity.stopAll().catch(() => {});
     NativeDictation.cancelActive();
+    clipboardOfferWatcher.onBackground();
+    documentScanBridge.cancelActive();
     nativeEnvironment.unbindWindow();
     this.visible = false;
     this.lifecycle++;
