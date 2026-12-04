@@ -105,7 +105,7 @@ func (n *Node) assistantSkillsDir() string {
 // claudeLoadsPlugins says whether this machine's claude takes --plugin-dir; not when its version is not known.
 func (n *Node) claudeLoadsPlugins(ctx context.Context) bool {
 	if nativeHerdrCoreHost(n.startKind(ctx)) {
-		return versionAtLeast(n.claudeV.getWith(ctx, herdrCoreClaudeVersion), pluginMinVersion)
+		return versionAtLeast(n.claudeNativeV.getWith(ctx, herdrCoreClaudeVersionOf), pluginMinVersion)
 	}
 	return versionAtLeast(n.claudeV.get(ctx), pluginMinVersion)
 }
@@ -122,6 +122,9 @@ const claudeVersionFor = 10 * time.Minute
 
 // claudeVersionOf is how the version is asked (tests replace it).
 var claudeVersionOf = claudeVersion
+
+// herdrCoreClaudeVersionOf is the native executable probe; tests replace it.
+var herdrCoreClaudeVersionOf = herdrCoreClaudeVersion
 
 func (c *claudeVersionCache) set(v string) string {
 	c.mu.Lock()

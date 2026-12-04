@@ -48,7 +48,7 @@ func TestHerdrCoreNativeLive(t *testing.T) {
 		return string(out)
 	}
 	cli("server", "start")
-	t.Cleanup(func() { cli("server", "stop") })
+	t.Cleanup(func() { t.Logf("owned core stopped: %s", cli("server", "stop")) })
 	c := &herdrcore.Client{Socket: pipe}
 	h := &herdrCoreHost{c: c}
 	home, _ := os.UserHomeDir()
@@ -144,17 +144,22 @@ func TestHerdrCoreNativeLive(t *testing.T) {
 			if !ready {
 				t.Fatal("agent did not become ready / answer first prompt")
 			}
-			message := "Reply exactly ok"
 			// A single hc invocation retains its send receipt while waiting. Matching
 			// output alone could stop on the echoed prompt before the model replies.
-			wait := cli("send", "--wait", created.Pane.ID, message)
-			text, err := c.Read(ctx, created.Pane.ID, 30)
-			if err != nil {
-				t.Fatal(err)
+			replies := []string{"ok"}
+			if agent == "claude" {
+				replies = append(replies, "ready")
 			}
-			t.Logf("after send wait=%s\nscreen=%s", wait, text)
-			if !regexp.MustCompile(`(?m)^\s*[●•]?\s*ok\s*$`).MatchString(text) {
-				t.Fatal("no ok reply")
+			for turn, reply := range replies {
+				wait := cli("send", "--wait", created.Pane.ID, "Reply exactly "+reply)
+				text, err := c.Read(ctx, created.Pane.ID, 30)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("turn %d expected=%s wait=%s\nscreen=%s", turn+1, reply, wait, text)
+				if !regexp.MustCompile(`(?m)^\s*[●•]?\s*` + regexp.QuoteMeta(reply) + `\s*$`).MatchString(text) {
+					t.Fatalf("no %s reply", reply)
+				}
 			}
 			if err := h.Close(ctx, created.Pane, "", ""); err != nil {
 				t.Fatal(err)
