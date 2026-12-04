@@ -79,10 +79,16 @@ func newFakeHC(t *testing.T) *fakeHC {
 
 func (f *fakeHC) serveConn(c net.Conn) {
 	r := bufio.NewReader(c)
+	for f.serveRequest(c, r) {
+	}
+}
+
+// A plain hello may be followed by events.subscribe on the same connection.
+func (f *fakeHC) serveRequest(c net.Conn, r *bufio.Reader) bool {
 	line, err := r.ReadBytes('\n')
 	if err != nil && len(line) == 0 {
 		c.Close()
-		return
+		return false
 	}
 	var req struct {
 		ID     json.RawMessage `json:"id"`
@@ -97,7 +103,7 @@ func (f *fakeHC) serveConn(c net.Conn) {
 		defer c.Close()
 		f.write(c, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"features": []string{"framed", "attach", "resize_notifications"}}})
 		f.framed(c, r)
-		return
+		return false
 	}
 	if req.Method == "events.subscribe" {
 		f.write(c, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"seq": 0, "terminals": []any{}}})
@@ -105,9 +111,8 @@ func (f *fakeHC) serveConn(c net.Conn) {
 		f.subs = append(f.subs, c)
 		f.mu.Unlock()
 		f.subbed <- struct{}{}
-		return // kept open for push
+		return false // kept open for push
 	}
-	defer c.Close()
 	f.mu.Lock()
 	f.log = append(f.log, herdrCall{Method: req.Method, Params: req.Params})
 	h, delay := f.on[req.Method], f.listDelay
@@ -183,6 +188,11 @@ func (f *fakeHC) serveConn(c net.Conn) {
 		resp["result"] = result
 	}
 	f.write(c, resp)
+	if req.Method == "hello" {
+		return true
+	}
+	c.Close()
+	return false
 }
 
 func (f *fakeHC) write(c net.Conn, msg any) {

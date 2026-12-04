@@ -8,7 +8,10 @@ import (
 
 var _ host.Streamer = (*herdrCoreHost)(nil)
 
-func (h *herdrCoreHost) CanObserve() bool { return h.c.CanObserve() }
+func (h *herdrCoreHost) CanObserve() bool {
+	support := h.observer.Load()
+	return support != nil && support.Load()
+}
 
 func (h *herdrCoreHost) PaneSize(ctx context.Context, pane host.PaneRef) (int, int, error) {
 	t, err := h.c.Get(ctx, pane.ID)

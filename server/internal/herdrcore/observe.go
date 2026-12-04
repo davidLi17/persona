@@ -25,14 +25,21 @@ const (
 	maxPayload   = 16 << 20
 )
 
-// CanObserve checks the advertised size-notification capability, not a version.
-// Without it a passive viewer cannot reliably track the desktop's grid.
-func (c *Client) CanObserve() bool {
+// A passive viewer needs resize notifications to track the desktop's grid.
+func observerSupport(ctx context.Context, conn net.Conn, r *bufio.Reader, id int64) (bool, error) {
 	var hello struct {
 		Features []string `json:"features"`
 	}
-	err := c.Call(context.Background(), listTimeout, "hello", nil, &hello)
-	return err == nil && slices.Contains(hello.Features, "framed") && slices.Contains(hello.Features, "attach") && slices.Contains(hello.Features, "resize_notifications")
+	if err := requestReply(ctx, conn, r, id, "hello", nil, &hello); err != nil {
+		// A core that rejects hello can still provide events and plain screens.
+		var rpcErr *Error
+		if errors.As(err, &rpcErr) {
+			return false, nil
+		}
+		return false, err
+	}
+	return slices.Contains(hello.Features, "framed") && slices.Contains(hello.Features, "attach") &&
+		slices.Contains(hello.Features, "resize_notifications"), nil
 }
 
 type wireFrame struct {

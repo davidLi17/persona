@@ -94,8 +94,9 @@ isolating the four issues in "Why not combine by default":
 - **Can it read colors?** Yes through passive attach (#22329); `terminal.read` remains plain text on 0.1.22.
   The node emulates the first complete paint and returns SGR/text rows. Both reads and live observation use
   `observe:true`, `history:0`, and `resize_notifications:true`; they never send input, focus or resize to the core.
-  `PlainScreen` is false only when hello advertises framed attach and resize notifications. Older cores retain the
-  plain-text fallback. The plain read still uses `terminal.read {lines:0}` and never scrolls the program.
+  The node learns framed attach and resize support from one hello on the event connection. Capability checks read
+  that result from memory. A disconnect clears it and the next connection checks again. Older cores and hosts still
+  connecting use the plain-text fallback. The plain read uses `terminal.read {lines:0}` and never scrolls the program.
 - **Can it paste without Enter?** No safe standalone operation exists on 0.1.22. `terminal.send` always submits;
   `terminal.keys` accepts named keys, not arbitrary Unicode text. An owned Windows test confirms observer DATA is
   ignored. An active attach accepts raw text without Enter, but changes the grid (200 × 120 to 47 × 11 in the fixture)

@@ -67,8 +67,20 @@ func TestHerdrCoreLivePhoneObserve(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	t.Logf("owned core version=%s session=%s", c.Version(ctx), session)
-	if !c.CanObserve() {
-		t.Fatal("size notification feature missing")
+	support := make(chan bool, 1)
+	subDone := make(chan error, 1)
+	go func() {
+		subDone <- c.SubscribeWithObserverSupport(ctx, func(canObserve bool) { support <- canObserve }, nil)
+	}()
+	select {
+	case canObserve := <-support:
+		if !canObserve {
+			t.Fatal("size notification feature missing")
+		}
+	case err := <-subDone:
+		t.Fatalf("capability subscription failed: %v", err)
+	case <-ctx.Done():
+		t.Fatal("capability subscription did not start")
 	}
 	exe, err := os.Executable()
 	if err != nil {

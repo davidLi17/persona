@@ -408,6 +408,7 @@ func TestHerdrCoreScreenIsPlain(t *testing.T) {
 // An older core without size notifications falls back to screen reads.
 func TestHerdrCoreOldCoreHasNoTerminalStream(t *testing.T) {
 	n, _ := hcSession(t)
+	watchHerdrCore(t, n.hosts.Get(host.HerdrCore).(host.Watcher))
 	// herdr can stream here (the default-binary cache terminal tests use): only herdr-core cannot.
 	observeSupport.set("", true)
 	_, err := request(t, n, "terminal.watch", map[string]any{"session_id": sidA})

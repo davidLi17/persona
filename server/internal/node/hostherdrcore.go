@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -26,6 +27,7 @@ import (
 type herdrCoreHost struct {
 	c         *herdrcore.Client
 	listProcs func(context.Context) (map[int]proc, error) // nil uses listProcs; overridden in tests
+	observer  atomic.Pointer[atomic.Bool]                 // the current event connection's capability
 
 	mu       sync.Mutex
 	failedAt time.Time // when the last terminal.list failed (failErr), for Agents right after a failed Snapshot
@@ -366,8 +368,14 @@ func (h *herdrCoreHost) PaneProcesses(ctx context.Context, pane host.PaneRef) ([
 // so panes are not needed). Size and keep changes do not change a session. A status into or out of blocked is
 // urgent.
 func (h *herdrCoreHost) Watch(ctx context.Context, _ []host.PaneRef, changed func(urgent bool)) error {
+	support := new(atomic.Bool)
+	h.observer.Store(support)
+	defer h.observer.CompareAndSwap(support, nil)
 	var w waits
-	return h.c.Subscribe(ctx, func() { changed(false) }, func(ev herdrcore.Event) {
+	return h.c.SubscribeWithObserverSupport(ctx, func(canObserve bool) {
+		support.Store(canObserve)
+		changed(false)
+	}, func(ev herdrcore.Event) {
 		if ev.Type == "size" || ev.Type == "keep" || strings.Contains(ev.Terminal, "/") {
 			return
 		}
