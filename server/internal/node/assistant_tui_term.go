@@ -359,6 +359,7 @@ func screenTail(plain string, n int) []string {
 func (b *tuiBridge) awaitReady(ctx context.Context) error {
 	deadline := time.Now().Add(tuiStartTimeout)
 	streak, bypassTries, head := 0, 0, ""
+	autoCompactAnswers := 0
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
@@ -371,9 +372,16 @@ func (b *tuiBridge) awaitReady(ctx context.Context) error {
 		}
 		// The start-up dialogs a terminal start answers (startdialogs.go claudeStartDialogs).
 		d, keys := matchStartDialog(claudeStartDialogs, plain, startDialogPolicy{AcceptBypass: b.spec.AcceptBypass})
-		if d != nil && d.Name == startDialogBypass {
-			if bypassTries++; bypassTries > bypassConfirmTries {
-				return errors.New(bypassNotAccepted)
+		if d != nil {
+			switch d.Name {
+			case startDialogBypass:
+				if bypassTries++; bypassTries > bypassConfirmTries {
+					return errors.New(bypassNotAccepted)
+				}
+			case startDialogAutoCompact:
+				if autoCompactAnswers++; autoCompactAnswers > autoCompactAnswerLimit {
+					return errors.New(autoCompactOfferStuck)
+				}
 			}
 		}
 		if keys == nil && screen.Guide(plain) != "" {

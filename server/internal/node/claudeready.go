@@ -85,6 +85,7 @@ func (n *Node) waitReady(ctx context.Context, pane string, probe *startProbe) (*
 	bypassTries := 0        // times the Bypass Permissions confirmation was accepted (acceptBypass)
 	gone := 0               // looks in a row at which the pane's host listed no such pane (errNoOrcaTerminal)
 	dialogLooks := 0        // looks in a row at which a dialog none of claudeStartDialogs is was on screen
+	autoCompactAnswers := 0
 	var dialog *screenDialog
 	var exited paneStartExit
 	policy := startDialogPolicy{
@@ -125,6 +126,10 @@ func (n *Node) waitReady(ctx context.Context, pane string, probe *startProbe) (*
 			} else if d.Name == startDialogAutoMode {
 				log.Printf("start in pane %s: declining Claude Code's offer to make auto mode the default (keys %v)", pane, keys)
 			} else if d.Name == startDialogAutoCompact {
+				if autoCompactAnswers >= autoCompactAnswerLimit {
+					return nil, &claudeStalled{errors.New(autoCompactOfferStuck)}
+				}
+				autoCompactAnswers++
 				log.Printf("start in pane %s: keeping current auto-compact threshold on Claude Code's /autocompact offer (keys %v)", pane, keys)
 			} else if d.Name == startDialogExternalImports {
 				log.Printf("start in pane %s: declining Claude Code's external instructions import (keys %v)", pane, keys)

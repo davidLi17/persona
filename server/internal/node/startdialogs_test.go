@@ -289,6 +289,17 @@ func autoCompactOffer(choices ...string) string {
 		" Enter to confirm · Esc to cancel\n"
 }
 
+// Claude Code 2.1.335 prints this notice with an unnumbered list on first launch after the update.
+func capturedAutoCompactOffer() string {
+	return "────────────────────────────────────────────────────────────────────────────────\n" +
+		"  Autocompact now defaults to 400k tokens\n\n" +
+		"  Auto will now compact near 400k tokens instead of 1M. Quality should stay the same for most tasks at lower usage\n" +
+		"  and cost, especially on long sessions. You can change your model's compaction threshold at any time with\n" +
+		"  /autocompact.\n\n" +
+		"  ❯ Apply (all models)\n    Apply (Opus 5.5 only)\n    Keep 1M\n\n" +
+		"  Enter to confirm · Esc to close\n"
+}
+
 func TestAutoCompactOfferKeepsExistingSetting(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -302,7 +313,8 @@ func TestAutoCompactOfferKeepsExistingSetting(t *testing.T) {
 		{"numbered, cursor on Keep 1M", autoCompactOffer("   1. Apply (all models)", "   2. Apply (Opus 5.5 only)", " ❯ 3. Keep 1M"),
 			[]string{"enter"}},
 		{"numbered, no cursor drawn", autoCompactOffer("   1. Apply (all models)", "   2. Apply (Opus 5.5 only)", "   3. Keep 1M"),
-			[]string{"down", "down", "enter"}},
+			[]string{"esc"}},
+		{"captured 2.1.335 notice", capturedAutoCompactOffer(), []string{"down", "down", "enter"}},
 		{"unnumbered, cursor on Apply all", autoCompactOffer("  ❯ Apply (all models)", "    Apply (Opus 5.5 only)", "    Keep 1M"),
 			[]string{"down", "down", "enter"}},
 		{"unnumbered, cursor on Keep 1M", autoCompactOffer("    Apply (all models)", "    Apply (Opus 5.5 only)", "  ❯ Keep 1M"),
@@ -344,20 +356,68 @@ func TestAutoCompactOfferLeavesOtherScreens(t *testing.T) {
 }
 
 func TestHerdrStartKeepsAutoCompactSetting(t *testing.T) {
+	const pane, prompt = "w1:p2", "check status"
 	n, f, home := herdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "proj"))
-	f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": "w1:p2"}})
-	startHerdr(f, "w1:p2", proto.StatusIdle)
-	f.screenSteps("w1:p2", isKeys(), autoCompactOffer(" ❯ 1. Apply (all models)", "   2. Apply (Opus 5.5 only)", "   3. Keep 1M"),
+	f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": pane}})
+	startHerdr(f, pane, proto.StatusIdle)
+	f.screenSteps(pane, isKeys("down", "down", "enter"), capturedAutoCompactOffer(),
 		screenFixture(t, "claude-2.1.312-empty-162.txt"))
-	promptLands(t, f, home, cwd)
-	if _, err := request(t, n, "session.start", map[string]any{"cwd": cwd, "workspace_id": "w1", "prompt": "check status"}); err != nil {
+	var pasted bool
+	isSubmit := isKeys("enter")
+	land := func() {
+		at := time.Now()
+		writeTranscript(t, home, cwd, startID, at, userLine("first-prompt", at, prompt))
+	}
+	f.after(func(c herdrCall) {
+		if c.Method == "agent.prompt" && c.Params["target"] == pane && c.Params["text"] == prompt {
+			land()
+		}
+		if c.Params["pane_id"] != pane {
+			return
+		}
+		if c.Method == "pane.send_text" && unpaste(str(c.Params["text"])) == prompt {
+			pasted = true
+		}
+		if pasted && isSubmit(c) {
+			land()
+			pasted = false
+		}
+	})
+	if _, err := request(t, n, "session.start", map[string]any{"session_id": startID, "cwd": cwd, "workspace_id": "w1", "prompt": prompt}); err != nil {
 		t.Fatal(err)
 	}
 	n.firstWait.Wait()
-	got := f.trace("pane.send_keys", "agent.prompt")
-	if len(got) != 2 || got[0] != sendKeys("w1:p2", "down", "down", "enter") ||
-		got[1] != call("agent.prompt", map[string]any{"target": "w1:p2", "text": "check status"}) {
+	keep := sendKeys(pane, "down", "down", "enter")
+	wantPrompt := []string{keep, call("agent.prompt", map[string]any{"target": pane, "text": prompt})}
+	wantPaste := []string{keep, call("pane.send_text", map[string]any{"pane_id": pane, "text": pasteStart + prompt + pasteEnd}), sendKeys(pane, "enter")}
+	if got := f.trace("pane.send_keys", "agent.prompt", "pane.send_text"); !slices.Equal(got, wantPrompt) && !slices.Equal(got, wantPaste) {
 		t.Errorf("trace %v", got)
+	}
+}
+
+func TestHerdrStartStopsAnsweringPersistentAutoCompactOffer(t *testing.T) {
+	const pane = "w1:p2"
+	n, f, home := herdrNode(t)
+	withStartWaits(n, 7*time.Second, 7*time.Second)
+	n.readyPoll = 20 * time.Millisecond
+	cwd := mkdir(t, filepath.Join(home, "proj"))
+	f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": pane}})
+	f.reply("pane.list", map[string]any{"panes": []any{map[string]any{"pane_id": pane, "tab_id": "w1:t2"}}})
+	startHerdr(f, pane, proto.StatusIdle)
+	f.setScreen(pane, capturedAutoCompactOffer())
+	_, err := request(t, n, "session.start", map[string]any{"cwd": cwd, "workspace_id": "w1"})
+	want := sendKeys(pane, "down", "down", "enter")
+	if got := f.trace("pane.send_keys"); !slices.Equal(got, []string{want, want, want}) {
+		t.Errorf("startup keys = %v, want three attempts to keep the threshold", got)
+	}
+	if err == nil || rpcCode(err) != proto.CodeAgentStartStalled || !strings.Contains(err.Error(), "/autocompact") {
+		t.Fatalf("start = %v, want a stalled /autocompact offer", err)
+	}
+	if data := refusalData(t, err); !strings.Contains(data, "Keep 1M") || !strings.Contains(data, `"kept_until":`) {
+		t.Errorf("expected the kept pane and prompt screen: %s", data)
+	}
+	if got := f.trace("tab.close"); len(got) != 0 {
+		t.Errorf("closed the tab: %v", got)
 	}
 }

@@ -42,6 +42,11 @@ const (
 	startDialogExternalImports = "claude_external_imports"
 )
 
+const (
+	autoCompactAnswerLimit = 3
+	autoCompactOfferStuck  = "Claude Code's /autocompact offer is still on screen after three attempts to keep the current threshold"
+)
+
 type startDialogPolicy struct {
 	AcceptBypass           bool
 	DeclineExternalImports bool
@@ -160,7 +165,7 @@ func autoModeDefaultKeys(s string) []string {
 	if !autoModeDefaultShown(s) {
 		return nil
 	}
-	return declineStartDialog(s)
+	return declineStartDialog(s, false)
 }
 
 // autoCompactOfferShown: Claude Code 2.1.334+ offers to change the auto-compact threshold at start
@@ -170,13 +175,13 @@ func autoCompactOfferShown(s string) bool {
 	return strings.Contains(low, "/autocompact") && strings.Contains(low, "threshold")
 }
 
-// autoCompactOfferKeys answers the /autocompact threshold offer by keeping the existing behavior (e.g. "Keep 1M")
-// rather than modifying the user's global settings; when no keep/decline option is readable, Esc dismisses the offer.
+// autoCompactOfferKeys keeps the existing threshold. Enter can apply the new threshold if we guess the cursor, so
+// dismiss with Esc when the cursor or the keep option cannot be read.
 func autoCompactOfferKeys(s string) []string {
 	if !autoCompactOfferShown(s) {
 		return nil
 	}
-	return declineStartDialog(s)
+	return declineStartDialog(s, true)
 }
 
 func externalImportsShown(s string) bool {
@@ -188,10 +193,10 @@ func externalImportsKeys(s string) []string {
 	if !externalImportsShown(s) {
 		return nil
 	}
-	return declineStartDialog(s)
+	return declineStartDialog(s, false)
 }
 
-func declineStartDialog(s string) []string {
+func declineStartDialog(s string, requireCursor bool) []string {
 	if inputBoxVisible(s) {
 		return nil // the words in a banner or the conversation above claude's input box: no dialog to answer
 	}
@@ -201,7 +206,10 @@ func declineStartDialog(s string) []string {
 	}
 	for i, o := range d.Options {
 		if keepSettingRE.MatchString(optionText(o.Label)) {
-			return dialogKeysTo(d, i)
+			if keys := dialogKeysTo(d, i, requireCursor); keys != nil {
+				return keys
+			}
+			break
 		}
 	}
 	return []string{"esc"}
@@ -226,21 +234,21 @@ func arrowsOnly(keys []string) bool {
 	return true
 }
 
-// dialogKeysTo are the arrow moves from d's cursor (its first option when none is drawn) to its option target, then
-// Enter. Arrows rather than an option's number: a number alone picks at once in some lists and only moves in others.
-func dialogKeysTo(d *screen.Dialog, target int) []string {
+// dialogKeysTo moves the cursor to target with arrow keys and presses Enter. If no cursor is drawn, it returns nil
+// when a cursor is required and otherwise assumes the first option.
+func dialogKeysTo(d *screen.Dialog, target int, requireCursor bool) []string {
 	if d.Cursor == "" {
 		// An unnumbered list names no cursor: its options' own keys are already the moves from it (screen.unnumbered).
 		if k := d.Options[target].Keys; len(k) > 0 && k[len(k)-1] == "enter" && arrowsOnly(k[:len(k)-1]) {
 			return slices.Clone(k)
 		}
 	}
-	cur := 0
-	for i, o := range d.Options {
-		if o.Key == d.Cursor {
-			cur = i
-			break
+	cur := slices.IndexFunc(d.Options, func(o screen.Option) bool { return o.Key == d.Cursor })
+	if cur < 0 {
+		if requireCursor {
+			return nil
 		}
+		cur = 0
 	}
 	var keys []string
 	for i := cur; i < target; i++ {
