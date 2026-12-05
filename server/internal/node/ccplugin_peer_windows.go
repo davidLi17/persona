@@ -5,8 +5,11 @@ package node
 import (
 	"fmt"
 	"net"
+	"runtime"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // sioAFUnixGetPeerPID is SIO_AF_UNIX_GETPEERPID (_WSAIOR(IOC_VENDOR, 256)): the process id at the other end of an
@@ -33,4 +36,35 @@ func ccPluginPeerPID(c net.Conn) (int, error) {
 		return 0, err
 	}
 	return int(pid), serr
+}
+
+// peerRestrictedSIDs reads the peer's primary token, never request metadata or
+// process environment. A failed query cannot grant the general node protocol.
+func peerRestrictedSIDs(pid int) ([]string, error) {
+	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return nil, err
+	}
+	defer windows.CloseHandle(p)
+	var token windows.Token
+	if err := windows.OpenProcessToken(p, windows.TOKEN_QUERY, &token); err != nil {
+		return nil, err
+	}
+	defer token.Close()
+	var size uint32
+	err = windows.GetTokenInformation(token, windows.TokenRestrictedSids, nil, 0, &size)
+	if err != windows.ERROR_INSUFFICIENT_BUFFER || size == 0 || size > 64<<10 {
+		return nil, fmt.Errorf("restricted token size: %v", err)
+	}
+	buf := make([]byte, size)
+	if err := windows.GetTokenInformation(token, windows.TokenRestrictedSids, &buf[0], size, &size); err != nil {
+		return nil, err
+	}
+	groups := (*windows.Tokengroups)(unsafe.Pointer(&buf[0]))
+	var sids []string
+	for _, group := range groups.AllGroups() {
+		sids = append(sids, group.Sid.String())
+	}
+	runtime.KeepAlive(buf)
+	return sids, nil
 }

@@ -1,0 +1,228 @@
+//go:build windows
+
+package node
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
+	"golang.org/x/sys/windows"
+)
+
+func readonlySocketTestDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "prs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func TestReadonlyCodexSocketRejectsBroadSIDs(t *testing.T) {
+	for _, sid := range []string{"S-1-1-0", "S-1-5-32-545", "S-1-5-21-1-2-3", "S-1-5-21-1-2-3-4294967296", ""} {
+		home := t.TempDir()
+		body, _ := json.Marshal(map[string]string{"readonly": sid})
+		if err := os.WriteFile(filepath.Join(home, "cap_sid"), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readonlyCodexSID(home); err == nil {
+			t.Fatalf("accepted broad or malformed capability %q", sid)
+		}
+	}
+	if _, err := readonlyCodexSID(t.TempDir()); !os.IsNotExist(err) {
+		t.Fatalf("missing capability did not remain distinguishable: %v", err)
+	}
+}
+
+func TestReadonlyCodexSocketOnlyChangesSocketObject(t *testing.T) {
+	dir := readonlySocketTestDir(t)
+	path := filepath.Join(dir, "tools.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	sid, _ := windows.StringToSid("S-1-5-21-100-200-300-400")
+	group, _ := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
+	dacl := func(path string) string {
+		t.Helper()
+		sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sd.String()
+	}
+	beforeParent := dacl(dir)
+	regular := filepath.Join(dir, "project.txt")
+	if err := os.WriteFile(regular, []byte("unchanged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	beforeFile := dacl(regular)
+	for _, target := range []string{dir, regular} {
+		if err := grantReadonlySocketData(target, sid, group); err == nil {
+			t.Fatalf("granted socket permissions to %s", target)
+		}
+	}
+	if err := grantReadonlySocketData(path, sid, group); err != nil {
+		t.Fatal(err)
+	}
+	if dacl(dir) != beforeParent || dacl(regular) != beforeFile {
+		t.Fatal("socket grant changed a directory or project file ACL")
+	}
+}
+
+func TestReadonlyToolSocketRejectsOtherProtocolsAndUnknownAgents(t *testing.T) {
+	n := codexTestNode(t)
+	for _, request := range []string{
+		`{"kind":"ping"}`, `{"kind":"launcher.env"}`, `{"kind":"net.dial"}`,
+		`{"kind":"mcp.call","name":"todo_decisions"}`,
+		`{"kind":"cli.call","name":"agent_start"}`,
+		`{"kind":"cli.call","name":"todo_decisions","codex_thread_id":"unknown"}`,
+		`GET / HTTP/1.1`,
+	} {
+		t.Run(request, func(t *testing.T) {
+			server, client := net.Pipe()
+			defer client.Close()
+			_ = client.SetDeadline(time.Now().Add(5 * time.Second))
+			go n.serveReadonlyTool(t.Context(), server)
+			if _, err := client.Write([]byte(request + "\n")); err != nil {
+				t.Fatal(err)
+			}
+			var result proto.ToolResult
+			if err := json.NewDecoder(client).Decode(&result); err != nil || !result.IsError {
+				t.Fatalf("request escaped the narrow endpoint: %+v (%v)", result, err)
+			}
+		})
+	}
+}
+
+func TestReadonlyToolSocketKeepsAgentScope(t *testing.T) {
+	n := codexTestNode(t)
+	hub := withFakeHub(t, n)
+	thread := "10000000-0000-0000-0000-000000000001"
+	public := "c0de-10000000000000000000000000000001"
+	n.codices = newCodexRegistry()
+	n.codices.threads[public] = codexSource{thread: thread, home: t.TempDir()}
+	n.codices.byPanePID = map[string]int{"w:p1": os.Getpid()}
+	n.codices.byPanePIDStart = map[string]string{"w:p1": procStartMarkOf(os.Getpid())}
+	n.panes = map[string]string{"w:p1": public}
+	ln, err := net.Listen("unix", filepath.Join(readonlySocketTestDir(t), "test.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	for _, name := range []string{"report_to_supervisor", "task_spawn", "todo_decisions", "todo_decision_add"} {
+		go func() {
+			c, e := ln.Accept()
+			if e == nil {
+				n.serveReadonlyTool(context.Background(), c)
+			}
+		}()
+		client, err := net.Dial("unix", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = client.SetDeadline(time.Now().Add(5 * time.Second))
+		req := sockRequest{Kind: "cli.call", Name: name, Args: json.RawMessage(`{}`), CodexThreadID: thread, SessionID: "forged", Assistant: true}
+		if err := json.NewEncoder(client).Encode(req); err != nil {
+			t.Fatal(err)
+		}
+		var result proto.ToolResult
+		if err := json.NewDecoder(bufio.NewReader(client)).Decode(&result); err != nil || result.IsError {
+			t.Fatalf("%s failed: %+v (%v)", name, result, err)
+		}
+		client.Close()
+	}
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if len(hub.mcp) != 4 {
+		t.Fatalf("hub received %d calls", len(hub.mcp))
+	}
+	for _, call := range hub.mcp {
+		if call["session_id"] != public || call["assistant"] != false {
+			t.Fatalf("wrong scope: %+v", call)
+		}
+	}
+}
+
+func TestReadonlyToolProcessBindingRejectsSpoofedAndReusedIdentity(t *testing.T) {
+	n := codexTestNode(t)
+	n.codices = newCodexRegistry()
+	threadA := "10000000-0000-0000-0000-000000000001"
+	threadB := "20000000-0000-0000-0000-000000000002"
+	publicA := "c0de-10000000000000000000000000000001"
+	publicB := "c0de-20000000000000000000000000000002"
+	n.codices.threads[publicA] = codexSource{thread: threadA}
+	n.codices.threads[publicB] = codexSource{thread: threadB}
+	n.codices.byPanePID = map[string]int{"w:p1": os.Getpid()}
+	n.codices.byPanePIDStart = map[string]string{"w:p1": procStartMarkOf(os.Getpid())}
+	n.panes = map[string]string{"w:p1": publicA}
+	n.panes["w:p2"] = publicB
+	if got := n.readonlyAgentCaller(os.Getpid(), sockRequest{CodexThreadID: threadA}); got != publicA {
+		t.Fatalf("own session denied: %q", got)
+	}
+	for _, req := range []sockRequest{{CodexThreadID: threadB}, {Pane: "w:p2"}, {CodexThreadID: threadB, Pane: "w:p2"}} {
+		if got := n.readonlyAgentCaller(os.Getpid(), req); got != "" {
+			t.Fatalf("spoofed identity admitted: %q", got)
+		}
+	}
+	n.codices.byPanePIDStart["w:p1"] = "reused"
+	if got := n.readonlyAgentCaller(os.Getpid(), sockRequest{CodexThreadID: threadA}); got != "" {
+		t.Fatalf("reused PID admitted: %q", got)
+	}
+	n.codices.byPanePIDStart["w:p1"] = ""
+	if got := n.readonlyAgentCaller(os.Getpid(), sockRequest{CodexThreadID: threadA}); got != "" {
+		t.Fatalf("missing PID start admitted: %q", got)
+	}
+	if _, err := peerRestrictedSIDs(os.Getpid()); err != nil {
+		t.Fatalf("query real token: %v", err)
+	}
+}
+
+func TestWindowsReadonlyRemoteRejectedBeforeTerminal(t *testing.T) {
+	n := codexTestNode(t)
+	_, err := n.startCodex(t.Context(), nil, t.TempDir(), "codex", []string{"codex", "--remote", "unix://remote"}, modelExecution{}, "task", "", "", "plan")
+	if err == nil || !strings.Contains(err.Error(), "local Codex launcher") {
+		t.Fatalf("explicit remote did not fail before terminal creation: %v", err)
+	}
+}
+
+func TestReadonlySocketNormalTokenKeepsGeneralProtocol(t *testing.T) {
+	n := codexTestNode(t)
+	ln, err := net.Listen("unix", filepath.Join(readonlySocketTestDir(t), "normal.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	done := make(chan bool, 1)
+	go func() {
+		c, e := ln.Accept()
+		if e != nil {
+			return
+		}
+		defer c.Close()
+		done <- n.restrictReadonlySocket(t.Context(), c)
+	}()
+	c, err := net.Dial("unix", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	select {
+	case restricted := <-done:
+		if restricted {
+			t.Fatal("ordinary process lost the general protocol")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("peer token query stalled")
+	}
+}
