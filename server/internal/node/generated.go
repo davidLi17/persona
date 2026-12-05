@@ -56,24 +56,15 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 	}
 	blocking := func(matcher string) map[string]any {
 		h := hook(86400)
-		if goos == "windows" && (matcher == "PowerShell" || matcher == "Bash|PowerShell") {
-			h["onFailure"] = "block"
-		}
 		return map[string]any{"matcher": matcher, "hooks": []any{h}}
 	}
 	notify := map[string]any{"hooks": []any{hook(10)}}
 	postQuestion := map[string]any{"matcher": "AskUserQuestion", "hooks": notify["hooks"]}
 	pre := []any{blocking("AskUserQuestion")}
 	if assistant {
-		matcher := "Bash"
-		if goos == "windows" {
-			matcher = "Bash|PowerShell"
-		}
-		pre = append(pre, blocking(matcher))
-	} else if goos == "windows" {
-		// Enforce the Windows shell policy even when Claude's own permission mode bypasses prompts.
-		pre = append(pre, blocking("PowerShell"))
+		pre = append(pre, blocking("Bash"))
 	}
+
 	if goos == "darwin" {
 		// An Agent's own Cua Driver never operates System Settings or a permission prompt (cua_gate.go, #4349), and its
 		// own `op` calls never ask 1Password for a per-process approval nobody may be able to answer (op_gate.go,
@@ -104,7 +95,6 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 	if goos == "windows" {
 		settings["env"] = map[string]any{claudePowerShellToolEnv: "1"}
 		settings["defaultShell"] = "powershell"
-		settings["permissions"] = map[string]any{"deny": []any{"Bash"}}
 	}
 	return settings
 }

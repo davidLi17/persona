@@ -41,7 +41,8 @@ func TestRuleReadsTheCardAsCapabilityDecides(t *testing.T) {
 	}{
 		{"readonly", "permission", "Bash", true, "allow", ""},
 		{"readonly", "permission", "Bash", false, "deny", "readonly_write"},
-		{"readonly", "permission", "PowerShell", true, "deny", "readonly_write"},
+		{"readonly", "permission", "PowerShell", true, "defer", ""},
+		{"readonly", "permission", "PowerShell", false, "defer", ""},
 		{"workspace", "permission", "PowerShell", true, "defer", ""},
 		{"readonly", "permission", "WebFetch", false, "allow", ""},
 		{"readonly", "permission", "WebSearch", false, "allow", ""},

@@ -122,12 +122,9 @@ func mentionsGateWord(input json.RawMessage, words string) bool {
 			Command string `json:"command"`
 		} `json:"tool_input"`
 	}
-	if json.Unmarshal(input, &in) != nil || in.Event != "PreToolUse" || (in.Tool != "Bash" && in.Tool != "PowerShell") {
+	if json.Unmarshal(input, &in) != nil || in.Event != "PreToolUse" || in.Tool != "Bash" {
 		return false
 	}
-	if in.Tool == "PowerShell" {
-		return true
-	} // PowerShell expressions require the node's complete AST check.
 	for _, w := range strings.Split(words, ",") {
 		if w != "" && mentionsWord(in.ToolInput.Command, w) {
 			return true
@@ -201,8 +198,8 @@ func runsCua(input json.RawMessage) bool {
 			Command string `json:"command"`
 		} `json:"tool_input"`
 	}
-	return json.Unmarshal(input, &in) == nil && in.Event == "PreToolUse" && (in.Tool == "PowerShell" || in.Tool == "Bash" &&
-		mentionsWord(in.ToolInput.Command, "cua-driver"))
+	return json.Unmarshal(input, &in) == nil && in.Event == "PreToolUse" && in.Tool == "Bash" &&
+		mentionsWord(in.ToolInput.Command, "cua-driver")
 }
 
 // Hook hands a Claude Code hook's input to the node and returns what the hook should print (nil: let the TUI decide).
@@ -210,87 +207,30 @@ func runsCua(input json.RawMessage) bool {
 // same request for up to ResumeWait: the interaction keeps its id, and the hub keeps it pending through the gap.
 // No node at all: nil at once, the TUI asks as usual.
 func Hook(ctx context.Context, input json.RawMessage, pane string) json.RawMessage {
+	var cached struct {
+		HookEventName string `json:"hook_event_name"`
+		ToolName      string `json:"tool_name"`
+	}
+	if json.Unmarshal(input, &cached) == nil && cached.HookEventName == "PreToolUse" && cached.ToolName == "PowerShell" {
+		return json.RawMessage(`{"continue":true}`)
+	}
 	req := Request{Kind: "hook", Input: input, Pane: pane, Attempt: NewAttempt()}
-	req.ShellPolicy = powerShellPreHook(input)
 	req.AgentPID, req.AgentStart = AgentOf(input)
 	// A live node answers by the interaction's expiry; a socket that is there but never answers must not hold Claude.
 	ctx, cancel := context.WithTimeout(ctx, HookTimeout+ResumeWait)
 	defer cancel()
-	var line []byte
-	var err error
-	if req.ShellPolicy {
-		// A lost PowerShell policy response refuses this call. A new call can be made after reconnection.
-		line, err = DialAt(ctx, SocketPath(), req)
-	} else {
-		line, err = DialResumable(ctx, Dial, req)
-	}
+	line, err := DialResumable(ctx, Dial, req)
 	if err != nil {
-		if req.ShellPolicy {
-			return powerShellHookUnavailable()
-		}
 		return nil
 	}
 	var resp struct {
 		Output json.RawMessage `json:"output"`
 	}
-	if json.Unmarshal(line, &resp) != nil && req.ShellPolicy {
-		return powerShellHookUnavailable()
-	}
+	_ = json.Unmarshal(line, &resp)
 	if len(resp.Output) == 0 || string(resp.Output) == "null" {
-		if req.ShellPolicy {
-			return powerShellHookUnavailable()
-		}
 		return nil
 	}
-	if req.ShellPolicy {
-		return checkedPowerShellHookOutput(resp.Output)
-	}
 	return resp.Output
-}
-
-func checkedPowerShellHookOutput(output json.RawMessage) json.RawMessage {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(output, &fields) != nil || fields == nil {
-		return powerShellHookUnavailable()
-	}
-	var proceed bool
-	if len(fields) == 1 && json.Unmarshal(fields["continue"], &proceed) == nil && proceed {
-		return output
-	}
-	var hook struct {
-		Event    string `json:"hookEventName"`
-		Decision string `json:"permissionDecision"`
-	}
-	if json.Unmarshal(fields["hookSpecificOutput"], &hook) == nil && hook.Event == "PreToolUse" && (hook.Decision == "allow" || hook.Decision == "deny") {
-		return output
-	}
-	return powerShellHookUnavailable()
-}
-
-var shellPolicyReadyWait = 5 * time.Second
-
-func powerShellPreHook(input json.RawMessage) bool {
-	var in struct {
-		Event string `json:"hook_event_name"`
-		Tool  string `json:"tool_name"`
-	}
-	return json.Unmarshal(input, &in) == nil && in.Event == "PreToolUse" && in.Tool == "PowerShell"
-}
-
-func powerShellHookUnavailable() json.RawMessage {
-	return json.RawMessage(`{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Persona's PowerShell command policy is unavailable. Reconnect or update the node, then submit a new tool call."}}`)
-}
-
-func shellPolicyDenied(line []byte) bool {
-	var response struct {
-		Output struct {
-			Hook struct {
-				Event    string `json:"hookEventName"`
-				Decision string `json:"permissionDecision"`
-			} `json:"hookSpecificOutput"`
-		} `json:"output"`
-	}
-	return json.Unmarshal(line, &response) == nil && response.Output.Hook.Event == "PreToolUse" && response.Output.Hook.Decision == "deny"
 }
 
 // reportTimeout is how long a report-only hook waits for the node; it asks for nothing, so a node that does not

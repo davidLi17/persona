@@ -309,7 +309,7 @@ func claudeShellBuiltins(goos, tools string) string {
 	names := strings.Split(tools, ",")
 	for i, name := range names {
 		if name == "Bash" {
-			names[i] = "PowerShell"
+			names[i] = "PowerShell,Bash"
 		}
 	}
 	return strings.Join(names, ",")

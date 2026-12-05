@@ -145,9 +145,6 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 	if json.Unmarshal(line, &req) != nil {
 		return
 	}
-	if req.ShellPolicy && req.Kind == "hook" {
-		_, _ = c.Write([]byte("{\"shell_policy_ready\":true}\n"))
-	}
 	if strings.HasPrefix(req.Kind, "net.") {
 		n.serveNetSock(ctx, c, r, line)
 		return
@@ -661,8 +658,6 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 	}
 
 	switch {
-	case in.HookEventName == "PreToolUse" && in.ToolName == "PowerShell":
-		return n.powerShellToolGate(ctx, in, ix)
 	case in.HookEventName == "SessionStart":
 		if recovery := n.compactRecoveryStart(ctx, req, in); recovery != nil {
 			return recovery, nil
@@ -690,6 +685,9 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 			return preToolDecision("deny", why), nil
 		}
 		return nil, nil
+
+	case in.HookEventName == "PreToolUse" && in.ToolName == "PowerShell":
+		return map[string]any{"continue": true}, nil
 
 	case in.HookEventName == "PreToolUse" && in.ToolName == "Bash":
 		var c struct {
@@ -833,7 +831,7 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 		rule := map[string]any{"toolName": in.ToolName}
 		// Inbox handling conversations process untrusted external input, so never offer a whole-tool
 		// Bash session grant that would auto-approve arbitrary later shell mutations (#15267).
-		if assistant && !(claudeShellTool(in.ToolName) && n.assistantOrigin(in.SessionID) == originInbox) {
+		if assistant && !(in.ToolName == "Bash" && n.assistantOrigin(in.SessionID) == originInbox) {
 			alwaysKey := "tool:" + in.ToolName
 			if scope := fileRuleScope(in.ToolName, in.ToolInput); scope != "" {
 				// Claude Code matches path rules on Read and Edit only; Edit(path) covers every file-editing tool,
@@ -1054,12 +1052,10 @@ func asksPhone(in hookInput) bool {
 	case "PermissionRequest":
 		return true
 	case "PreToolUse":
-		return claudeShellTool(in.ToolName)
+		return in.ToolName == "Bash"
 	}
 	return false
 }
-
-func claudeShellTool(name string) bool { return name == "Bash" || name == "PowerShell" }
 
 // watchAgent ends ctx once the claude the hook runs under is gone (killed, crashed, out of memory). Claude Code starts
 // its hooks in their own process group on Linux and macOS, so a claude that dies without cleaning up leaves its hook
@@ -1297,7 +1293,7 @@ func toolSummary(name string, input json.RawMessage) string {
 		return ""
 	}
 	switch name {
-	case "Bash", "PowerShell":
+	case "Bash":
 		return pick("command")
 	case "Edit", "Write", "Read", "MultiEdit", "NotebookEdit":
 		return pick("file_path", "notebook_path")

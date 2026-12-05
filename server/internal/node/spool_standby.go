@@ -28,7 +28,6 @@ func holdsForPhone(in hookInput, req sockRequest) bool {
 	if req.ReportOnly || req.Attempt == "" || !asksPhone(in) {
 		return false
 	}
-	// PowerShell's Windows policy must reach the node's AST check before it can run.
 	return !(in.HookEventName == "PreToolUse" && in.ToolName == "Bash")
 }
 
@@ -315,9 +314,6 @@ func (s *standby) answer(req sockRequest) any {
 		var in hookInput
 		if json.Unmarshal(req.Input, &in) != nil {
 			return map[string]any{"output": nil}
-		}
-		if !req.ReportOnly && in.HookEventName == "PreToolUse" && in.ToolName == "PowerShell" {
-			return map[string]any{"output": preToolDecision("deny", "Persona's command policy is unavailable while the manager is disconnected. Reconnect it before submitting a new PowerShell tool call.")}
 		}
 		if spooled(in, req) {
 			s.keep("hook", req)

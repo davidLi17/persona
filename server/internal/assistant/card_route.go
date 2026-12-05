@@ -65,15 +65,13 @@ func (s *Service) capabilityDecide(ctx context.Context, ix proto.Interaction) (p
 		return proto.Resolution{}, false, nil
 	}
 	safe := false
-	if ix.Kind == proto.IxPermission && !persona && (tool == "Bash" || tool == "PowerShell") {
+	if ix.Kind == proto.IxPermission && !persona && tool == "Bash" {
 		// A command from the inbox, or one with no text, is not the level's to settle: whoever answers the card
 		// sees where it came from and what it is.
 		if s.isInboxOrigin(ctx, ix.MachineID, ix.SessionID, false) || bashCommand(ix.ToolInput) == "" {
 			return proto.Resolution{}, false, nil
 		}
-		if tool == "Bash" {
-			safe = readonlycmd.Safe(ix.ToolInput, ix.Cwd)
-		}
+		safe = readonlycmd.Safe(ix.ToolInput, ix.Cwd)
 	}
 	rule := capabilityadapt.Rule(level, ix.Kind, tool, persona, safe)
 	var r proto.Resolution
