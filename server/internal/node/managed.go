@@ -584,9 +584,6 @@ func Launch(ctx context.Context, name string, args []string, ticket string) erro
 	nodeDir := nodeclient.DataDir()
 	if agent == "claude" {
 		if runtime.GOOS == "windows" {
-			if err := requireClaudePowerShellHooks(claudePowerShellVersionAt(ctx, exe)); err != nil {
-				return err
-			}
 		}
 		if len(resp.Clear) == 0 {
 			resp.Clear = legacyEnvClear

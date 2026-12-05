@@ -66,6 +66,13 @@ func TestHookSettingsWindowsNativeArgs(t *testing.T) {
 				pre = append(pre, block)
 			}
 			events["PreToolUse"] = pre
+			var oldPre []any
+			for _, item := range legacy["hooks"].(map[string]any)["PreToolUse"].([]any) {
+				if item.(map[string]any)["matcher"] != "Bash" {
+					oldPre = append(oldPre, item)
+				}
+			}
+			legacy["hooks"].(map[string]any)["PreToolUse"] = oldPre
 			got, _ := json.Marshal(native)
 			want, _ := json.Marshal(legacy)
 			if string(got) != string(want) {

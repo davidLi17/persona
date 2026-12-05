@@ -281,32 +281,16 @@ herdr has a native Windows build since 0.9.5 (ConPTY panes, [official notes](htt
   A Claude Code launcher starting from exactly the Windows user home uses Persona's assistant directory instead.
   The CLI kind determines this rule, including custom Claude profiles. Ordinary projects, home subdirectories and
   other Agents keep their selected directories.
-- **Claude Code shell tools**: Persona's Windows session settings enable `CLAUDE_CODE_USE_POWERSHELL_TOOL=1`, set
-  `defaultShell` to `powershell`, and append `Bash` to `permissions.deny`. The selected PowerShell 7 directory is first
-  on the session PATH. Existing environment values, permission rules and hooks are retained; user-global settings
-  files are not rewritten. Plain Claude and Persona-managed Claude profiles use the same policy, including custom
-  gateway profiles. An opaque wrapper whose own settings cannot be verified is refused with a managed-profile alternative.
+- **Claude Code shell tools**: Windows sessions prefer PowerShell through `CLAUDE_CODE_USE_POWERSHELL_TOOL=1`,
+  `defaultShell: powershell`, and the selected PS7 directory first on PATH. Persona adds no Bash deny rule; its own
+  tool sets retain both PowerShell and Bash. User environment, permissions, hooks and authentication settings remain
+  intact. Opaque wrappers retain their own settings and receive the process preference without a forced overlay.
 
-  Claude Code must support its [PowerShell tool](https://code.claude.com/docs/en/tools-reference#powershell-tool).
-  Explicit opt-in keeps that tool available when Bash is denied. A bare Bash deny also disables Monitor, including
-  WebSocket watches. `defaultShell` selects interactive `!` commands; the environment opt-in enables the model's tool.
+  Windows generated hooks retain AskUserQuestion's Pre/Post lifecycle and perform no command review. Cached
+  PowerShell PreToolUse calls continue without contacting the node or changing Claude's permission decision. There is
+  no PowerShell AST gate, policy handshake, hook-failure blocking or policy-specific CLI version floor. Existing
+  non-Windows Bash behavior remains. Voice KeyCommand and DSH wake commands use PowerShell syntax on Windows.
 
-  Persona's assistant `PreToolUse` hook matches `Bash|PowerShell`; ordinary Windows Agents also load the PowerShell
-  policy hook. `PostToolUse` retains the question-completion hook. PowerShell input is parsed without execution by a
-  fixed PowerShell parser program. Literal local pipelines and sequential commands retain Claude's normal permission
-  flow. Gated API calls must be submitted individually, with literal arguments. Expressions, assignments, script
-  blocks, dot-sourcing, redirection, stop-parsing and PowerShell evaluation wrappers require a direct-command rewrite.
-  Known explicit Bash launches are refused, including fixed executable paths and recognized launch wrappers.
-  Ordinary external programs, including Python/Node inline code, retain their existing permission flow. Their code,
-  script contents and arbitrary descendant processes are outside this tool boundary.
-
-  The hook requires the node to acknowledge policy capability within five seconds. A checked ordinary command emits
-  a continuation without an allow decision. Missing policy, disconnection or invalid responses refuse the call;
-  an acknowledged phone approval keeps its normal approval lifecycle. Edited PowerShell approval text is refused
-  before any grant is issued; submit it as a new tool call. Deploy the matching node and regenerate its hooks through
-  the normal node startup/doctor flow, then start a new Claude session. Existing sessions retain their loaded settings.
-  The PowerShell hook uses `onFailure: block` so an unavailable hook program also blocks the call; that hook field
-  requires Claude Code 2.1.295 or later. The minimum version of the separate PowerShell tool is not inferred from it.
 - **Herdr restore**: a Windows PowerShell 7 pane receives a short `resume_argv` pointing to a retained private
   `agent-resume-*.ps1` file. Repeated reports reuse the same content-addressed file, so it remains available for
   subsequent restores while the node is offline. A Windows config naming another shell does not register a POSIX
@@ -392,11 +376,11 @@ The desktop app's Code page and a `claude` in an ordinary terminal (Windows Term
 - **Held messages**: the desktop app often runs sessions in bypass permissions mode, which holds a message from another sender until the person at the computer approves it in the session; the phone says the message is waiting there. `"crossSessionInbound": "accept"` in that Claude Code's settings delivers without asking.
 - **Stop and question answers**: the inbox's priority `now` interrupts the running turn or waiting tool call so Stop and AskUserQuestion answers can be handled immediately (#5961). Measured on macOS, and on a real Windows 11 machine (2026-12-04, #23155) with a throwaway `claude` 2.1.337 in another terminal, without Persona's plugin: the node listed its AskUserQuestion as a card, and the card's answer went through the inbox pipe at priority `now` (the model had it 44 ms after the send) and ended the question; Stop cut the reply being written 154 ms after `session.interrupt`, and the stop line and its answer followed. `TestClaudeOutsideStopAnswerLiveWindows` (build tags `peerlive && windows`) runs it. Not checked on Windows: a desktop app session (it would mean writing into the owner's own app; "Desktop projects and new sessions" above), the plugin's `$.turn.abort`, and bypass permissions mode. Permission approvals, plan approvals and other dialogs still require the computer. See [Claude integration](../integrations/claude-integration.md#stop-and-answers-from-the-phone-5961).
 
-## shell
+## Shell
 
-When the node runs shell scripts on Windows, such as launcher probing and `claude --version`, it uses Git for Windows' bash (`loginShellProgram`: `CLAUDE_CODE_GIT_BASH_PATH`,
-otherwise found from `git`'s location and common install directories), the same as Claude Code itself on Windows. It doesn't use a bare `bash`: in the PATH the service gets, `System32\bash.exe` comes first, and that's WSL.
-If Git Bash can't be found, these commands don't start (the machine info has no Claude version); they never end up running in WSL.
+Windows launcher shell scripts use validated PowerShell 7 through `PERSONA_PWSH`, the configured Herdr shell, PATH or
+standard installation locations. These routes do not select Git Bash or Windows PowerShell 5. Native argv paths and
+additional optional POSIX scripts are separate entrypoints; the PS7 carrier and broader script migration are deferred.
 
 ## Real-machine checks
 

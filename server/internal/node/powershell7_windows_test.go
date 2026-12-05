@@ -217,7 +217,7 @@ func TestPowerShell7ModelRunClaudePreservesPromptAndIsolation(t *testing.T) {
 		t.Fatalf("model argument changed: %v", got.Args)
 	}
 	settings := readSettings(t, settingsArg(got.Args))
-	if settings["disableAllHooks"] != true || settings["env"].(map[string]any)[claudePowerShellToolEnv] != "1" || !slices.Contains(settings["permissions"].(map[string]any)["deny"].([]any), any("Bash")) {
+	if settings["disableAllHooks"] != true || settings["env"].(map[string]any)[claudePowerShellToolEnv] != "1" {
 		t.Fatal("the actual child argv did not receive the model-run and PowerShell policies together")
 	}
 }

@@ -93,9 +93,6 @@ func interaction(kind, tool string, persona, safeCommand bool) capability.Intera
 			return capability.InteractionInspect()
 		}
 		return capability.InteractionWrite()
-	case "PowerShell":
-		// The caller's read-only classifier understands POSIX syntax only.
-		return capability.InteractionWrite()
 	}
 	return capability.InteractionOther()
 }

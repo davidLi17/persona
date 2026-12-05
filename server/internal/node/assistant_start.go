@@ -309,7 +309,7 @@ func claudeShellBuiltins(goos, tools string) string {
 	names := strings.Split(tools, ",")
 	for i, name := range names {
 		if name == "Bash" {
-			names[i] = "PowerShell"
+			names[i] = "PowerShell,Bash"
 		}
 	}
 	return strings.Join(names, ",")
@@ -321,6 +321,10 @@ func claudeShellBuiltins(goos, tools string) string {
 // is not wrapped: it runs `personad launch`, which fetches the launcher's settings outside the sandbox and wraps only
 // the agent it execs (launchExec).
 func (n *Node) assistantCLICommand(shell, launcher, cwd string, itself bool, args, env []string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		env = osproc.PowerShellEnvironment(shell, env)
+		env = append(withoutEnv(env, []string{claudePowerShellToolEnv}), claudePowerShellToolEnv+"=1")
+	}
 	command := n.launcherCommandIn(launcher, envValue(env, "CLAUDE_CONFIG_DIR"), scriptPath)
 	if itself {
 		command = commandInProfile(localClaudeCommand(), envValue(env, "CLAUDE_CONFIG_DIR"), scriptPath)
