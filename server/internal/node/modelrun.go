@@ -869,6 +869,9 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 			return proto.ModelRunAnswer{}, fmt.Errorf("model.run: %s CLI executable not found", p.Launcher)
 		}
 		launcherCmd = scriptPath(bin)
+		if runtime.GOOS == "windows" {
+			launcherCmd = "& " + launcherCmd
+		}
 	}
 
 	runCold := func(includeEffort bool) (proto.ModelRunAnswer, bool, error) {

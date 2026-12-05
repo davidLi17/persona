@@ -26,6 +26,20 @@ func init() {
 	if os.Getenv("PERSONA_PWSH_TEST_HELPER") != "1" {
 		return
 	}
+	if mode := os.Getenv("PERSONA_PWSH_TEST_MODE"); mode == "agy" || mode == "agy-exit" {
+		cwd, _ := os.Getwd()
+		input, _ := io.ReadAll(os.Stdin)
+		record, _ := json.Marshal(map[string]any{"args": os.Args[1:], "cwd": cwd, "input": string(input), "home": os.Getenv("HOME"), "profile": os.Getenv("USERPROFILE")})
+		if err := os.WriteFile(os.Getenv("PERSONA_PWSH_TEST_RECORD"), record, 0o600); err != nil {
+			os.Exit(2)
+		}
+		if mode == "agy-exit" {
+			_, _ = os.Stderr.WriteString("controlled builtin failure\n")
+			os.Exit(23)
+		}
+		_, _ = os.Stdout.WriteString(`{"event":"init","conversation_id":"test","init":{"model":"test-model"}}` + "\n" + `{"event":"result","result":{"status":"SUCCESS","response":"agy-ok","num_turns":1,"usage":{"input_tokens":3,"output_tokens":1}}}` + "\n")
+		os.Exit(0)
+	}
 	if os.Getenv("PERSONA_PWSH_TEST_MODE") == "claude" {
 		cwd, _ := os.Getwd()
 		input, _ := io.ReadAll(os.Stdin)
@@ -441,5 +455,51 @@ func TestPowerShell7PanePolicyAndExitEvidence(t *testing.T) {
 	}
 	if err, _ := p.verdict("__PERSONA_START_EXIT__:agent-start-other.ps1:23", func() bool { return true }); err != nil {
 		t.Fatal("old evidence ended current start")
+	}
+}
+
+func TestPowerShell7BuiltinAgyModelRunUsesAbsoluteExecutable(t *testing.T) {
+	powerShell7ForTest(t)
+	program := powerShell7FakeProgram(t, "agy ' 中文.exe")
+	t.Setenv("PERSONA_PWSH_TEST_HELPER", "1")
+	t.Setenv("PERSONA_PWSH_TEST_MODE", "agy")
+	record := filepath.Join(t.TempDir(), "record.json")
+	t.Setenv("PERSONA_PWSH_TEST_RECORD", record)
+	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", t.TempDir())
+	n, _ := testNode(t)
+	n.runtimeHost = &RuntimeHost{}
+	n.runtimeHost.agy.bin = program
+	params := proto.ModelRunParams{Launcher: "builtin-agy-test", Model: "model ' $[]", Effort: "high", Prompt: "exact 中文\r\n' $[]", System: "isolated system"}
+	answer, err := n.modelRunAgyCold(t.Context(), params, true, context.DeadlineExceeded)
+	if err != nil || answer.Text != "agy-ok" {
+		t.Fatalf("%+v %v", answer, err)
+	}
+	data, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Args                      []string
+		Cwd, Input, Home, Profile string
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	for flag, value := range map[string]string{"--model": params.Model, "--effort": params.Effort, "--input-format": "stream-json", "--output-format": "stream-json", "--agent": agyModelRunAgentName} {
+		i := slices.Index(got.Args, flag)
+		if i < 0 || i+1 >= len(got.Args) || got.Args[i+1] != value {
+			t.Errorf("%s=%q: %v", flag, value, got.Args)
+		}
+	}
+	var input struct{ Message struct{ Content string } }
+	if err := json.Unmarshal([]byte(got.Input), &input); err != nil || input.Message.Content != params.Prompt {
+		t.Fatalf("stdin=%q %v", got.Input, err)
+	}
+	if got.Home != got.Profile || !strings.HasPrefix(got.Home, got.Cwd) || !strings.HasSuffix(got.Home, "agy-home") {
+		t.Fatalf("isolation: %+v", got)
+	}
+	t.Setenv("PERSONA_PWSH_TEST_MODE", "agy-exit")
+	if _, err := n.modelRunAgyCold(t.Context(), params, true, context.DeadlineExceeded); err == nil || !strings.Contains(err.Error(), "controlled builtin failure") {
+		t.Fatalf("nonzero native exit: %v", err)
 	}
 }
