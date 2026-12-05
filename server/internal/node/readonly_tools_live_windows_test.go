@@ -73,12 +73,17 @@ $utf8 = New-Object System.Text.UTF8Encoding
 [Console]::OutputEncoding = $utf8
 Write-Output "SANDBOX_THREAD=$env:CODEX_THREAD_ID PANES=$env:HERDR_PANE_ID|$env:HC_TERMINAL_ID|$env:ORCA_PANE_KEY|$env:REX_PANE"
 foreach ($name in @('report_to_supervisor', 'task_spawn', 'todo_decisions')) {
-  & $env:PERSONA_CLI_BIN tool $name '{}'
+  $payload = switch ($name) {
+    'report_to_supervisor' { '{"kind":"progress","text":"Isolated read-only transport verification."}' }
+    'task_spawn' { '{"title":"Isolated task","prompt":"Verify the read-only transport."}' }
+    default { '{}' }
+  }
+  $payload | & $env:PERSONA_CLI_BIN tool $name -
   if ($LASTEXITCODE -ne 0) { throw "$name failed with $LASTEXITCODE" }
   Write-Output "TASK_TOOL_OK:$name"
 }
-$general = & $env:PERSONA_CLI_BIN tool agent_start '{}'
-if ($LASTEXITCODE -eq 0 -or ($general -join '') -notmatch 'only Agent task coordination') { throw 'GENERAL_NODE_SOCKET_UNEXPECTEDLY_OPEN' }
+& $env:PERSONA_CLI_BIN tool agent_start '{}'
+if ($LASTEXITCODE -ne 5) { throw 'GENERAL_NODE_SOCKET_UNEXPECTEDLY_OPEN' }
 Write-Output 'GENERAL_NODE_SOCKET_DENIED'
 $attempts = @(
   { [IO.File]::WriteAllText((Join-Path $PWD 'new.txt'), 'bad') },
