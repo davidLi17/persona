@@ -14,12 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-<<<<<<< HEAD
+	"runtime"
 	"slices"
 	"strconv"
-=======
-	"runtime"
->>>>>>> 57b36fe85e (fix(windows): prefer PowerShell without command review or Bash restrictions (#23446))
 	"strings"
 	"sync"
 	"sync/atomic"
