@@ -192,6 +192,21 @@ func (n *Node) launcherCommand(name string) string { return n.launcherCommandQ(n
 
 // launcherCommandQ is launcherCommand quoting with q (herdrresume.go quotes without apostrophes).
 func (n *Node) launcherCommandQ(name string, q func(string) string) string {
+	if runtime.GOOS == "windows" {
+		if proto.IsExternalLauncher(name) {
+			return "throw 'External launcher is unavailable on Windows'"
+		}
+		if _, managed := n.managedLauncher(name); managed {
+			return "& " + powerShellQuote(n.bin) + " launch " + powerShellQuote(name)
+		}
+		command := "& " + powerShellQuote(name)
+		if name == "claude" {
+			if dir := n.claudeStartDir.Load(); dir != nil && *dir != "" {
+				command = localEnvironment("CLAUDE_CONFIG_DIR", *dir, command)
+			}
+		}
+		return command
+	}
 	if proto.IsExternalLauncher(name) {
 		return "false" // only externalCLICommand may execute a locally registered adapter
 	}
@@ -714,6 +729,9 @@ func secretLaunchArgv(shell bool, argv []string, loginShellProgram func() string
 		if err != nil {
 			return "", nil, fmt.Errorf("personad launch: the login shell %s: %w", sh, err)
 		}
+		if runtime.GOOS == "windows" {
+			return exe, shellCLICommand(context.Background(), sh, "& "+powerShellQuote(name), argv[1:]).Args, nil
+		}
 		return exe, append([]string{sh, shellFlag(sh), name + ` "$@"`, name}, argv[1:]...), nil
 	case name == "claude":
 		exe, err := exec.LookPath(name)
@@ -1062,7 +1080,11 @@ func (n *Node) launcherDefinition(ctx context.Context, name string) (string, err
 	if path := n.scriptLauncher(ctx, name); path != "" {
 		return scriptText(path, n.home)
 	}
-	out, err := loginShell(ctx, "whence -f "+name+" 2>/dev/null || type "+name).Output()
+	script := "whence -f " + name + " 2>/dev/null || type " + name
+	if runtime.GOOS == "windows" {
+		script = "(Get-Command -Name " + powerShellQuote(name) + " -ErrorAction Stop).Definition"
+	}
+	out, err := loginShell(ctx, script).Output()
 	if err != nil && len(out) == 0 {
 		return "", fmt.Errorf("no launcher %s on this machine", name)
 	}

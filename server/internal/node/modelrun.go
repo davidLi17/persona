@@ -195,7 +195,7 @@ func (n *Node) modelRunClaude(ctx context.Context, p proto.ModelRunParams, dir s
 		b.WriteString(" --system-prompt-file " + scriptPath(path))
 	}
 	if p.Model != "" {
-		b.WriteString(" --model " + shellQuote(p.Model))
+		b.WriteString(" --model " + localShellQuote(p.Model))
 	}
 	if p.Effort != "" {
 		b.WriteString(" --effort " + p.Effort)
@@ -215,6 +215,15 @@ func (n *Node) modelRunClaude(ctx context.Context, p proto.ModelRunParams, dir s
 		return proto.ModelRunAnswer{}, err
 	}
 	cmd := loginShell(ctx, "cd "+scriptPath(dir)+" && "+n.launcherForScript(p.Launcher)+b.String()+" < "+scriptPath(in))
+	if runtime.GOOS == "windows" {
+		input, openErr := os.Open(in)
+		if openErr != nil {
+			return proto.ModelRunAnswer{}, openErr
+		}
+		defer input.Close()
+		cmd = loginShell(ctx, n.launcherForScript(p.Launcher)+b.String())
+		cmd.Dir, cmd.Stdin = dir, input
+	}
 	killGroupOnCancel(cmd)
 	raw, runErr := cmd.CombinedOutput() // claude -p repeats no prompt: what it prints is its result or its error
 	text := strings.TrimSpace(string(raw))
@@ -253,9 +262,13 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 	}
 	var flags strings.Builder
 	for _, arg := range args {
-		flags.WriteString(" " + shellQuote(arg))
+		flags.WriteString(" " + localShellQuote(arg))
 	}
 	cmd := loginShell(ctx, "cd "+scriptPath(dir)+" && "+codexShellWith(n.launcherForScript(launcher)+flags.String(), "")+" < "+scriptPath(input.Name()))
+	if runtime.GOOS == "windows" {
+		cmd = loginShell(ctx, n.launcherForScript(launcher)+flags.String())
+		cmd.Dir, cmd.Stdin = dir, input
+	}
 	cmd.Env = append(cmd.Environ(), modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin)...)
 	return cmd, nil
 }
@@ -862,7 +875,7 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 		var b strings.Builder
 		// --agent persona-model-run: binds the run to our workspace zero-tool custom agent (tools: [], mcpServers: [],
 		// commandExecutionPolicy: off, skills: [], plugins: []) and delivers p.System as its system prompt.
-		b.WriteString(" --agent " + shellQuote(agyModelRunAgentName))
+		b.WriteString(" --agent " + localShellQuote(agyModelRunAgentName))
 		// --input-format stream-json: reads a single NDJSON user turn from stdin rather than passing the prompt on argv.
 		b.WriteString(" --input-format stream-json")
 		// --output-format stream-json: emits structured NDJSON init/step_update/result events for answer, model, and usage.
@@ -873,7 +886,7 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 		b.WriteString(" --settings " + scriptPath(settingsPath))
 		if p.Model != "" {
 			// --model: selects the explicit Antigravity model ID for this turn.
-			b.WriteString(" --model " + shellQuote(p.Model))
+			b.WriteString(" --model " + localShellQuote(p.Model))
 		}
 		if includeEffort && p.Effort != "" && !proto.IsOrchestratorModelID(p.Model) {
 			// --effort: passes the requested reasoning effort (low|medium|high|xhigh|max).
@@ -891,6 +904,16 @@ func (n *Node) modelRunAgyCold(ctx context.Context, p proto.ModelRunParams, buil
 		defer cancelRun(nil)
 
 		cmd := loginShell(runCtx, script)
+		if runtime.GOOS == "windows" {
+			input, openErr := os.Open(inPath)
+			if openErr != nil {
+				return proto.ModelRunAnswer{}, false, openErr
+			}
+			defer input.Close()
+			cmd = loginShell(runCtx, launcherCmd+b.String())
+			cmd.Dir, cmd.Stdin = dir, input
+			cmd.Env = withAgyFileSignIn(append(withoutEnv(cmd.Environ(), []string{"HOME", "USERPROFILE"}), "HOME="+isoHome, "USERPROFILE="+isoHome), filepath.Join(isoHome, ".gemini", "antigravity-cli"))
+		}
 		killGroupOnCancel(cmd)
 		return runAgyModelCommandInDetailed(runCtx, cancelRun, cmd, p, isoHome, timedOut)
 	}

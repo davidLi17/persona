@@ -35,6 +35,8 @@ Read this before changing the Windows node (#1090), or developing or testing `pe
 
 ## Processes and shells
 
+- **PowerShell 7 migration** (#23446): Windows launchers and terminals now use native PowerShell scripts, profiles and quoting. The Git Bash handoff and MSYS advice below records older failures; it does not describe the current Windows launch path. Keep POSIX quoting for non-Windows commands, use literal PowerShell strings for Windows values, and test actual argv, stdin, exit status and parent-shell survival. Classic Herdr must apply its PowerShell 7 configuration before creating a pane.
+
 - **Background Codex does not need an interactive shell** (#22272): build isolation flags as argv, use a native
   working directory and file stdin, and keep source attribution and npm-shim resolution on the native path. A
   system-file TOML value contains escaped backslashes even after ordinary paths use forward slashes; Go's MSVC

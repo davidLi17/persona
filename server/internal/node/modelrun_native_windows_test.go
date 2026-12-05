@@ -171,12 +171,10 @@ func TestModelRunCodexWindowsManagedCommand(t *testing.T) {
 }
 
 func TestWindowsBackgroundShellKeepsQuotedPaths(t *testing.T) {
-	if gitBash() == "" {
-		t.Skip("requires Git Bash for the compatibility route")
-	}
+	powerShell7ForTest(t)
 	t.Setenv("HOME", t.TempDir())
 	want := `model_instructions_file="C:\\work space\\system's.md"`
-	cmd := loginShell(t.Context(), "printf '%s' "+shellQuote(want))
+	cmd := loginShell(t.Context(), "[Console]::Out.Write("+powerShellQuote(want)+")")
 	killGroupOnCancel(cmd)
 	out, err := cmd.Output()
 	if err != nil || string(out) != want {
