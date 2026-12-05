@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ func TestLiveReadonlyCodexTaskToolsAndProjectDenial(t *testing.T) {
 		t.Skip("set PERSONA_CODEX_BIN, PERSONA_CLI_BIN and PERSONA_READONLY_CAP_HOME")
 	}
 	dir := readonlySocketTestDir(t)
+	readonlyRetainedSockets(t)
 	t.Setenv("PERSONA_HOME", dir)
 	n := codexTestNode(t)
 	hub := withFakeHub(t, n)
@@ -37,9 +39,11 @@ func TestLiveReadonlyCodexTaskToolsAndProjectDenial(t *testing.T) {
 	n.codices = newCodexRegistry()
 	n.codices.byPane = map[string]string{"w:p1": knownHome}
 	n.codices.threads[public] = codexSource{thread: thread, home: knownHome}
+	var tokenQueries atomic.Int32
 	originalTokenQuery := readonlyPeerRestrictedSIDs
 	t.Cleanup(func() { readonlyPeerRestrictedSIDs = originalTokenQuery })
 	readonlyPeerRestrictedSIDs = func(pid int) ([]string, error) {
+		tokenQueries.Add(1)
 		n.codices.mu.Lock()
 		roots := n.codices.byPanePID
 		starts := n.codices.byPanePIDStart
@@ -158,6 +162,43 @@ Write-Output 'PROJECT_CREATE_MODIFY_DELETE_RENAME_MKDIR_DENIED'
 		}
 	}
 	run()
+	// Standby must not accept the capability-bearing socket's protocols after
+	// the active Node disconnects. Keep the exact same socket object across owners.
+	beforeStandby, err := os.Stat(nodeclient.SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	standby := newStandby(nil, t.Logf)
+	standby.want()
+	t.Cleanup(standby.unwant)
+	afterStandby, err := os.Stat(nodeclient.SocketPath())
+	if err != nil || !os.SameFile(beforeStandby, afterStandby) {
+		t.Fatal("offline handover replaced the granted socket")
+	}
+	ping, pingErr := nodeclient.DialAt(context.Background(), nodeclient.SocketPath(), nodeclient.Request{Kind: "ping"})
+	if pingErr != nil || !strings.Contains(string(ping), `"standby":true`) {
+		t.Fatalf("offline socket is not served by standby: %s %v", ping, pingErr)
+	}
+	const offlineBody = `
+$ErrorActionPreference = 'Stop'
+'{"kind":"progress","text":"Isolated offline transport verification."}' | & $env:PERSONA_CLI_BIN tool report_to_supervisor -
+if ($LASTEXITCODE -eq 0) { throw 'OFFLINE_COORDINATION_UNEXPECTEDLY_ALLOWED' }
+Write-Output 'OFFLINE_COORDINATION_DENIED'
+`
+	if err := os.WriteFile(script, []byte(offlineBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	beforeQueries := tokenQueries.Load()
+	offlineCtx, stopOffline := context.WithTimeout(t.Context(), 45*time.Second)
+	defer stopOffline()
+	offline := exec.CommandContext(offlineCtx, codex, args...)
+	offline.Env = append(withoutEnv(os.Environ(), []string{"CODEX_HOME", "CODEX_THREAD_ID", "PERSONA_HOME", "HERDR_PANE_ID", "HERDR_PANE", "HERDR_SESSION", "HC_TERMINAL_ID", "TERN_PANE", "TMUX_PANE", "ORCA_AGENT_PANE"}), "CODEX_HOME="+capHome, "CODEX_THREAD_ID="+thread, "PERSONA_HOME="+dir, "PERSONA_CLI_BIN="+cli)
+	offlineOutput, offlineErr := offline.CombinedOutput()
+	t.Logf("real Codex sandbox offline: %s", offlineOutput)
+	if offlineErr != nil || !strings.Contains(string(offlineOutput), "OFFLINE_COORDINATION_DENIED") || tokenQueries.Load() <= beforeQueries {
+		t.Fatalf("offline standby did not deny the real restricted connection: %v", offlineErr)
+	}
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
 	if len(hub.mcp) != 6 {

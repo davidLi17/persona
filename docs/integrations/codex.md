@@ -24,7 +24,9 @@ tokens and other platforms retain the existing protocol.
 The peer must descend from the discovered Codex process for the same pane and
 thread, with a matching process start mark. Caller-supplied identity fields and
 environment variables cannot establish ownership. Hub task and guest checks still
-apply. A failed peer/token query fails closed.
+apply. A failed peer/token query fails closed. Standby closes restricted or unverifiable
+Windows connections before accepting any protocol, including when it inherits a
+retained socket with a previously granted capability.
 
 New Windows read-only launches use the local Codex CLI, preserving the selected
 model, effort and permissions profile. They skip shared thread preparation and
@@ -732,6 +734,18 @@ it never clears input, pastes again, or retries Enter. The existing client messa
 Even an exact match with earlier assistant text does not authorize submitting a pre-existing draft: text equality alone
 cannot prove ownership or that an earlier message was not already delivered. App-server and Botmux sends retain their
 own receipt paths; Botmux has no readable terminal composer.
+
+On Windows the terminal (ConPTY, under Orca and herdr alike) hands Codex a paste as key presses, and Codex gathers
+them into one paste only once they stop coming: an Enter among them goes into the paste instead of submitting it. The
+hosts' prompt presses Enter on a timer (150 ms plus 10 ms a line, at most 1 s), which a long message outlasts: a
+15-line message sat in the box unsent (#19710). So there a message to a Codex in a terminal goes in as its first
+message does: one bracketed paste, then one Enter once two looks in a row show it in the box: the text, or
+`[Pasted Content N chars]` chips adding up to it, or, in a box too short for it (Codex then shows its last rows), its
+end over at least 8 rows; a paste's end shows only once all of it is in. Orca's screen has no blank rows and Codex
+hides `? for shortcuts` while its box holds text, so the status row reads as the draft's last row; it is set aside only
+when everything above it is the message. A box that does not show the message within 2 seconds plus 2 ms a character
+(at most 30 seconds) gets no Enter, and the send is `delivered: "unknown"`. The confirmation above follows as before.
+Elsewhere the host's prompt goes in unchanged (`server/internal/node/codex_windows_send.go`).
 
 ### Tests
 

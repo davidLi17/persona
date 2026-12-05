@@ -11,9 +11,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"golang.org/x/sys/windows"
 )
@@ -282,4 +284,108 @@ func TestReadonlyToolAuthenticatesRealWindowsDescendant(t *testing.T) {
 	if got := n.readonlyAgentCaller(cmd.Process.Pid, sockRequest{CodexThreadID: thread}); got != public {
 		t.Fatalf("real Windows child lost verified parent: got %q lineage %v", got, readonlyProcessLineage(cmd.Process.Pid))
 	}
+}
+
+func TestWindowsReadonlyClearKeepsFreshLazyThreadBinding(t *testing.T) {
+	n, f, home, cwd := clearCodexNode(t)
+	n.codices = newCodexRegistry()
+	n.codices.config.LegacyHome = filepath.Join(home, ".codex")
+	n.codices.config.Homes = []string{filepath.Join(home, ".codex")}
+	n.codices.scan = func() []codexProcess { return nil }
+	n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
+	n.state.update(sidB, func(st *sessionState) bool { st.AppMode = proto.ModePlan; return true })
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	var files []codexStartFile
+	// Windows sends an escaped PowerShell command. Read the production start
+	// file when it is submitted instead of applying a POSIX-only command regex.
+	f.after(func(c herdrCall) {
+		if c.Method != "pane.send_input" || str(c.Params["pane_id"]) != clearPaneID {
+			return
+		}
+		paths, _ := filepath.Glob(filepath.Join(n.dir, "codex-start-*", "start.json"))
+		for _, path := range paths {
+			mu.Lock()
+			if seen[path] {
+				mu.Unlock()
+				continue
+			}
+			body, err := os.ReadFile(path)
+			var start codexStartFile
+			if err != nil || json.Unmarshal(body, &start) != nil {
+				mu.Unlock()
+				continue
+			}
+			seen[path] = true
+			files = append(files, start)
+			mu.Unlock()
+			f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", "", proto.StatusIdle, clearPaneID, "w1:t1", "w1", cwd, "")}, nil))
+		}
+	})
+	reply, err := request(t, n, nodeproto.MethodSessionClear, map[string]any{"session_id": sidB, "title": "My agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := reply["session_id"].(string)
+	if reply["ok"] != true || reply["previous_session_id"] != sidB || !isCodexWaitID(id) || id == sidB {
+		t.Fatalf("clear did not create a fresh waiting identity: %+v", reply)
+	}
+	w := n.codexWaitByID(id)
+	if w == nil || w.pane != clearPaneID || w.excluded != sidB {
+		t.Fatalf("clear lost its previous-thread exclusion: %+v", w)
+	}
+	if n.attachCodexWait(t.Context(), w, sidB, "stale report") {
+		t.Fatal("read-only clear accepted the previous thread")
+	}
+	rows := listSessions(t, n)
+	var waiting []proto.Session
+	for _, row := range rows {
+		if row.PaneID == clearPaneID {
+			waiting = append(waiting, row)
+		}
+	}
+	if len(waiting) != 1 || waiting[0].SessionID != id || waiting[0].Cwd != cwd || !waiting[0].AwaitingFirstMessage || waiting[0].Capabilities == nil || !waiting[0].Capabilities.Send || !waiting[0].Capabilities.Terminal {
+		t.Fatalf("fresh waiting row is not visible to the client: %+v", waiting)
+	}
+	mu.Lock()
+	starts := append([]codexStartFile(nil), files...)
+	mu.Unlock()
+	if len(starts) != 1 || codexOnRemote(starts[0].Argv) {
+		t.Fatalf("read-only clear did not submit one local start: %+v; commands=%v", starts, f.trace("pane.send_input"))
+	}
+	var profileBits uint8
+	for i := 1; i+1 < len(starts[0].Argv); i++ {
+		if starts[0].Argv[i] == "-c" {
+			profileBits |= codexReadOnlyNetworkConfigBit(starts[0].Argv[i+1])
+			i++
+		}
+	}
+	reason := codexSandboxModeReason(starts[0].Argv, []string{"CODEX_HOME=" + filepath.Join(home, ".codex")}, home)
+	if profileBits != codexReadOnlyNetworkConfigAllBits || reason == nil || reason.Args["mode"] != "read-only" {
+		t.Fatalf("clear lost its read-only profile: %q (%+v)", starts[0].Argv, reason)
+	}
+	writeThread(t, home, switchedThread, cwd, "")
+	f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", switchedThread, proto.StatusIdle, clearPaneID, "w1:t1", "w1", cwd, "")}, nil))
+	_ = listSessions(t, n)
+	n.lookForCodexThreadsOnce(t.Context(), []*codexWait{w}, true)
+	if got := n.codexAttachedThread(id); got != switchedThread {
+		t.Fatalf("discovery did not replace the waiting identity: %q", got)
+	}
+	var current []proto.Session
+	for _, row := range listSessions(t, n) {
+		if row.PaneID == clearPaneID {
+			current = append(current, row)
+		}
+	}
+	if len(current) != 1 || current[0].SessionID != switchedThread || current[0].AwaitingFirstMessage {
+		t.Fatalf("native thread did not replace the waiting row: %+v", current)
+	}
+	st, _ := n.state.get(switchedThread)
+	if st.AppMode != proto.ModePlan || st.Model != "gpt-6" || st.ModelEffort != "high" || st.InheritedTitle != "My agent" || st.Pane != clearPaneID {
+		t.Fatalf("clear lost permissions or metadata: %+v", st)
+	}
+	if old, _ := n.state.get(sidB); old.Pane != "" {
+		t.Fatalf("previous thread retained the pane: %+v", old)
+	}
+	closesNothing(t, f)
 }

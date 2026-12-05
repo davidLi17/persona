@@ -75,21 +75,29 @@ func (n *Node) readonlySocketHomes() []string {
 
 // Inspect the OS token before interpreting HTTP, hooks, tunnels or node commands.
 func (n *Node) restrictReadonlySocket(ctx context.Context, c net.Conn) bool {
-	pid, err := ccPluginPeerPID(c)
+	restricted, err := readonlySocketRestricted(c)
 	if err != nil {
 		return true
 	}
-	sids, err := readonlyPeerRestrictedSIDs(pid)
-	if err != nil {
-		return true
-	}
-	// An old socket ACL can outlive the capability inventory across exec or a
-	// home change. Unknown restricted tokens must never reach the full protocol.
-	if len(sids) > 0 {
+	if restricted {
 		n.serveReadonlyTool(ctx, c)
 		return true
 	}
 	return false
+}
+
+func readonlySocketRestricted(c net.Conn) (bool, error) {
+	pid, err := ccPluginPeerPID(c)
+	if err != nil {
+		return false, err
+	}
+	sids, err := readonlyPeerRestrictedSIDs(pid)
+	if err != nil {
+		return false, err
+	}
+	// An old socket ACL can outlive the capability inventory across exec or a
+	// home change. Unknown restricted tokens must never reach the full protocol.
+	return len(sids) > 0, nil
 }
 
 func readonlyToolName(name string) bool {

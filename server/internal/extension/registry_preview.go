@@ -75,9 +75,9 @@ func (pv *Preview) MarketTrust() (string, string) { return pv.marketSpec, pv.mar
 // WebBundleSnapshot returns the server-verified page from this preview, when present.
 func (pv *Preview) WebBundleSnapshot(pageID string) *WebBundleSnapshot { return pv.webBundles[pageID] }
 
-// WebBundleDiff compares the verified pages available when the upgrade preview was staged.
-func (pv *Preview) WebBundleDiff(pageID string) WebBundleDiff {
-	return DiffWebBundles(pv.previousWebBundles[pageID], pv.webBundles[pageID])
+// webBundleChanges compares the verified pages available when the upgrade preview was staged.
+func (pv *Preview) webBundleChanges(pageID string) webBundleDiff {
+	return diffWebBundles(pv.previousWebBundles[pageID], pv.webBundles[pageID])
 }
 
 // previewIDPattern is what newID makes: a preview's staging directory is named so (staging/<id>).
@@ -217,6 +217,8 @@ func MorePermissions(cur *Extension, m *Manifest) bool {
 		slices.ContainsFunc(m.Surfaces(), func(t string) bool { return !slices.Contains(was.Surfaces(), t) }) ||
 		len(newChannels(was, m)) > 0 || len(newSendsAsUser(was, m)) > 0 || len(newOutboundSenders(was, m)) > 0 || len(newRepositoryHosts(was, m)) > 0 ||
 		len(newWebShells(was, m)) > 0 || len(newAgentSkills(was, m)) > 0 ||
+		len(newMCPTools(was, m)) > 0 || len(newAgentMCPTools(was, m)) > 0 ||
+		len(newSchedules(was, m)) > 0 ||
 		slices.ContainsFunc(m.ContributesTo(), func(t string) bool { return !slices.Contains(was.ContributesTo(), t) })
 }
 
@@ -323,7 +325,7 @@ func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, ren
 			err = r.checkPackageContext(ctx, m, root)
 		}
 		if err == nil {
-			pv.webBundles, err = verifyWebPackage(ctx, m, root)
+			pv.webBundles, err = verifyWebPackage(ctx, m, root, r.platform)
 		}
 		if err == nil {
 			err = CheckTriageRules(m)
@@ -470,6 +472,9 @@ func (r *Registry) checkPackageFiles(ctx context.Context, m *Manifest, root stri
 			}
 		}
 	}
+	if err := checkPromptSectionFiles(m, root); err != nil {
+		return err
+	}
 	for _, l := range m.Looks() {
 		if err := CheckLookFiles(l, root); err != nil {
 			return err
@@ -561,6 +566,7 @@ func (r *Registry) conflictsCandidates(m *Manifest, candidates []*Manifest) erro
 		}
 	}
 	errs = append(errs, claimClashes(m, owners)...)
+	errs = append(errs, r.mcpToolFamilyClashes(m)...)
 	return errors.Join(errs...)
 }
 
