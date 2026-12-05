@@ -64,6 +64,8 @@ export interface FileContent {
   /** Asked with stream=1 and binary: no `data`; the bytes come from fileDownloadURL (Range), `revision` pins them. */
   stream?: boolean;
   revision?: string;
+  /** Optional client-only override URL (used by archive entry previews to reuse Office/Workbook viewers). */
+  download_url?: string;
 }
 
 export interface GitFile {
