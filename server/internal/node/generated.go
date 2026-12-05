@@ -61,7 +61,7 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 	notify := map[string]any{"hooks": []any{hook(10)}}
 	postQuestion := map[string]any{"matcher": "AskUserQuestion", "hooks": notify["hooks"]}
 	pre := []any{blocking("AskUserQuestion")}
-	if assistant && goos != "windows" {
+	if assistant {
 		pre = append(pre, blocking("Bash"))
 	}
 

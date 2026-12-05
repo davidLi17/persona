@@ -44,17 +44,32 @@ func TestClaudePowerShellPreferencesPreserveUserPolicy(t *testing.T) {
 		}
 	}
 }
-func TestClaudePowerShellGeneratedHooksHaveNoCommandReview(t *testing.T) {
+func TestClaudePowerShellGeneratedHooksPreserveLegacyBash(t *testing.T) {
 	for _, assistant := range []bool{false, true} {
-		s := hookSettingsForOS("windows", "personad.exe", t.TempDir(), assistant)
+		dir := t.TempDir()
+		s := hookSettingsForOS("windows", "personad.exe", dir, assistant)
 		hooks := s["hooks"].(map[string]any)
-		for _, item := range hooks["PreToolUse"].([]any) {
+		pre := hooks["PreToolUse"].([]any)
+		want := []string{"AskUserQuestion"}
+		if assistant {
+			want = append(want, "Bash") // The pre-existing assistant gate is unchanged.
+		}
+		if len(pre) != len(want) {
+			t.Fatalf("assistant=%v: wrong PreToolUse lifecycle: %v", assistant, pre)
+		}
+		for i, item := range pre {
 			h := item.(map[string]any)
-			if h["matcher"] != "AskUserQuestion" {
-				t.Fatal("command review hook retained", h)
+			if h["matcher"] != want[i] {
+				t.Fatal("PowerShell review added or legacy hook changed", h)
+			}
+			command := h["hooks"].([]any)[0].(map[string]any)
+			if command["command"] != "personad.exe" || command["timeout"] != 86400 ||
+				!reflect.DeepEqual(command["args"], []string{"hook", "--persona-home", dir}) || command["onFailure"] != nil {
+				t.Fatal("legacy native hook invocation changed", command)
 			}
 		}
-		if len(hooks["PostToolUse"].([]any)) != 1 {
+		post := hooks["PostToolUse"].([]any)
+		if len(post) != 1 || post[0].(map[string]any)["matcher"] != "AskUserQuestion" {
 			t.Fatal("question lifecycle removed")
 		}
 		if p, ok := s["permissions"].(map[string]any); ok && slices.Contains(p["deny"].([]any), any("Bash")) {
