@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -71,6 +72,10 @@ func (n *Node) claudeOnboardingConfig(ctx context.Context) string {
 // shellClaudeConfigDir reads CLAUDE_CONFIG_DIR from the interactive login shell. It is a variable so tests can stay
 // shell-free.
 var shellClaudeConfigDir = func(ctx context.Context) string {
+	if runtime.GOOS == "windows" {
+		dir, _ := loginShellConfigDir(ctx)
+		return dir
+	}
 	pctx, cancel := context.WithTimeout(ctx, onboardingShellEnvTimeout)
 	defer cancel()
 	out, err := loginShell(pctx, localEnvironmentRead("CLAUDE_CONFIG_DIR", "")).Output()
