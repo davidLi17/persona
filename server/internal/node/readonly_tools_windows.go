@@ -14,12 +14,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
-// The resident listener and its ACL can outlive an individual Node connection.
-var readonlySocketCapabilities sync.Map
+// A seam for testing unknown restricted tokens without modifying OS accounts.
+var readonlyPeerRestrictedSIDs = peerRestrictedSIDs
 
 func (n *Node) refreshReadonlySocket(ctx context.Context) {
 	go func() {
@@ -39,8 +38,6 @@ func (n *Node) refreshReadonlySocket(ctx context.Context) {
 					if err != nil || granted[home] == sid.String() {
 						continue
 					}
-					// Register before granting: a newly admitted token must be restricted.
-					readonlySocketCapabilities.Store(sid.String(), true)
 					if err := allowReadonlyCodexSocket(path, home); err != nil {
 						n.logf("read-only Codex socket capability: %v", err)
 						continue
@@ -82,15 +79,15 @@ func (n *Node) restrictReadonlySocket(ctx context.Context, c net.Conn) bool {
 	if err != nil {
 		return true
 	}
-	sids, err := peerRestrictedSIDs(pid)
+	sids, err := readonlyPeerRestrictedSIDs(pid)
 	if err != nil {
 		return true
 	}
-	for _, sid := range sids {
-		if _, ok := readonlySocketCapabilities.Load(sid); ok {
-			n.serveReadonlyTool(ctx, c)
-			return true
-		}
+	// An old socket ACL can outlive the capability inventory across exec or a
+	// home change. Unknown restricted tokens must never reach the full protocol.
+	if len(sids) > 0 {
+		n.serveReadonlyTool(ctx, c)
+		return true
 	}
 	return false
 }

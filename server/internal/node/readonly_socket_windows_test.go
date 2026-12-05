@@ -226,3 +226,40 @@ func TestReadonlySocketNormalTokenKeepsGeneralProtocol(t *testing.T) {
 		t.Fatal("peer token query stalled")
 	}
 }
+
+func TestReadonlySocketUnknownRestrictedTokenCannotUseGeneralProtocol(t *testing.T) {
+	n := codexTestNode(t)
+	old := readonlyPeerRestrictedSIDs
+	t.Cleanup(func() { readonlyPeerRestrictedSIDs = old })
+	readonlyPeerRestrictedSIDs = func(int) ([]string, error) { return []string{"S-1-5-21-9-8-7-6"}, nil }
+	ln, err := net.Listen("unix", filepath.Join(readonlySocketTestDir(t), "unknown.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	done := make(chan bool, 1)
+	go func() {
+		c, e := ln.Accept()
+		if e != nil {
+			return
+		}
+		defer c.Close()
+		done <- n.restrictReadonlySocket(t.Context(), c)
+	}()
+	c, err := net.Dial("unix", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := c.Write([]byte("{\"kind\":\"ping\"}\n")); err != nil {
+		t.Fatal(err)
+	}
+	var result proto.ToolResult
+	if err := json.NewDecoder(c).Decode(&result); err != nil || !result.IsError {
+		t.Fatalf("unknown restricted token got general protocol: %+v %v", result, err)
+	}
+	if restricted := <-done; !restricted {
+		t.Fatal("unknown restricted SID fell through")
+	}
+}

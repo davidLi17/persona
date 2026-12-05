@@ -14,10 +14,13 @@ parent directories and project ACLs remain unchanged. Capability discovery runs
 asynchronously and excludes historical home inventories and UNC paths.
 
 Before interpreting any request, the node obtains the kernel peer PID and reads
-its restricted-token SIDs. A token carrying an admitted read-only capability can
+its restricted-token SIDs. Any restricted token, including an unknown or stale
+capability, can
 call only `report_to_supervisor`, `task_spawn`, `todo_decisions`, and
 `todo_decision_add`. HTTP, hooks, tunnels and other local node commands remain
-unavailable to that token. Ordinary connections retain the existing protocol.
+unavailable to that token. This boundary applies to all Windows restricted tokens,
+including workspace-write tokens that can already reach the socket. Unrestricted
+tokens and other platforms retain the existing protocol.
 The peer must descend from the discovered Codex process for the same pane and
 thread, with a matching process start mark. Caller-supplied identity fields and
 environment variables cannot establish ownership. Hub task and guest checks still

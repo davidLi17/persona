@@ -29,7 +29,6 @@ func allowReadonlyCodexSocket(path, codexHome string) error {
 	if err != nil {
 		return fmt.Errorf("find Codex sandbox group: %w", err)
 	}
-	readonlySocketCapabilities.Store(sid.String(), true)
 	return grantReadonlySocketData(path, sid, group)
 }
 
