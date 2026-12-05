@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -308,9 +309,12 @@ func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, too
 func (n *Node) assistantCLICommand(shell, launcher, cwd string, itself bool, args, env []string) *exec.Cmd {
 	command := n.launcherCommandIn(launcher, envValue(env, "CLAUDE_CONFIG_DIR"), scriptPath)
 	if itself {
-		command = commandInProfile("command claude", envValue(env, "CLAUDE_CONFIG_DIR"), scriptPath)
+		command = commandInProfile(localClaudeCommand(), envValue(env, "CLAUDE_CONFIG_DIR"), scriptPath)
 	}
 	argv := append([]string{shell, shellFlag(shell), `echo ` + assistantShellReady + `; ` + command + ` "$@"`, "persona"}, args...)
+	if runtime.GOOS == "windows" {
+		argv = shellCLICommand(context.Background(), shell, "[Console]::Out.WriteLine("+powerShellQuote(assistantShellReady)+"); "+command, args).Args
+	}
 	if _, managed := n.managedLauncher(launcher); !managed {
 		base := env
 		argv, env, _ = wrapAgent("assistant", n.home, n.dir, cwd, settingsArgs(args),
@@ -326,6 +330,10 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume, spare bool, options
 }
 
 func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, round spawnRound, options ...modelExecution) (*assistantProc, error) {
+	if runtime.GOOS == "windows" {
+		home, _ := os.UserHomeDir()
+		cwd = claudeHomeStartDirectory(runtime.GOOS, "claude", cwd, home, n.assistantDirOf(".persona/assistant"))
+	}
 	if round.anchor != "" && (!resume || spare || n.guestOf(id) != nil) {
 		return nil, errors.New("a supervision round resumes a Claude conversation")
 	}

@@ -1,70 +1,80 @@
 package node
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
+	"sync"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/herdr"
 )
 
-// msysCmdLine sets the command line of a cmd that runs Git Bash the way MSYS splits it. Go quotes for the MSVC runtime,
-// whose \" outside quotes MSYS reads as a literal \ that opens a quote: codexArgs' TOML values merged into one
-// argument and the main chat's Codex started without the persona MCP server (#6418). Each argument is quoted whole,
-// with \ and " escaped. Any other program keeps Go's quoting.
-func msysCmdLine(cmd *exec.Cmd) {
-	if bash := gitBash(); bash == "" || !strings.EqualFold(filepath.Clean(cmd.Path), filepath.Clean(bash)) {
-		return
-	}
-	parts := make([]string, len(cmd.Args))
-	for i, a := range cmd.Args {
-		if i == 0 {
-			parts[i] = syscall.EscapeArg(a)
-			continue
-		}
-		parts[i] = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(a) + `"`
-	}
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-	}
-	cmd.SysProcAttr.CmdLine = strings.Join(parts, " ")
-}
+// Windows launchers use PowerShell and Go native argument quoting.
+func msysCmdLine(*exec.Cmd) {}
 
-// loginShellProgram is Git for Windows' bash, what Claude Code itself runs commands with on Windows
-// (CLAUDE_CODE_GIT_BASH_PATH when set): the launcher scripts are POSIX shell. Never a bare "bash": on the PATH a
-// service gets, System32's bash.exe comes first, and it runs WSL, another machine as far as this node goes. "" when
-// there is no Git Bash: the command then fails to start rather than run somewhere else.
-func loginShellProgram() string { return gitBash() }
+// loginShellProgram selects the same verified PowerShell 7 installation used by
+// Windows launcher, model and terminal paths. Explicit invalid configuration fails.
+func loginShellProgram() string                            { path, _ := windowsPowerShell(); return path }
+func windowsLoginShell() (string, error)                   { return windowsPowerShell() }
+func checkedClassicPowerShell(path string) (string, error) { return checkedPowerShell(path) }
 
 func codexStartShellProgram() string { return loginShellProgram() }
 
-// shellFlag: Git Bash runs scripts interactively (-ic), reading ~/.bashrc, as it always has here.
-func shellFlag(string) string { return "-ic" }
+// shellFlag is the command mode for a PowerShell script. Profiles remain enabled.
+func shellFlag(string) string { return "-Command" }
 
-func gitBash() string {
-	exists := func(p string) bool {
-		st, err := os.Stat(p)
-		return err == nil && !st.IsDir()
+// PERSONA_PWSH is an explicit executable override. Herdr's configured PowerShell
+// comes next so service and interactive launches use the same installation.
+func windowsPowerShell() (string, error) {
+	if configured := os.Getenv("PERSONA_PWSH"); configured != "" {
+		return checkedPowerShell(configured)
 	}
-	if p := os.Getenv("CLAUDE_CODE_GIT_BASH_PATH"); p != "" && exists(p) {
-		return p
+	home, _ := os.UserHomeDir()
+	if configured := herdr.TerminalDefaultShell(home); windowsShellName(configured) == "pwsh" {
+		return checkedPowerShell(configured)
 	}
-	var cands []string
-	if git, err := exec.LookPath("git"); err == nil {
-		// <Git>\cmd\git.exe, <Git>\bin\git.exe or <Git>\mingw64\bin\git.exe
-		dir := filepath.Dir(filepath.Dir(git))
-		cands = append(cands, filepath.Join(dir, "bin", "bash.exe"), filepath.Join(filepath.Dir(dir), "bin", "bash.exe"))
+	if path, err := exec.LookPath("pwsh.exe"); err == nil {
+		return checkedPowerShell(path)
 	}
-	for _, base := range []string{os.Getenv("ProgramW6432"), os.Getenv("ProgramFiles"),
-		filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs")} {
-		if base != "" {
-			cands = append(cands, filepath.Join(base, "Git", "bin", "bash.exe"))
+	for _, base := range []string{os.Getenv("ProgramW6432"), os.Getenv("ProgramFiles"), filepath.Join(os.Getenv("LOCALAPPDATA"), "Microsoft")} {
+		if base == "" || !filepath.IsAbs(base) {
+			continue
+		}
+		path := filepath.Join(base, "PowerShell", "7", "pwsh.exe")
+		if _, err := os.Stat(path); err == nil {
+			return checkedPowerShell(path)
 		}
 	}
-	for _, c := range cands {
-		if exists(c) {
-			return c
-		}
+	return "", fmt.Errorf("PowerShell 7 (pwsh.exe) is required on Windows; install it or set PERSONA_PWSH to its executable")
+}
+
+var powerShellVersions sync.Map
+
+func checkedPowerShell(path string) (string, error) {
+	if windowsShellName(path) != "pwsh" {
+		return "", fmt.Errorf("PERSONA_PWSH must name PowerShell 7's pwsh.exe")
 	}
-	return ""
+	resolved, err := exec.LookPath(path)
+	if err != nil {
+		return "", fmt.Errorf("PowerShell 7 executable is unavailable: %w", err)
+	}
+	st, err := os.Stat(resolved)
+	if err != nil || st.IsDir() {
+		return "", fmt.Errorf("PowerShell 7 executable is unavailable: %s", resolved)
+	}
+	key := fmt.Sprintf("%s:%d:%d", strings.ToLower(resolved), st.Size(), st.ModTime().UnixNano())
+	if _, ok := powerShellVersions.Load(key); !ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, resolved, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "if ($PSVersionTable.PSVersion.Major -lt 7) { exit 1 }")
+		if err := cmd.Run(); err != nil {
+			return "", fmt.Errorf("PowerShell 7 verification failed: %w", err)
+		}
+		powerShellVersions.Store(key, true)
+	}
+	return resolved, nil
 }
