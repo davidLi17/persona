@@ -191,7 +191,7 @@ func TestReadonlyToolProcessBindingRejectsSpoofedAndReusedIdentity(t *testing.T)
 func TestWindowsReadonlyRemoteRejectedBeforeTerminal(t *testing.T) {
 	n := codexTestNode(t)
 	_, err := n.startCodex(t.Context(), nil, t.TempDir(), "codex", []string{"codex", "--remote", "unix://remote"}, modelExecution{}, "task", "", "", "plan")
-	if err == nil || !strings.Contains(err.Error(), "local Codex launcher") {
+	if err == nil || !strings.Contains(err.Error(), "--remote") {
 		t.Fatalf("explicit remote did not fail before terminal creation: %v", err)
 	}
 }
