@@ -55,13 +55,24 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 		return h
 	}
 	blocking := func(matcher string) map[string]any {
-		return map[string]any{"matcher": matcher, "hooks": []any{hook(86400)}}
+		h := hook(86400)
+		if goos == "windows" && (matcher == "PowerShell" || matcher == "Bash|PowerShell") {
+			h["onFailure"] = "block"
+		}
+		return map[string]any{"matcher": matcher, "hooks": []any{h}}
 	}
 	notify := map[string]any{"hooks": []any{hook(10)}}
 	postQuestion := map[string]any{"matcher": "AskUserQuestion", "hooks": notify["hooks"]}
 	pre := []any{blocking("AskUserQuestion")}
 	if assistant {
-		pre = append(pre, blocking("Bash"))
+		matcher := "Bash"
+		if goos == "windows" {
+			matcher = "Bash|PowerShell"
+		}
+		pre = append(pre, blocking(matcher))
+	} else if goos == "windows" {
+		// Enforce the Windows shell policy even when Claude's own permission mode bypasses prompts.
+		pre = append(pre, blocking("PowerShell"))
 	}
 	if goos == "darwin" {
 		// An Agent's own Cua Driver never operates System Settings or a permission prompt (cua_gate.go, #4349), and its
@@ -80,7 +91,7 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 			pre = append(pre, quick("Bash", cmd+" "+nodeclient.GateWordsFlag+" cua-driver,op"))
 		}
 	}
-	return map[string]any{"hooks": map[string]any{
+	settings := map[string]any{"hooks": map[string]any{
 		"PreToolUse":        pre,
 		"PostToolUse":       []any{postQuestion},
 		"PermissionRequest": []any{blocking("*")},
@@ -90,6 +101,12 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 		"UserPromptSubmit":  []any{notify},
 		"SessionStart":      []any{notify},
 	}}
+	if goos == "windows" {
+		settings["env"] = map[string]any{claudePowerShellToolEnv: "1"}
+		settings["defaultShell"] = "powershell"
+		settings["permissions"] = map[string]any{"deny": []any{"Bash"}}
+	}
+	return settings
 }
 
 // displayHooks is the MessageDisplay hook of the Agents Persona starts, the live replies plugin's (hooksplugin.go,

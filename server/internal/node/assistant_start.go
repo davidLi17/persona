@@ -275,6 +275,7 @@ func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, too
 	} else {
 		builtins = roundBuiltinTools
 	}
+	builtins = claudeShellBuiltins(runtime.GOOS, builtins)
 	mcp, _ := json.Marshal(map[string]any{"mcpServers": compat.MCPRegistrationServers(servers, legacyMCP)})
 	if inbox {
 		// Local Read is investigation. Network, shell and mutation tools keep their normal permission flow. Credential
@@ -299,6 +300,19 @@ func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, too
 		toolFlags = append(toolFlags, append([]string{"--disallowedTools"}, deny...)...)
 	}
 	return toolFlags
+}
+
+func claudeShellBuiltins(goos, tools string) string {
+	if goos != "windows" {
+		return tools
+	}
+	names := strings.Split(tools, ",")
+	for i, name := range names {
+		if name == "Bash" {
+			names[i] = "PowerShell"
+		}
+	}
+	return strings.Join(names, ",")
 }
 
 // assistantCLICommand is the command that runs the conversation's claude on the CLI: an interactive shell so ~/.zshrc

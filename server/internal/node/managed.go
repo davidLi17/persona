@@ -542,7 +542,7 @@ func (resp *launcherEnvResponse) claudeArgs(args []string, nodeDir string, warn 
 	resp.Clear = withProviderToolSearch(resp.Clear, env)
 	resp.Env, resp.Clear = sessionOutput(env, resp.Clear, resp.MaxOutput, model)
 	effort := launchEffort(resp.Effort, resp.NoEffort, model)
-	return claudeEffortArgs(argv, len(argv)-len(args), effort), nil
+	return claudePowerShellArgs(context.Background(), nodeDir, claudeEffortArgs(argv, len(argv)-len(args), effort))
 }
 
 // Launch is `personad launch [--ticket <ticket>] <name> [claude args…]`: the managed launcher's settings from the
@@ -583,6 +583,11 @@ func Launch(ctx context.Context, name string, args []string, ticket string) erro
 	var argv, env []string
 	nodeDir := nodeclient.DataDir()
 	if agent == "claude" {
+		if runtime.GOOS == "windows" {
+			if err := requireClaudePowerShellHooks(claudePowerShellVersionAt(ctx, exe)); err != nil {
+				return err
+			}
+		}
 		if len(resp.Clear) == 0 {
 			resp.Clear = legacyEnvClear
 		}

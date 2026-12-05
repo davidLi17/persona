@@ -27,6 +27,10 @@ func TestHerdrCoreNativeBackendWorkspaceLaunch(t *testing.T) {
 			n, _, home := herdrNode(t)
 			home = resolved(t, home)
 			n.home, n.dir = home, filepath.Join(home, ".persona")
+			n.claudeNativeV.set("2.1.337") // this fake executable models a CLI with the required hook policy capability
+			if err := n.writeClaudeConfig(); err != nil {
+				t.Fatal(err)
+			}
 			n.readyPoll = time.Millisecond
 			n.claudeStart, n.claudeReady = 2*time.Second, 2*time.Second
 			hc := nativeFakeHC(t)

@@ -47,6 +47,25 @@ func TestHookSettingsWindowsNativeArgs(t *testing.T) {
 					}
 				}
 			}
+			// Windows adds the PowerShell tool policy; compare the unchanged legacy events separately.
+			delete(native, "env")
+			delete(native, "defaultShell")
+			delete(native, "permissions")
+			var pre []any
+			for _, raw := range events["PreToolUse"].([]any) {
+				block := raw.(map[string]any)
+				if block["matcher"] == "PowerShell" {
+					continue
+				}
+				if block["matcher"] == "Bash|PowerShell" {
+					block["matcher"] = "Bash"
+					for _, h := range block["hooks"].([]any) {
+						delete(h.(map[string]any), "onFailure")
+					}
+				}
+				pre = append(pre, block)
+			}
+			events["PreToolUse"] = pre
 			got, _ := json.Marshal(native)
 			want, _ := json.Marshal(legacy)
 			if string(got) != string(want) {

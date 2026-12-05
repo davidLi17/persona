@@ -185,6 +185,7 @@ func TestPowerShell7ModelRunClaudePreservesPromptAndIsolation(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "record.json")
 	t.Setenv("PERSONA_PWSH_TEST_RECORD", record)
 	n, _ := testNode(t)
+	n.dir = t.TempDir()
 	dir := t.TempDir()
 	answer, err := n.modelRunClaude(t.Context(), proto.ModelRunParams{Launcher: "claude", Prompt: "exact\r\n中文 ' $[]", System: "system 中文", Model: "model ' $[]"}, dir, context.DeadlineExceeded)
 	if err != nil || answer.Text != "ok" {
@@ -214,6 +215,10 @@ func TestPowerShell7ModelRunClaudePreservesPromptAndIsolation(t *testing.T) {
 	}
 	if i := slices.Index(got.Args, "--model"); i < 0 || got.Args[i+1] != "model ' $[]" {
 		t.Fatalf("model argument changed: %v", got.Args)
+	}
+	settings := readSettings(t, settingsArg(got.Args))
+	if settings["disableAllHooks"] != true || settings["env"].(map[string]any)[claudePowerShellToolEnv] != "1" || !slices.Contains(settings["permissions"].(map[string]any)["deny"].([]any), any("Bash")) {
+		t.Fatal("the actual child argv did not receive the model-run and PowerShell policies together")
 	}
 }
 

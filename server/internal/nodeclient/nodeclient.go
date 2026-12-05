@@ -67,6 +67,8 @@ var ErrNoNode = errors.New("no persona node")
 // Request is one line a client sends on the node socket; the node answers with one line.
 type Request struct {
 	Kind string `json:"kind"`
+	// ShellPolicy requires a prompt capability acknowledgement before a PowerShell hook may wait for approval.
+	ShellPolicy bool `json:"shell_policy,omitempty"`
 	// Locale is an optional display language for reports such as kind=preflight. Older nodes ignore it; absent keeps
 	// their legacy zh-Hans wording. Machine protocol fields never use it.
 	Locale    string          `json:"locale,omitempty"`
@@ -186,7 +188,14 @@ func dialWithFallback(ctx context.Context, primary, legacy string, req any, hang
 }
 
 func dial(ctx context.Context, path string, req any, hangUpOnCancel bool) ([]byte, error) {
+	shellPolicy := false
+	if hook, ok := req.(Request); ok {
+		shellPolicy = hook.ShellPolicy
+	}
 	var d net.Dialer
+	if shellPolicy {
+		d.Timeout = shellPolicyReadyWait
+	}
 	c, err := d.DialContext(ctx, "unix", path)
 	if err != nil {
 		c, err = retryReadonlyToolDial(ctx, path, req, err)
@@ -195,11 +204,18 @@ func dial(ctx context.Context, path string, req any, hangUpOnCancel bool) ([]byt
 		return nil, fmt.Errorf("%w: %v", ErrNoNode, err)
 	}
 	defer c.Close()
-	if hangUpOnCancel {
+	if hangUpOnCancel || shellPolicy {
 		defer context.AfterFunc(ctx, func() { c.Close() })()
 	}
 	if dl, ok := ctx.Deadline(); ok {
 		_ = c.SetDeadline(dl)
+	}
+	if shellPolicy {
+		deadline := time.Now().Add(shellPolicyReadyWait)
+		if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+			deadline = limit
+		}
+		_ = c.SetDeadline(deadline)
 	}
 	b, _ := json.Marshal(req)
 	if _, err := c.Write(append(b, '\n')); err != nil {
@@ -212,6 +228,29 @@ func dial(ctx context.Context, path string, req any, hangUpOnCancel bool) ([]byt
 			return nil, fmt.Errorf("node closed connection: %w", err)
 		}
 		return line, nil
+	}
+	if shellPolicy {
+		deadline := time.Now().Add(shellPolicyReadyWait)
+		if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+			deadline = limit
+		}
+		_ = c.SetReadDeadline(deadline)
+		line, readErr := readLine()
+		var ack struct {
+			Ready bool `json:"shell_policy_ready"`
+		}
+		if readErr != nil || json.Unmarshal(line, &ack) != nil || !ack.Ready {
+			// Standby can deny immediately without accepting an approval lifecycle.
+			if readErr == nil && shellPolicyDenied(line) {
+				return line, nil
+			}
+			return nil, fmt.Errorf("%w: PowerShell command policy did not acknowledge readiness", ErrNoNode)
+		}
+		if deadline, ok := ctx.Deadline(); ok {
+			_ = c.SetDeadline(deadline)
+		} else {
+			_ = c.SetDeadline(time.Time{})
+		}
 	}
 	receive, optedIn := mcpWaitReceiver(ctx)
 	var line []byte
