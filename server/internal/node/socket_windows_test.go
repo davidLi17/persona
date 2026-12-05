@@ -133,6 +133,22 @@ func TestVerifyPrivateDirRejectsBroadInheritedDACL(t *testing.T) {
 	}
 }
 
+func TestVerifyDACLSIDsResolvesLocalAdministratorAlias(t *testing.T) {
+	admin, err := windows.StringToSid("LA")
+	if err != nil {
+		t.Fatalf("resolve local Administrator SID: %v", err)
+	}
+	const descriptor = "D:P(A;OICI;FA;;;LA)(A;OICI;FA;;;SY)"
+	allowed := map[string]bool{admin.String(): true, "SY": true}
+	if err := verifyDACLSIDs(descriptor, allowed, true); err != nil {
+		t.Fatalf("DACL with the allowed Administrator SID alias was rejected: %v", err)
+	}
+	delete(allowed, admin.String())
+	if err := verifyDACLSIDs(descriptor, allowed, true); err == nil {
+		t.Fatal("DACL with a foreign Administrator SID alias was accepted")
+	}
+}
+
 func TestVerifyDACLSIDsRules(t *testing.T) {
 	allowed := map[string]bool{
 		"S-1-5-21-1-2-3-1001": true,

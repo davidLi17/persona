@@ -257,7 +257,12 @@ func verifyDACLSIDs(sddl string, allowedSIDs map[string]bool, requireProtected b
 			return fmt.Errorf("unexpected non-allow ACE %q in DACL %q", body, sddl)
 		}
 		if !allowedSIDs[sid] {
-			return fmt.Errorf("disallowed account SID %q in DACL %q", sid, sddl)
+			// Windows may render a numeric SID as an SDDL alias, such as LA
+			// for the local Administrator. Verify the underlying SID.
+			canonical, err := windows.StringToSid(sid)
+			if err != nil || !allowedSIDs[canonical.String()] {
+				return fmt.Errorf("disallowed account SID %q in DACL %q", sid, sddl)
+			}
 		}
 		count++
 		aces = aces[end+1:]
