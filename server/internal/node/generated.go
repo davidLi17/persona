@@ -95,6 +95,7 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 	if goos == "windows" {
 		settings["env"] = map[string]any{claudePowerShellToolEnv: "1"}
 		settings["defaultShell"] = "powershell"
+		settings["permissions"] = map[string]any{"deny": []any{"Bash"}}
 	}
 	return settings
 }
