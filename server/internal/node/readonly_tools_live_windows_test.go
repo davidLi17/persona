@@ -26,6 +26,7 @@ func TestLiveReadonlyCodexTaskToolsAndProjectDenial(t *testing.T) {
 	dir := readonlySocketTestDir(t)
 	readonlyRetainedSockets(t)
 	t.Setenv("PERSONA_HOME", dir)
+	t.Logf("node socket endpoint: %s", nodeclient.SocketPath())
 	n := codexTestNode(t)
 	hub := withFakeHub(t, n)
 	thread := "10000000-0000-0000-0000-000000000001"
