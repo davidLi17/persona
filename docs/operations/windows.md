@@ -240,13 +240,13 @@ herdr has a native Windows build since 0.9.5 (ConPTY panes, [official notes](htt
 | Capability | Windows (herdr) | Notes |
 | --- | --- | --- |
 | List sessions and state, read transcripts | ✅ | Same as macOS / Linux |
-| Create a session from the phone, resume a session that isn't running | ✅ | The node types the start command in a new tab, as elsewhere; in herdr's default PowerShell pane through the Git Bash handoff below. Claude starts and resumes checked in Windows PowerShell 5.1, PowerShell 7 and Git Bash panes (2026-12-04, #8107) |
+| Create a session from the phone, resume a session that isn't running | ✅ | The node invokes a native startup script in a verified PowerShell 7 pane. Older Windows shells are refused before dispatch. |
 | Send messages (multi-line as one), keys, interrupt | ✅ | |
 | Answer question / permission cards | ✅ | Via Claude Code hooks, no screen reading |
 | Live terminal (`terminal session observe`) | ❌ | herdr has no direct terminal attach on Windows; falls back to reading the screen |
 | Codex in a herdr tab: list, send, answer cards | ✅ (tests) | The terminal route as elsewhere ([codex.md](../integrations/codex.md)); not run against a real herdr on Windows. A Codex start in a PowerShell pane was checked only as far as the handoff running `personad codex-start` (#8107): that machine had no `codex` on the PATH herdr gives its panes |
 | Resume an exited Codex thread from the phone | ✅ (tests) | `codex resume <id>` in a new tab through `personad codex-start`, which runs the `codex.exe` behind npm's `codex.cmd` ("Codex" below); not run against a real herdr on Windows |
-| Resume Persona's Agents when herdr itself restarts | ✅ | Git Bash pane: the `eval` line as elsewhere; PowerShell pane: handed to Git Bash ("herdr's own restore" below, #9853). Claude checked in Windows PowerShell 5.1, PowerShell 7 and Git Bash panes (2026-12-04) |
+| Resume Persona's Agents when herdr itself restarts | ✅ | A retained native PowerShell script restores the Agent; Windows restore does not use a POSIX `eval` handoff. |
 | Claude in the desktop app or in a terminal Persona does not drive | ✅ | As in the Orca table above |
 | Run Agent Here (an Agent in a pane you opened) | ✅ | PowerShell 7 panes; other Windows shells are refused before dispatch; "PowerShell 7 for Windows launches" below |
 
@@ -281,6 +281,32 @@ herdr has a native Windows build since 0.9.5 (ConPTY panes, [official notes](htt
   A Claude Code launcher starting from exactly the Windows user home uses Persona's assistant directory instead.
   The CLI kind determines this rule, including custom Claude profiles. Ordinary projects, home subdirectories and
   other Agents keep their selected directories.
+- **Claude Code shell tools**: Persona's Windows session settings enable `CLAUDE_CODE_USE_POWERSHELL_TOOL=1`, set
+  `defaultShell` to `powershell`, and append `Bash` to `permissions.deny`. The selected PowerShell 7 directory is first
+  on the session PATH. Existing environment values, permission rules and hooks are retained; user-global settings
+  files are not rewritten. Plain Claude and Persona-managed Claude profiles use the same policy, including custom
+  gateway profiles. An opaque wrapper whose own settings cannot be verified is refused with a managed-profile alternative.
+
+  Claude Code must support its [PowerShell tool](https://code.claude.com/docs/en/tools-reference#powershell-tool).
+  Explicit opt-in keeps that tool available when Bash is denied. A bare Bash deny also disables Monitor, including
+  WebSocket watches. `defaultShell` selects interactive `!` commands; the environment opt-in enables the model's tool.
+
+  Persona's assistant `PreToolUse` hook matches `Bash|PowerShell`; ordinary Windows Agents also load the PowerShell
+  policy hook. `PostToolUse` retains the question-completion hook. PowerShell input is parsed without execution by a
+  fixed PowerShell parser program. Literal local pipelines and sequential commands retain Claude's normal permission
+  flow. Gated API calls must be submitted individually, with literal arguments. Expressions, assignments, script
+  blocks, dot-sourcing, redirection, stop-parsing and PowerShell evaluation wrappers require a direct-command rewrite.
+  Known explicit Bash launches are refused, including fixed executable paths and recognized launch wrappers.
+  Ordinary external programs, including Python/Node inline code, retain their existing permission flow. Their code,
+  script contents and arbitrary descendant processes are outside this tool boundary.
+
+  The hook requires the node to acknowledge policy capability within five seconds. A checked ordinary command emits
+  a continuation without an allow decision. Missing policy, disconnection or invalid responses refuse the call;
+  an acknowledged phone approval keeps its normal approval lifecycle. Edited PowerShell approval text is refused
+  before any grant is issued; submit it as a new tool call. Deploy the matching node and regenerate its hooks through
+  the normal node startup/doctor flow, then start a new Claude session. Existing sessions retain their loaded settings.
+  The PowerShell hook uses `onFailure: block` so an unavailable hook program also blocks the call; that hook field
+  requires Claude Code 2.1.295 or later. The minimum version of the separate PowerShell tool is not inferred from it.
 - **Herdr restore**: a Windows PowerShell 7 pane receives a short `resume_argv` pointing to a retained private
   `agent-resume-*.ps1` file. Repeated reports reuse the same content-addressed file, so it remains available for
   subsequent restores while the node is offline. A Windows config naming another shell does not register a POSIX

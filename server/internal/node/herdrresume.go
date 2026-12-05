@@ -626,6 +626,11 @@ func (n *Node) backfillResume(agents []host.Agent) {
 					profile = []string{w.st.ConfigDir}
 				}
 				settings, hooks := n.claudeStartSettings(ctx, w.st.Launcher, "claude", w.st.Cwd, profile...)
+				settings, policyErr := n.claudePowerShellStartSettings(ctx, w.st.Launcher, w.st.Cwd, settings)
+				if policyErr != nil {
+					n.logf("herdr resume: Claude shell policy could not be prepared: %v", policyErr)
+					continue
+				}
 				spec = agentLaunch{Agent: w.kind, Launcher: w.st.Launcher, ConfigDir: w.st.ConfigDir, Settings: settings, Hooks: hooks, Display: n.liveRepliesPlugin(hooks),
 					TaskInstructionFile: w.st.TaskInstructionFile, Model: n.claudeModelArg(w.st.Launcher, w.st.Model), Effort: w.st.ModelEffort, Plugins: n.claudeLoadsPlugins(ctx), ID: w.id,
 					Mode: backfillMode(w.kind, w.st), PlanThen: backfillPlanThen(w.kind, w.st)}

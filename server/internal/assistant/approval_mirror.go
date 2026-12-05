@@ -96,7 +96,7 @@ func (s *Service) approvalMirrorToolAllowed(ctx context.Context, ix proto.Intera
 	// A command gate's explicit classification wins over any configured name:
 	// an unknown or read-only command is not made a write by calling its card a
 	// write tool. Bypass-mode writes carry no Always keys and use the same bit.
-	if name == "Bash" || slices.ContainsFunc(ix.AlwaysKeys, func(key string) bool { return strings.HasPrefix(key, "lark:") }) {
+	if name == "Bash" || name == "PowerShell" || slices.ContainsFunc(ix.AlwaysKeys, func(key string) bool { return strings.HasPrefix(key, "lark:") }) {
 		if !ix.WriteOperation {
 			return false
 		}

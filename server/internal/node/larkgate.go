@@ -116,6 +116,11 @@ func (n *Node) larkCheck(ctx context.Context, session, cwd, command string, ix p
 }
 
 func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command string, ix proto.Interaction) (larkCheckOutcome, error) {
+	return n.larkCheckClassified(ctx, session, cwd, command, ix, nil)
+}
+
+// A PowerShell caller supplies a verdict from literal argv, retaining its original command on the approval card.
+func (n *Node) larkCheckClassified(ctx context.Context, session, cwd, command string, ix proto.Interaction, supplied *larkVerdict) (larkCheckOutcome, error) {
 	// Cwd on the eventual card may be normalized to the conversation's display
 	// directory. Keep the actual execution directory separately for the
 	// manager's exact-call continuation fingerprint.
@@ -146,8 +151,14 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	}
 	// Only bypass reads file-driven read loops and notes through path variables as what they are (#15860): every
 	// other mode keeps the usual reading and its cards.
-	analysisCommand := normalizeLarkCommandRelaxed(command, cwd, cfg.Gates, nil, bypass)
-	v := classifyLarkRelaxedWithPolicy(command, cfg.Gates, cwd, n.larkCLIRisk(cfg), n.larkTrustedPATH(cfg), bypass, downloadOpts)
+	analysisCommand := command
+	var v larkVerdict
+	if supplied != nil {
+		v = *supplied
+	} else {
+		analysisCommand = normalizeLarkCommandRelaxed(command, cwd, cfg.Gates, nil, bypass)
+		v = classifyLarkRelaxedWithPolicy(command, cfg.Gates, cwd, n.larkCLIRisk(cfg), n.larkTrustedPATH(cfg), bypass, downloadOpts)
+	}
 	if n.assistantLarkInvalid() && (len(v.calls) > 0 || len(v.unread) > 0 || v.unknown || v.cliWrite) {
 		return larkCheckOutcome{decision: "deny", reason: i18n.T(i18n.From(ctx), "node-larkgate.refresh_unavailable")}, nil
 	}
@@ -310,7 +321,10 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		return larkCheckOutcome{decision: "allow", reason: "读操作"}, nil
 	}
 	title := callTitle(cfg.Gates, ask[0])
-	ix.Kind, ix.ToolName = proto.IxPermission, cmp.Or(title, "Bash")
+	ix.Kind = proto.IxPermission
+	if supplied == nil {
+		ix.ToolName = cmp.Or(title, "Bash")
+	}
 	ix.GatedCommand = summarizeGatedCommand(cfg.Gates, v, command)
 	lang := i18n.From(ctx)
 	if ix.GatedCommand.Risk == proto.GatedCommandUnknown {
@@ -589,6 +603,9 @@ func (n *Node) confirmLark(ctx context.Context, session string, ix proto.Interac
 			out.userNote = strings.TrimSpace(res.Message)
 		}
 		return out, nil
+	}
+	if ix.ToolName == "PowerShell" && res.EditedText != "" {
+		return larkCheckOutcome{decision: "deny", reason: "PowerShell command editing is unavailable; submit the edited command as a new tool call."}, nil
 	}
 	// Assistant conversations consult the hub on every call, including after revocation; hard confirm-writes boundaries never remember.
 	if res.Always && !confirmWrites && !n.isAssistantSession(session) {
