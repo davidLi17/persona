@@ -125,7 +125,7 @@ func parseProbe(out string) (Probe, bool) {
 	sc.Buffer(make([]byte, 1<<20), 8<<20)
 	for sc.Scan() {
 		line := sc.Text()
-		rest, ok := strings.CutPrefix(line, probeMarker+" ")
+		rest, ok := profileProtocolMarker(line, probeMarker+" ")
 		if !ok {
 			continue
 		}

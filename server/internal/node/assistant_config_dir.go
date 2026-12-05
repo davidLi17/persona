@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -411,6 +412,33 @@ func (n *Node) assistantLauncherProfile(ctx context.Context, launcher string) st
 	return ""
 }
 
+var profileProtocolPrefix = regexp.MustCompile(`^(?:\x{FEFF}|\x1b\[[0-?]*[ -/]*[@-~])+`)
+
+// profileProtocolMarker removes Windows terminal framing only before a known
+// marker. The value after that marker, including NUL-separated probe data, stays intact.
+func profileProtocolMarker(line, marker string) (string, bool) {
+	if runtime.GOOS == "windows" {
+		line = profileProtocolPrefix.ReplaceAllString(line, "")
+	}
+	return strings.CutPrefix(line, marker)
+}
+
+func configDirProtocolValue(line, marker string) (string, bool) {
+	value, ok := profileProtocolMarker(line, marker)
+	if ok && runtime.GOOS == "windows" {
+		value = strings.TrimSuffix(value, "\r")
+	}
+	return value, ok
+}
+
+func configDirReadCommand(marker string) string {
+	command := localEnvironmentRead("CLAUDE_CONFIG_DIR", marker)
+	if runtime.GOOS == "windows" {
+		return "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Out.WriteLine(); " + command
+	}
+	return command
+}
+
 // Capture the pre-change rules, only for a pre-existing unrecorded session (or
 // an explicit new-session "legacy" request). Never guess the new private path.
 func (n *Node) legacyAssistantProfile(ctx context.Context, launcher string) string {
@@ -426,13 +454,10 @@ func (n *Node) legacyAssistantProfile(ctx context.Context, launcher string) stri
 	dir := os.Getenv("CLAUDE_CONFIG_DIR")
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := loginShell(ctx, localEnvironmentRead("CLAUDE_CONFIG_DIR", "__PERSONA_LEGACY_PROFILE__"))
+	cmd := loginShell(ctx, configDirReadCommand("__PERSONA_LEGACY_PROFILE__"))
 	if out, err := cmd.Output(); err == nil {
 		for _, line := range strings.Split(string(out), "\n") {
-			if value, ok := strings.CutPrefix(line, "__PERSONA_LEGACY_PROFILE__"); ok {
-				if runtime.GOOS == "windows" {
-					value = strings.TrimSuffix(value, "\r")
-				}
+			if value, ok := configDirProtocolValue(line, "__PERSONA_LEGACY_PROFILE__"); ok {
 				dir = value
 			}
 		}

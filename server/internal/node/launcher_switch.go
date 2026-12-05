@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -511,12 +512,15 @@ func (n *Node) checkSwitchConfigDir(id, launcher, dir string, known bool) error 
 var loginShellConfigDir = func(ctx context.Context) (string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, onboardingShellEnvTimeout)
 	defer cancel()
-	out, err := loginShell(ctx, localEnvironmentRead("CLAUDE_CONFIG_DIR", "__PERSONA_CONFIG_DIR__")).Output()
+	out, err := loginShell(ctx, configDirReadCommand("__PERSONA_CONFIG_DIR__")).Output()
 	if err != nil {
 		return "", false
 	}
 	for _, line := range strings.Split(string(out), "\n") {
-		if d, ok := strings.CutPrefix(strings.TrimSpace(line), "__PERSONA_CONFIG_DIR__"); ok {
+		if runtime.GOOS != "windows" {
+			line = strings.TrimSpace(line)
+		}
+		if d, ok := configDirProtocolValue(line, "__PERSONA_CONFIG_DIR__"); ok {
 			return d, true
 		}
 	}
