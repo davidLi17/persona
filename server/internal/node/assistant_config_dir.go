@@ -430,6 +430,9 @@ func (n *Node) legacyAssistantProfile(ctx context.Context, launcher string) stri
 	if out, err := cmd.Output(); err == nil {
 		for _, line := range strings.Split(string(out), "\n") {
 			if value, ok := strings.CutPrefix(line, "__PERSONA_LEGACY_PROFILE__"); ok {
+				if runtime.GOOS == "windows" {
+					value = strings.TrimSuffix(value, "\r")
+				}
 				dir = value
 			}
 		}
