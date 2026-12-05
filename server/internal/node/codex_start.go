@@ -930,8 +930,7 @@ func runStartFile(f codexStartFile, codex bool) error {
 		return fmt.Errorf("%s %v", codexStartError, err)
 	}
 	argv := append([]string(nil), words...)
-	params, _ := codexStartParams(argv, f.Dir, modelExecution{})
-	readonlyWindows := runtime.GOOS == "windows" && codexStartHasReadOnlyNetworkConfig(params)
+	readonlyWindows := runtime.GOOS == "windows" && codexHasReadOnlyNetworkArgs(argv)
 	if (f.IsolateHooks && codexOwnProcess(argv) == "" || readonlyWindows) && !codexOnRemote(argv) && !slices.Contains(argv, "--no-daemon") {
 		// Probe the executable in the new terminal, not the node's PATH. Older CLIs have no shared daemon or flag.
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
