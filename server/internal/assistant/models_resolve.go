@@ -510,6 +510,7 @@ func (s *Service) apiConfig(ctx context.Context, b ModelBinding) (ai.Config, err
 	} else if messagesAPI(c.API) {
 		c.ReasoningEffort = messagesEffortForModel(providerModels, c.Model, c.ReasoningEffort)
 	}
+	c.ReasoningEffort = ai.ConnectionReasoningEffort(c.BaseURL, c.API, c.Model, c.ReasoningEffort)
 	return c, nil
 }
 
