@@ -8,8 +8,8 @@ import (
 )
 
 func TestPowerShellLegacyProfileEmptyEnvUsesDefault(t *testing.T) {
-	// A managed in-memory fixture bypasses user launcher/profile discovery.
-	// The trusted NoProfile shell command reads only this explicitly empty variable.
+	// The in-memory managed fixture skips Claude launcher/auth discovery.
+	// The fixed command reads the overridden variable through normal loginShell startup.
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	n := &Node{home: t.TempDir(), dir: t.TempDir()}
 	n.setManaged([]proto.ManagedLauncher{{Name: "profile-fixture", BaseURL: "https://example.invalid", Model: "fixture"}})
