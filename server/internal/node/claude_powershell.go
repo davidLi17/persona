@@ -39,29 +39,7 @@ func claudePowerShellPolicy(settings map[string]any, pwsh string) error {
 	}
 	env["PATH"] = path
 	settings["env"], settings["defaultShell"] = env, "powershell"
-	permissions, ok := settings["permissions"].(map[string]any)
-	if settings["permissions"] != nil && !ok {
-		return errors.New("Claude settings.permissions must be an object")
-	}
-	if permissions == nil {
-		permissions = map[string]any{}
-	}
-	deny, ok := permissions["deny"].([]any)
-	if permissions["deny"] != nil && !ok {
-		return errors.New("Claude settings.permissions.deny must be an array")
-	}
-	found := false
-	for _, rule := range deny {
-		value, valid := rule.(string)
-		if !valid {
-			return errors.New("Claude deny rules must be strings")
-		}
-		found = found || value == "Bash"
-	}
-	if !found {
-		deny = append(deny, "Bash")
-	}
-	permissions["deny"], settings["permissions"] = deny, permissions
+
 	return nil
 }
 
