@@ -117,7 +117,7 @@ func (n *Node) readonlyAgentCaller(pid int, req sockRequest) string {
 		roots = append(roots, root{pane, pid, n.codices.byPanePIDStart[pane]})
 	}
 	n.codices.mu.Unlock()
-	for _, ancestor := range lineage(pid, parentPID) {
+	for _, ancestor := range readonlyProcessLineage(pid) {
 		for _, root := range roots {
 			if root.pid != ancestor || root.start == "" || procStartMarkOf(root.pid) != root.start {
 				continue

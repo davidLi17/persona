@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/nwverse/persona/server/internal/procinfo"
 	"golang.org/x/sys/windows"
 )
 
@@ -67,4 +68,32 @@ func peerRestrictedSIDs(pid int) ([]string, error) {
 	}
 	runtime.KeepAlive(buf)
 	return sids, nil
+}
+
+// procinfo.Parent is unknown on Windows. Take a fresh kernel process snapshot
+// for this authorization check instead of accepting environment ancestry.
+func readonlyProcessLineage(pid int) []int {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil
+	}
+	defer windows.CloseHandle(snapshot)
+	parents := map[int]int{}
+	entry := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	for err := windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
+		parents[int(entry.ProcessID)] = int(entry.ParentProcessID)
+	}
+	return lineage(pid, func(child int) (int, error) {
+		parent, ok := parents[child]
+		if !ok || parent <= 1 {
+			return 0, errNoPeer
+		}
+		childStart, childKnown := procinfo.WindowsStartMarkTime(procStartMarkOf(child))
+		parentStart, parentKnown := procinfo.WindowsStartMarkTime(procStartMarkOf(parent))
+		// A parent PID reused after the child started is not that child's parent.
+		if !childKnown || !parentKnown || parentStart.After(childStart) {
+			return 0, errNoPeer
+		}
+		return parent, nil
+	})
 }

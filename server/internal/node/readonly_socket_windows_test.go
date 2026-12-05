@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -261,5 +262,24 @@ func TestReadonlySocketUnknownRestrictedTokenCannotUseGeneralProtocol(t *testing
 	}
 	if restricted := <-done; !restricted {
 		t.Fatal("unknown restricted SID fell through")
+	}
+}
+
+func TestReadonlyToolAuthenticatesRealWindowsDescendant(t *testing.T) {
+	n := codexTestNode(t)
+	thread := "10000000-0000-0000-0000-000000000001"
+	public := "c0de-10000000000000000000000000000001"
+	n.codices = newCodexRegistry()
+	n.codices.threads[public] = codexSource{thread: thread}
+	n.codices.byPanePID = map[string]int{"w:p1": os.Getpid()}
+	n.codices.byPanePIDStart = map[string]string{"w:p1": procStartMarkOf(os.Getpid())}
+	n.panes = map[string]string{"w:p1": public}
+	cmd := exec.CommandContext(t.Context(), filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-Command", "Start-Sleep -Seconds 20")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	if got := n.readonlyAgentCaller(cmd.Process.Pid, sockRequest{CodexThreadID: thread}); got != public {
+		t.Fatalf("real Windows child lost verified parent: got %q lineage %v", got, readonlyProcessLineage(cmd.Process.Pid))
 	}
 }

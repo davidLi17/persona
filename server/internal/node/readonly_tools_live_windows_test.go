@@ -37,6 +37,16 @@ func TestLiveReadonlyCodexTaskToolsAndProjectDenial(t *testing.T) {
 	n.codices = newCodexRegistry()
 	n.codices.byPane = map[string]string{"w:p1": knownHome}
 	n.codices.threads[public] = codexSource{thread: thread, home: knownHome}
+	originalTokenQuery := readonlyPeerRestrictedSIDs
+	t.Cleanup(func() { readonlyPeerRestrictedSIDs = originalTokenQuery })
+	readonlyPeerRestrictedSIDs = func(pid int) ([]string, error) {
+		n.codices.mu.Lock()
+		roots := n.codices.byPanePID
+		starts := n.codices.byPanePIDStart
+		t.Logf("sandbox peer pid=%d lineage=%v roots=%v starts=%v", pid, readonlyProcessLineage(pid), roots, starts)
+		n.codices.mu.Unlock()
+		return originalTokenQuery(pid)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	if _, err := n.listenHookSocket(ctx); err != nil {
@@ -61,6 +71,7 @@ func TestLiveReadonlyCodexTaskToolsAndProjectDenial(t *testing.T) {
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding
 [Console]::OutputEncoding = $utf8
+Write-Output "SANDBOX_THREAD=$env:CODEX_THREAD_ID PANES=$env:HERDR_PANE_ID|$env:HC_TERMINAL_ID|$env:ORCA_PANE_KEY|$env:REX_PANE"
 foreach ($name in @('report_to_supervisor', 'task_spawn', 'todo_decisions')) {
   & $env:PERSONA_CLI_BIN tool $name '{}'
   if ($LASTEXITCODE -ne 0) { throw "$name failed with $LASTEXITCODE" }
