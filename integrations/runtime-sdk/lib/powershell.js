@@ -4,6 +4,9 @@ import { homedir } from 'node:os'
 import { win32 } from 'node:path'
 
 const checked = new Map()
+function probeVersion(path, args, options) {
+  return execFileSync(path, args, { ...options, windowsHide: true })
+}
 function configuredShell(env) {
   const base = env.APPDATA || win32.join(env.USERPROFILE || homedir(), 'AppData', 'Roaming')
   let text
@@ -14,7 +17,7 @@ function configuredShell(env) {
   return value.startsWith("'") ? value.slice(1, -1) : JSON.parse(value)
 }
 /** Select and verify PS7; explicit invalid configuration never chooses another shell. */
-export function powerShell({ env = process.env, configured, probe = execFileSync, file = statSync } = {}) {
+export function powerShell({ env = process.env, configured, probe = probeVersion, file = statSync } = {}) {
   const explicit = env.PERSONA_PWSH || (configured ?? configuredShell(env))
   const candidates = explicit ? [explicit] : [
     ...(env.PATH || env.Path || '').split(';').filter(Boolean).map(dir => win32.join(dir, 'pwsh.exe')),
@@ -29,7 +32,7 @@ export function powerShell({ env = process.env, configured, probe = execFileSync
     try { info = file(path); if (!info.isFile()) throw new Error('not a file') } catch (err) { if (explicit) throw err; continue }
     const key = `${path.toLowerCase()}:${info.size}:${info.mtimeMs}`
     if (!checked.has(key)) {
-      probe(path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'if ($PSVersionTable.PSVersion.Major -lt 7) { exit 1 }'], { timeout: 5000, stdio: 'ignore' })
+      probe(path, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'if ($PSVersionTable.PSVersion.Major -lt 7) { exit 1 }'], { timeout: 5000, stdio: 'ignore', windowsHide: true })
       checked.set(key, true)
     }
     return path
