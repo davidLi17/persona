@@ -420,6 +420,8 @@ export class DemoRepository extends HubRepository {
   private integrationsV2Flag: boolean = true;
   private timelineHighlightsFlag: boolean = false;
   private tasksKernelFlag: boolean = false;
+  private intelligentUIV1Flag: boolean = false;
+  private visualAnswersDensityMode: string = 'auto';
   private demoChannelsData: Map<string, DemoRecord> = new Map();
   private demoInboxFoldersEnabled: boolean = true;
   private demoInboxFolderRules: string = '';
@@ -462,6 +464,9 @@ export class DemoRepository extends HubRepository {
   private meetingQuietAutoEndVal: boolean = false;
   private activeRecordingsNowData: DemoRecord[] = [];
   private keepSeenUnreadEnabled: boolean = false;
+  private turnChangesShownEnabled: boolean = false;
+  private turnChangesConfigured: boolean = false;
+  private demoConversationOrder: string[] = [];
   private spaceCloseUndoArchive: Map<string, string[]> = new Map();
   private transcriptHistory: Map<string, string> = new Map();
   private demoTailBranches: Map<string, DemoRecord[]> = new Map();
@@ -546,6 +551,8 @@ export class DemoRepository extends HubRepository {
     this.integrationsV2Flag = true;
     this.timelineHighlightsFlag = false;
     this.tasksKernelFlag = false;
+    this.intelligentUIV1Flag = false;
+    this.visualAnswersDensityMode = 'auto';
     this.demoInboxFoldersEnabled = true;
     this.demoInboxFolderRules = 'File release alerts under work/alerts and design notes under work/design.';
     this.demoClaudeTakeoverPlans = new Map();
@@ -681,7 +688,7 @@ export class DemoRepository extends HubRepository {
       ['enabled', 'decide', 'auto_continue', 'wake', 'reply_reminder', 'reply_reminder_minutes', 'closeout', 'closeout_ask'],
       [false, false, false, false, true, 30, false, false]
     );
-    this.conversationTopicsData = new Map(); this.keepSeenUnreadEnabled = false; this.spaceCloseUndoArchive = new Map();
+    this.conversationTopicsData = new Map(); this.keepSeenUnreadEnabled = false; this.turnChangesShownEnabled = false; this.turnChangesConfigured = false; this.demoConversationOrder = []; this.spaceCloseUndoArchive = new Map();
     this.transcriptHistory = new Map(); this.demoTailBranches = new Map(); this.demoBranches = new Map();
     this.demoGroupVersions = new Map(); this.pendingEditGroups = new Map();
     this.resetModelProfilesAndLaunchers();
@@ -1798,6 +1805,8 @@ export class DemoRepository extends HubRepository {
   integrationsV2Enabled(): boolean { return this.integrationsV2Flag; }
   timelineHighlightsEnabled(): boolean { return this.timelineHighlightsFlag; }
   tasksKernelEnabled(): boolean { return this.tasksKernelFlag; }
+  intelligentUIV1Enabled(): boolean { return this.intelligentUIV1Flag; }
+  visualAnswersDensity(): string { return this.visualAnswersDensityMode; }
   todosV2PrefsSnapshot(): DemoTodosV2AttentionPrefs {
     return {
       todos_v2_auto_seen: this.todosV2AutoSeenMode,
@@ -2206,6 +2215,10 @@ export class DemoRepository extends HubRepository {
         'expected_timeline_highlights',
         'tasks_kernel',
         'expected_tasks_kernel',
+        'intelligent_ui_v1',
+        'expected_intelligent_ui_v1',
+        'visual_answers_density',
+        'expected_visual_answers_density',
         'todos_v2_auto_seen',
         'todos_v2_pending_review_sla_hours',
         'todos_v2_can_wait_sla_hours',
@@ -2215,7 +2228,8 @@ export class DemoRepository extends HubRepository {
         'meeting_quiet_minutes',
         'meeting_limit_minutes',
         'meeting_quiet_auto_end',
-        'labs_seen'
+        'labs_seen',
+        'conversation_order'
       ];
       const keys = Object.keys(body);
       if (!keys.length || keys.some((k: string) => !allowed.includes(k))) {
@@ -2252,6 +2266,24 @@ export class DemoRepository extends HubRepository {
       if (Wire.has(body, 'tasks_kernel')) {
         if (typeof body['tasks_kernel'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
         this.tasksKernelFlag = body['tasks_kernel'] === true;
+      }
+      if (Wire.has(body, 'expected_intelligent_ui_v1')) {
+        if (typeof body['expected_intelligent_ui_v1'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
+        if (body['expected_intelligent_ui_v1'] !== this.intelligentUIV1Flag) throw new HttpFailure(409, 'configuration_conflict');
+      }
+      if (Wire.has(body, 'intelligent_ui_v1')) {
+        if (typeof body['intelligent_ui_v1'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
+        this.intelligentUIV1Flag = body['intelligent_ui_v1'] === true;
+      }
+      if (Wire.has(body, 'expected_visual_answers_density')) {
+        const expDensity = Wire.text(body, 'expected_visual_answers_density');
+        if (!['auto', 'compact', 'text_only'].includes(expDensity)) throw new HttpFailure(400, 'demo_invalid_input');
+        if (expDensity !== this.visualAnswersDensityMode) throw new HttpFailure(409, 'configuration_conflict');
+      }
+      if (Wire.has(body, 'visual_answers_density')) {
+        const nextDensity = Wire.text(body, 'visual_answers_density');
+        if (!['auto', 'compact', 'text_only'].includes(nextDensity)) throw new HttpFailure(400, 'demo_invalid_input');
+        this.visualAnswersDensityMode = nextDensity;
       }
       if (Wire.has(body, 'todos_v2_auto_seen')) {
         const mode = Wire.text(body, 'todos_v2_auto_seen');
@@ -2300,6 +2332,18 @@ export class DemoRepository extends HubRepository {
       if (Wire.has(body, 'labs_seen')) {
         const list = this.safeStringList(body, 'labs_seen');
         this.labsSeenData = mergeDemoLabsSeen(this.labsSeenData, list);
+      }
+      if (Wire.has(body, 'conversation_order')) {
+        const rawOrder = body['conversation_order'];
+        if (!Array.isArray(rawOrder)) throw new HttpFailure(400, 'demo_invalid_input');
+        const nextOrder: string[] = [];
+        const seen = new Set<string>();
+        for (const entry of rawOrder as Object[]) {
+          if (typeof entry !== 'string') throw new HttpFailure(400, 'demo_invalid_input');
+          const id = (entry as string).trim();
+          if (id && !seen.has(id)) { seen.add(id); nextOrder.push(id); }
+        }
+        this.demoConversationOrder = nextOrder;
       }
       if (Wire.has(body, 'memory_dreaming')) {
         if (typeof body['memory_dreaming'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
@@ -2365,6 +2409,8 @@ export class DemoRepository extends HubRepository {
           'integrations_v2',
           'timeline_highlights',
           'tasks_kernel',
+          'intelligent_ui_v1',
+          'visual_answers_density',
           'todos_v2_auto_seen',
           'todos_v2_pending_review_sla_hours',
           'todos_v2_can_wait_sla_hours',
@@ -2377,6 +2423,7 @@ export class DemoRepository extends HubRepository {
           'labs_seen',
           'settings_revision',
           'leaders',
+          'conversation_order',
           'conversations'
         ],
         [
@@ -2393,6 +2440,8 @@ export class DemoRepository extends HubRepository {
           this.integrationsV2Flag,
           this.timelineHighlightsFlag,
           this.tasksKernelFlag,
+          this.intelligentUIV1Flag,
+          this.visualAnswersDensityMode,
           this.todosV2AutoSeenMode,
           this.todosV2PendingReviewSLAHours,
           this.todosV2CanWaitSLAHours,
@@ -2405,6 +2454,7 @@ export class DemoRepository extends HubRepository {
           this.labsSeenData.slice(),
           'demo-settings-' + String(this.assistantSettingsRev),
           this.leaderIds.slice(),
+          this.demoConversationOrder.slice(),
           cloneRecords(convs)
         ]
       );
@@ -5083,6 +5133,13 @@ export class DemoRepository extends HubRepository {
         }
         return cloneRecord(this.triageSwitchesData);
       }
+    }
+    if (parts.length === 3 && parts[1] === 'turn-changes' && parts[2] === 'settings') {
+      if (method === 'PUT' && typeof body['shown'] === 'boolean') {
+        this.turnChangesShownEnabled = body['shown'] === true;
+        this.turnChangesConfigured = true;
+      }
+      return demoRecord(['shown', 'configured', 'can_write'], [this.turnChangesShownEnabled, this.turnChangesConfigured, true]);
     }
     if (parts.length === 2 && parts[1] === 'display-settings') {
       if (method === 'GET') {

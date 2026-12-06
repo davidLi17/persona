@@ -9,7 +9,7 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 // The pages the search covers, by the files that draw their rows. Lists of things (connectors, channels, extensions,
 // assistants, purposes, profiles) are named by what is in them, not by fixed labels, and are left out.
 const PAGES = [
-  "../Settings.tsx",
+  "../SettingsLegacy.tsx",
   "./LookSettings.tsx",
   "./LanguageRow.tsx",
   "./AccountLanguageRow.tsx",
@@ -111,6 +111,15 @@ describe("the settings search's index", () => {
     }
   });
 
+  it.each(languages)("finds the browser extension download and setup under Devices in $lang", ({ lang, t, searchSettings }) => {
+    const download = { en: "download", "zh-Hans": "下载", ja: "ダウンロード" };
+    for (const query of [t("settings-browser-extension.title"), download[lang as keyof typeof download], "chrome"]) {
+      expect(searchSettings(query).groups, query).toContainEqual(expect.objectContaining({
+        tab: "devices", anchor: "browser-extension", group: t("settings-browser-extension.title"),
+      }));
+    }
+  });
+
   it("reads the pages' row labels (the scan finds what it should)", () => {
     expect(labels).toEqual(expect.arrayContaining([
       "settings-assistantsettings.timezone", "settings-triagesettings.auto_continue", "settings-notifications.quiet",
@@ -130,6 +139,7 @@ describe("the settings search's index", () => {
     const finds = (q: string, tab: string, anchor: string) => expect(searchSettings(q).groups, q).toContainEqual(expect.objectContaining({ tab, anchor }));
     finds(t("settings.main_chat_return_position"), "general", "main-chat-return-position");
     finds(t("settings.main_chat_return_restore"), "general", "main-chat-return-position");
+    finds(t("settings.show_raw_botmux"), "agents", "botmux-transcript-format");
     finds(t("lib-agent-settings.setting_effortLevel"), "agents", "settings-claude");
     finds(t("lib-agent-settings.setting_model_reasoning_effort"), "agents", "settings-codex");
     finds(t("settings-modelconfiguration.effort"), "models", "settings-model-config");
@@ -281,12 +291,27 @@ describe("the settings search's index", () => {
     }));
   });
 
+  it.each(languages)("finds each task review trial at its own Labs card in $lang", ({ t, searchSettings }) => {
+    for (const [key, anchor] of [["verify_drawer_title", "verify-drawer-lab"], ["review_report_title", "review-report-lab"]]) {
+      expect(searchSettings(t(`settings-labs.${key}`)).groups).toContainEqual(expect.objectContaining({ tab: "labs", anchor }));
+    }
+  });
+
   it.each(languages)("finds the Task Kernel switch in Labs in $lang", ({ t, searchSettings }) => {
     const title = t("settings-labs.tasks_kernel_title");
     expect(searchSettings(title).groups).toContainEqual(expect.objectContaining({
       tab: "labs",
       anchor: "configuration-assistant-tasks-kernel-tasks_kernel",
       group: `${t("settings-labs.work_area")} › ${title}`,
+    }));
+  });
+
+  it.each(languages)("finds both the to-do detail and verification drawer trials in $lang", ({ t, searchSettings }) => {
+    expect(searchSettings(t("settings-labs.todo_detail_title")).groups).toContainEqual(expect.objectContaining({
+      tab: "labs", anchor: "todo-detail-layout-lab",
+    }));
+    expect(searchSettings(t("settings-labs.verify_drawer_title")).groups).toContainEqual(expect.objectContaining({
+      tab: "labs", anchor: "verify-drawer-lab",
     }));
   });
 
@@ -300,6 +325,14 @@ describe("the settings search's index", () => {
         expect.objectContaining({ tab: "persona", anchor }),
       ]);
     }
+  });
+
+  it.each(languages)("finds the follow-up behavior setting in $lang", ({ t, searchSettings }) => {
+    const groups = searchSettings(t("settings-assistantsettings.follow_up_behavior")).groups;
+    expect(groups).toContainEqual(expect.objectContaining({
+      tab: "persona",
+      anchor: "follow-up-behavior",
+    }));
   });
 
   it("lands every entry on something a page draws, and lists each once", { timeout: 20_000 }, () => {

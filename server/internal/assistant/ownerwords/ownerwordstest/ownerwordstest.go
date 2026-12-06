@@ -30,16 +30,19 @@ type Store struct {
 	NoTable bool
 	// The triage's side (triage_store.go): the owner's open tasks, the turns around a line by its item id (before,
 	// after), whether another holder has the background lease, how many triage writes are to fail, and the Task
-	// Workspace's links.
+	// Workspace's links. Quiet are the tasks that are quiet (todos.quiet), by id.
 	Tasks     []db.TriageTask
+	Quiet     map[string]bool
 	Turns     map[string][2][]db.SearchItemRow
 	Busy      bool
 	FailSorts int // the next FailSorts triage writes fail
 	// OnRenew answers a renewal of the background lease (nil: renewed); a test makes it say the lease was lost.
-	OnRenew  func() error
-	tw       *taskWords
-	counts   int
-	renewals int
+	OnRenew       func() error
+	tw            *taskWords
+	pw            *progressWords
+	counts        int
+	leaseRequests int
+	renewals      int
 }
 
 var (
