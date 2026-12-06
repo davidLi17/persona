@@ -145,6 +145,49 @@ func TestTheOwnerComingBackStartsARun(t *testing.T) {
 	}
 }
 
+func TestProgressWithTriageOff(t *testing.T) {
+	for _, trigger := range []string{"manual", "on return"} {
+		t.Run(trigger, func(t *testing.T) {
+			w := newWorld(t)
+			w.host.SetTriageSetting("true")
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- w.triage.Run(ctx) }()
+			t.Cleanup(func() {
+				cancel()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			})
+			w.waitFor("triage checked the empty queue", func() bool { return w.st.Counts() != 0 })
+			w.host.SetTriageSetting("false")
+			w.task("todo_login", "Fix the login page", nil, "fix the redirect")
+			id := w.st.Put(db.OwnerUtteranceRow{At: time.Now().UTC(), Channel: db.UtteranceChannelPersona,
+				MachineID: "mac-hub", SessionID: "main-1", ItemID: "pending", Text: "Plan the trip.", Source: db.UtteranceSourceOwnerApp})
+			w.run(2 * time.Hour)
+			if trigger == "manual" {
+				if got, err := w.p.Start(ctx); err != nil || !got.Started {
+					t.Fatalf("Start = %+v, %v", got, err)
+				}
+			} else {
+				now := time.Now().UTC()
+				w.p.Presence(now.Add(-3*time.Hour), modapi.OwnerPresenceOffline)
+				w.p.Presence(now, modapi.OwnerPresenceOnline)
+			}
+			if started := w.started(); !strings.Contains(started.Text, "todo_login") {
+				t.Errorf("the progress summary omitted the existing task: %s", started.Text)
+			}
+			if got := w.st.LeaseRequests(); got != 1 || len(w.host.Created()) != 0 {
+				t.Errorf("lease requests = %d, tasks created = %d, want one progress lease and no new tasks", got, len(w.host.Created()))
+			}
+			pending, err := w.st.PendingOwnerUtterances(ctx, time.Now().Add(-time.Hour), 10)
+			if err != nil || len(pending) != 1 || pending[0].ID != id {
+				t.Errorf("the unsorted message was not kept pending: %+v, %v", pending, err)
+			}
+		})
+	}
+}
+
 // Without the loop (the module off) nothing runs: Start answers unavailable and presence is ignored.
 func TestNothingRunsWithoutTheLoop(t *testing.T) {
 	w := newWorld(t)
@@ -164,11 +207,14 @@ func TestNothingRunsWithoutTheLoop(t *testing.T) {
 
 // A whole run: the card is there at once when asked for, the run's conversation reads a task (its sessions after the
 // owner's line, the reading model's findings and a token), writes what it judged (refused whole when it does not hold),
-// and finishes; the card fills in, in its fixed order; the next run reads only after the cursors this one left.
+// and finishes; the card fills in, in its fixed order, each task where its to-do view puts it; the next run reads only
+// after the cursors this one left.
 func TestAWholeRun(t *testing.T) {
 	w := newWorld(t)
 	lines := w.task("todo_login", "Fix the login page", []string{"agent-1"}, "fix the redirect", "and add a test")
 	w.task("todo_docs", "Write the docs", []string{"agent-2"})
+	w.view("todo_login", assistantwire.TodoListSectionNeedsYou)
+	w.view("todo_docs", assistantwire.TodoListSectionWorking)
 	w.sessions("agent-1", "agent-2")
 	w.transcript("agent-1",
 		proto.Item{ID: "todo_login-0", Seq: 10, Role: "user", Kind: proto.KindText, Text: "fix the redirect"},
@@ -244,7 +290,7 @@ func TestAWholeRun(t *testing.T) {
 		t.Errorf("the progress: %+v", p)
 	}
 	v := w.card()
-	if keys := sectionKeys(v); !slices.Equal(keys, []string{"status", "decide", "unanswered"}) {
+	if keys := sectionKeys(v); !slices.Equal(keys, []string{"status", "decide", "unanswered", "working"}) {
 		t.Errorf("the card's sections: %v", keys)
 	}
 	decide := v.Sections[1].Items
@@ -259,6 +305,7 @@ func TestAWholeRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.view("todo_docs", assistantwire.TodoListSectionJustFinished) // its Agent finished
 	if _, err := w.p.Write(ctx, call(s), modapi.OwnerWordsProgressWrite{Task: "todo_docs", Read: strings.Fields(strings.TrimPrefix(docs, "Read token: "))[0],
 		Progress: &modapi.OwnerWordsTaskProgress{Summary: "Written; read them.", State: "done_for_review"}}); err != nil {
 		t.Fatal(err)
@@ -310,6 +357,20 @@ func TestAWholeRun(t *testing.T) {
 	}
 	if old, _ := w.host.Card(ids[0]); firstText(old.Views[len(old.Views)-1]) != "A newer summary replaced this one." {
 		t.Errorf("the first card was not retired: %q", firstText(old.Views[len(old.Views)-1]))
+	}
+	// The newer card takes the pin before the old one's last drawing, so that drawing reaches the apps unpinned.
+	if got := w.host.Pinned("main-1"); got != ids[1] {
+		t.Errorf("pinned %q, want the newer card %q", got, ids[1])
+	}
+	steps := w.host.Steps()
+	retired := -1
+	for k, step := range steps {
+		if step == "draw "+ids[0] {
+			retired = k
+		}
+	}
+	if i := slices.Index(steps, "show "+ids[1]); i < 0 || retired < i {
+		t.Errorf("the old card was retired before the new one took the pin: %v", steps)
 	}
 }
 

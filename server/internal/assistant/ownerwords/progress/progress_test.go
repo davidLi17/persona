@@ -1,6 +1,7 @@
 package progress_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -35,6 +36,7 @@ type world struct {
 	base   *platformtest.FakeBase
 	host   *progresstest.Host
 	p      *progress.Progress
+	triage *triage.Triage
 	mu     sync.Mutex
 	items  map[string][]proto.Item // session → its transcript
 	reads  []map[string]any        // the session.items calls, as asked
@@ -49,7 +51,8 @@ func newWorld(t *testing.T) *world {
 	w := &world{t: t, st: &ownerwordstest.Store{}, base: platformtest.NewBase(t), items: map[string][]proto.Item{}}
 	w.base.SetHello(assistantwire.Hello{Locale: "en"})
 	w.host = progresstest.New(w.base, w.st)
-	w.p = progress.New(w.host, triage.New(w.host))
+	w.triage = triage.New(w.host)
+	w.p = progress.New(w.host, w.triage)
 	w.base.HandleCalls(func(_ context.Context, _, method string, params any) (any, error) {
 		if method != assistantwire.DeviceSessionItems {
 			return nil, fmt.Errorf("unexpected call %s", method)
@@ -123,6 +126,14 @@ func (w *world) task(id, title string, sessions []string, lines ...string) []int
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+// view gives task id the to-do view the To-dos list has in section (#23246): its phase as the list pairs them, ready for
+// just_finished (finished work nobody ticked).
+func (w *world) view(id string, section assistantwire.TodoListSection) {
+	phase := map[assistantwire.TodoListSection]assistantwire.TodoPhase{assistantwire.TodoListSectionCanWait: assistantwire.TodoPhaseNeedsYou,
+		assistantwire.TodoListSectionJustFinished: assistantwire.TodoPhaseReady}[section]
+	w.host.SetView(id, cmp.Or(phase, assistantwire.TodoPhase(section)), section)
 }
 
 // sessions lists the sessions on mac-1, each updated now.

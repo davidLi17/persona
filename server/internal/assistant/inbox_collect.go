@@ -146,6 +146,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	changed = append(changed, b.roundMuted(b.applyMutes(now, batch.only))...)
 	if !r.Replay {
 		// Normal merge maintenance may change rows outside an explicit recovery's selection.
+		changed = b.correlateReleases(changed, now)
 		changed = b.followMerged(append(changed, b.releaseMembers()...), now)
 	}
 	b.mu.Unlock()
@@ -234,9 +235,7 @@ func (s *Service) ageOutInboxNoise(ctx context.Context, now time.Time) {
 			s.logf("inbox: read task links before aging out noise: %v", err)
 			return
 		}
-		for _, link := range links {
-			linked[link.InboxItem] = true
-		}
+		linked = inboxview.ActiveLinkedInboxItems(links)
 	}
 	var writes []*inboxFiling
 	b.mu.Lock()
@@ -341,7 +340,7 @@ func (s *Service) collectSource(ctx context.Context, src assistantwire.InboxSour
 	// The conversations that wrote into a batch's chat as the user hear of it (chat_reply.go); the batch goes on as it is.
 	s.tellChatWriters(ctx, src)
 	// Follow-ups waiting for a reply in one of these chats look at it now (schedule_wake_on.go); the things go on as they are.
-	s.noteWakeOnThings(src)
+	s.schedule().NoteWakeOnThings(src)
 	// State reports update their existing events; batches of new messages go to the model, not the list.
 	things, changed := s.applyGroupStates(ctx, src, s.prepareOwnerPromises(ctx, src))
 	things = s.relateBatches(ctx, src, things)

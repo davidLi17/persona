@@ -11,13 +11,15 @@ import { storedValue, storeValue } from "../../lib/compatibility";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, enc, errorText, isAbort } from "../../lib/api";
 import { t } from "../../i18n";
+import type { MarkdownAnchor } from "../../lib/comments";
 import { FILES_TREE_WIDTH_KEY, TREE_PANE_DEFAULT, TREE_PANE_MAX, TREE_PANE_MIN, TREE_PANE_VIEWER_MIN } from "../../lib/layout";
 import { entryPayload, ENTRY_DRAG_TYPE } from "../../lib/entry-drag";
 import { aheadBehind, dirName, fileName, gitMark, isImagePath, joinPath, type FsEntry, type FsListing, type GitStatus } from "../../lib/files";
 import { revealDirs } from "../../lib/files-tree";
 import { historyBack, historyForward, historyGo, parentPath, pathSegments, writableHere, type FilesHistory } from "../../lib/files-nav";
 import { hitFolder, hitName, nameEntries, searchNames, type NameHit } from "../../lib/files-find-name";
-import { ago, bytes, shortPath } from "../../lib/format";
+import { bytes, shortPath } from "../../lib/format";
+import { When } from "../../ui/When";
 import { openPanel, useSidePanelBack } from "../../lib/panel";
 import { navigate } from "../../lib/router";
 import { notePlace } from "../../lib/panel-memory";
@@ -44,7 +46,7 @@ import { FilesTree } from "./files/FilesTree";
 import { Empty, FileGlyph, GitDot, GitBadge, useStoredFlag } from "./files/parts";
 
 type Listed = { at: string; listing?: FsListing; error?: string };
-type OpenFile = { path: string; line?: number; to?: number };
+type OpenFile = { path: string; line?: number; to?: number; markdown?: MarkdownAnchor };
 
 const NON_TEXT_INPUT = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "file", "image", "color"]);
 
@@ -64,6 +66,7 @@ export function FilesPanel({
   file,
   line,
   to,
+  markdown,
   readOnly,
   highlight: marked,
   onShowInFolder,
@@ -77,6 +80,7 @@ export function FilesPanel({
   file?: string;
   line?: number;
   to?: number;
+  markdown?: MarkdownAnchor;
   readOnly?: boolean;
   highlight?: string;
   onShowInFolder?: (path: string) => void;
@@ -117,7 +121,7 @@ export function FilesPanel({
   const [dirTick, setDirTick] = useState(0); // the folder shown changed on the computer (drill-in view)
   const [gitTick, setGitTick] = useState(0); // the folder's Git status did
   const [git, setGit] = useState<GitStatus | null>(null);
-  const [open, setOpen] = useState<OpenFile[]>(file ? [{ path: file, line, to }] : []); // files opened in the workbench, newest last
+  const [open, setOpen] = useState<OpenFile[]>(file ? [{ path: file, line, to, markdown }] : []); // files opened in the workbench, newest last
   const [treePref, setTreePref] = useState<boolean | null>(null);
   // Opening a picture starts with the tree hidden. Expanding it for that picture leaves the regular file preference intact.
   const [imageWithTree, setImageWithTree] = useState<OpenFile | null>(null);
@@ -559,6 +563,7 @@ export function FilesPanel({
             cwd={cwd}
             line={viewing.line}
             lineTo={viewing.to}
+            markdown={viewing.markdown}
             readOnly={readOnly}
             leading={
               canShowTree ? (
@@ -764,7 +769,7 @@ function EntryRow({ mid, e, full, mark, marked, onOpen, ops }: { mid: string; e:
           ) : (
             <span className="flex gap-2 text-xs whitespace-nowrap text-ink-3 tabular-nums">
               {!e.dir && <span>{bytes(e.size)}</span>}
-              {e.mtime && <span title={new Date(e.mtime).toLocaleString("zh-CN")}>{ago(e.mtime)}</span>}
+              <When at={e.mtime} />
             </span>
           )}
         </span>

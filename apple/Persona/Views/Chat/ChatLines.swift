@@ -441,6 +441,9 @@ struct ChatLines {
                     // Photos sent with the message (Claude inlines a pasted image path as an image block) sit above
                     // its text, as they did while it was being sent — not in the agent's work.
                     let photos = Self.photos(seg.rows)
+                    #if os(iOS)
+                    let inputLine = firstLine + (seg.user != nil && !photos.isEmpty ? 1 : 0)
+                    #endif
                     if !photos.isEmpty {
                         var line = ChatLine.userImages(id: "img-" + photos[0].id, items: photos)
                         // A photo with no text is an input of its own; photos beside text stay before its divider.
@@ -491,6 +494,14 @@ struct ChatLines {
                     out += Self.toolViews("tv-" + anchor, items)
                     if let tail {
                         out.append(.row(seg.rows[tail]))
+                        #if os(iOS)
+                        if idleCompaction, case .assistant(let answer) = seg.rows[tail],
+                           let input = seg.user?.userInput ?? photos.first,
+                           let receipt = ChatQuestionReadTarget(inputID: input.id, answeredAt: answer.ts) {
+                            out[inputLine].questionRead = receipt
+                            out[out.count - 1].questionRead = receipt
+                        }
+                        #endif
                         if includeTurnChanges, !live, idleCompaction,
                            seg.user != nil || seg.rows.first?.userInput != nil,
                            !(k == segments.count - 1 && !t.trailing.isEmpty),
@@ -576,11 +587,24 @@ struct ChatLines {
     static func foldAPIErrors(_ lines: [ChatLine]) -> [ChatLine] {
         var out: [ChatLine] = []
         out.reserveCapacity(lines.count)
+        #if os(iOS)
+        var receiptInput: Int?
+        #endif
         for line in lines {
             guard case .row(let r) = line.content, let item = r.errorCandidate, let info = APIErrorInfo.parse(item.text) else {
+                #if os(iOS)
+                if line.questionRead != nil, line.questionReadPart == nil { receiptInput = out.count }
+                #endif
                 out.append(line)
                 continue
             }
+            #if os(iOS)
+            // A model error replaces the answer. Its input is no longer an eligible jump target.
+            if let receipt = line.questionRead, let receiptInput, out.indices.contains(receiptInput),
+               out[receiptInput].questionRead == receipt {
+                out[receiptInput].questionRead = nil
+            }
+            #endif
             if let last = out.lastIndex(where: { if case .apiError = $0.content { true } else { false } }),
                case .apiError(let first, let prev, let n) = out[last].content, prev.signature == info.signature,
                out[(last + 1)...].allSatisfy(isRetry) {
@@ -909,10 +933,37 @@ extension ChatLines {
     }
 
     /// Whether to hold unanchored assistant feed cards and what timestamp cutoff clips historical cards.
-    /// Mirrors Web `holdUnanchoredFeed` (`web/src/views/chat/ChatView.tsx`) and `loadedFrom` (`web/src/lib/feed.ts`):
-    /// while a cold conversation has not loaded its first page yet, or while a non-destructive reload or partial window
-    /// lacks a meaningful timestamp anchor, historical feed cards stay withheld instead of flooding ahead of `GET /items`.
-    /// Once `loadedOnce` is true for a genuinely empty complete conversation (`!hasMore`), feed cards render normally.
+    /// Mirrors Web `holdUnanchoredFeed` (`web/src/views/chat/ChatView.tsx`) and `loadedFrom` (`web/src/lib/feed.ts`),
+    /// and evaluates against the generation-matched transcript blocks snapshot on iOS: while the initial authoritative
+    /// read is in flight (including disk-cache previews, unanchored incremental pushes, and in-flight async rebuilds),
+    /// feed cards stay withheld so `TodayCard` does not briefly flash and disappear before the anchored transcript
+    /// lands. Once `loadedOnce && anchored` is true—or once an unanchored read has settled into an offline/failed or
+    /// degraded-fallback state (`settledUnanchored`)—available feed cards render against the safe window.
+    static func feedWindow(
+        assistant: Bool,
+        viewingBranchHistory: Bool,
+        loadedOnce: Bool,
+        hasMore: Bool,
+        reloadingHistory: Bool,
+        earliestTimestamp: Date?,
+        anchored: Bool = true,
+        settledUnanchored: Bool = false
+    ) -> FeedWindow {
+        guard assistant, !viewingBranchHistory else {
+            return FeedWindow(holdUnanchored: false, earliest: nil)
+        }
+        guard (loadedOnce && anchored) || settledUnanchored else {
+            return FeedWindow(holdUnanchored: true, earliest: nil)
+        }
+        guard hasMore || reloadingHistory else {
+            return FeedWindow(holdUnanchored: false, earliest: nil)
+        }
+        guard let anchor = earliestTimestamp else {
+            return FeedWindow(holdUnanchored: !settledUnanchored, earliest: nil)
+        }
+        return FeedWindow(holdUnanchored: false, earliest: hasMore ? anchor : nil)
+    }
+
     static func feedWindow<S: Collection>(
         assistant: Bool,
         viewingBranchHistory: Bool,
@@ -920,21 +971,19 @@ extension ChatLines {
         hasMore: Bool,
         reloadingHistory: Bool,
         items: S,
-        anchored: Bool = true
+        anchored: Bool = true,
+        settledUnanchored: Bool = false
     ) -> FeedWindow where S.Element == Item {
-        guard assistant, !viewingBranchHistory else {
-            return FeedWindow(holdUnanchored: false, earliest: nil)
-        }
-        if (!loadedOnce || !anchored) && items.isEmpty {
-            return FeedWindow(holdUnanchored: true, earliest: nil)
-        }
-        guard hasMore || reloadingHistory else {
-            return FeedWindow(holdUnanchored: false, earliest: nil)
-        }
-        guard let anchor = loadedFrom(items) else {
-            return FeedWindow(holdUnanchored: true, earliest: nil)
-        }
-        return FeedWindow(holdUnanchored: false, earliest: hasMore ? anchor : nil)
+        feedWindow(
+            assistant: assistant,
+            viewingBranchHistory: viewingBranchHistory,
+            loadedOnce: loadedOnce,
+            hasMore: hasMore,
+            reloadingHistory: reloadingHistory,
+            earliestTimestamp: loadedFrom(items),
+            anchored: anchored,
+            settledUnanchored: settledUnanchored
+        )
     }
 
     /// The lines with what the hub added to an assistant conversation (docs/assistant/unified-entry.md) among them: an item
@@ -1306,6 +1355,10 @@ enum ChatStackRow: Identifiable {
                 return true
             case .modelChange:
                 return line.modelNames != nil
+            #if canImport(PersonaAgentSwitch)
+            case .engineSwitch, .engineHistoryNotice:
+                return true
+            #endif
             case .userImages(_, let items):
                 return items.contains { $0.image != nil }
             case .row(.thinking), .row(.tools), .row(.notice), .feed:

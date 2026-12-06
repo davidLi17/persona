@@ -7,8 +7,11 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
+
+const PromptWorkerSlimKey = "assistant.prompt_worker_slim"
 
 // ManagerEntry gives a manager setting its catalog description. The owner binds the key to the supported actions.
 func ManagerEntry(key string, actions []string) assistantwire.Setting {
@@ -47,6 +50,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "what Persona knows about the user (" + i18n.T(i18n.Default, "assistant-settings_tool.label_notes_path") + "), Markdown appended to the assistant's instructions; new conversations read it",
 			Value: "a string (Markdown; the whole text)",
 		},
+		"assistant.prompt_runtime_slim": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_prompt_runtime_slim"),
+			About: "off by default; enable shorter Assistant instructions tailored to the active runtime. Applies when the conversation loads its instructions again",
+			Value: "true or false",
+		},
 		"assistant.main_tasks_quiet": {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_main_tasks_quiet"),
 			About: "on (the default): tasks the main conversation opens (task_plan, agent_start) send no pushes, stay off the Live Activity and " +
@@ -63,6 +71,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		"assistant.approval_plain_explain": {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_approval_plain_explain"),
 			About: "Off by default. When on, the Sorting model receives the tool name and arguments of hard-to-summarize Web approvals to explain their effects.",
+			Value: "true or false",
+		},
+		PromptWorkerSlimKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_prompt_worker_slim"),
+			About: "Off by default. When on, newly started task workers receive shorter instructions tailored to their assignment.",
 			Value: "true or false",
 		},
 		"assistant.start_requested_tasks": {
@@ -306,6 +319,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "after how many hours away Persona sums up, when you come back, what became of your messages and tasks (Task Workspace)",
 			Value: "hours: 0 (off) or 0.5–24; null restores the default, 2",
 		},
+		modapi.OwnerWordsTriageEnabledKey: {
+			Title: i18n.T(i18n.En, "assistant-settings_tool.owner_words_triage_title"),
+			About: i18n.T(i18n.En, "assistant-settings_tool.owner_words_triage_about"),
+			Value: i18n.T(i18n.En, "assistant-settings_tool.owner_words_triage_value"),
+		},
 		"assistant.interject_background": {
 			Title: "Follow-up messages while replying",
 			About: "false (the default, Queue): a message the user sends while the assistant is still replying waits in queue on runtimes " +
@@ -339,6 +357,26 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"new tool list and new ones start with it (a conversation on a computer whose Persona is older than tool refresh " +
 				"keeps its tools until its process restarts)",
 			Value: "true or false",
+		},
+		"assistant.tool_folding": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_tool_folding"),
+			About: "off (the default): the manager marks tools with the established core/leader loading rule and the tool reply is " +
+				"unchanged. on (ST1, staged rollout): the manager decides per conversation scene with the shared toolfold policy " +
+				"(a small fixed core set per scene; coding Agents are marked too) and marks the reply with folding; the protocol " +
+				"meta-tools (persona_tools_search / persona_tool_call) and the personad mcp advertisement ship in the following " +
+				"stage. assistant.load_all_tools=true still forces every tool direct. Applies at once: running conversations are " +
+				"sent their new tool list",
+			Value: "true or false",
+		},
+		"assistant.tool_folding_sensitive": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_tool_folding_sensitive"),
+			About: "exclude (the default): high-sensitivity S2 tools (privileged execution, credential stores, network operations, " +
+				"desktop/device control, endpoint probing; an exact reviewed table, never name heuristics) are excluded by default " +
+				"from unrelated scenes' tool lists, search and calls once the ST4 visibility wiring lands; Main and Leader fold " +
+				"them but keep them discoverable, and an explicit allowlist can reopen a tool. fold: S2 tools are only folded behind " +
+				"the discovery meta-tools. Orthogonal to assistant.tool_folding so it can be rolled back independently. ST1 stores " +
+				"and validates the value only",
+			Value: "exclude or fold (default exclude)",
 		},
 		"assistant.agent_tasks": {
 			Title: "Every Agent Persona starts is a supervised task",
@@ -431,6 +469,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "off (the default) sends eligible routine reminders through ordinary delivery. on asks the Sorting model " +
 				"whether each eligible reminder should wake the supervisor or wait for the morning and evening briefings. " +
 				"Applies to new decisions as soon as the owner approves the change",
+			Value: "true or false",
+		},
+		"assistant.prompt_context_dedup": {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_prompt_context_dedup"),
+			About: "off by default. On groups follow-up signals for the same task and skips repeating About Me notes when recovering after compaction",
 			Value: "true or false",
 		},
 		"assistant.auto_supervision_messages": {
