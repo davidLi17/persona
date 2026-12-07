@@ -15,7 +15,7 @@ export async function promoteSideQuestion(session: Session) {
       { method: "POST", json: session.assistant ? {} : { promote_side: true } });
     await refresh();
     openPanel(null);
-    navigate(session.assistant ? conversationPage(session.session_id, session.machine_id, session.manager) : { name: "session", mid: session.machine_id, sid: session.session_id });
+    navigate(session.assistant ? conversationPage(session.session_id, session.machine_id, session.manager) : { name: "session", mid: session.machine_id, sid: session.session_id, standalone: true });
   } catch (error) {
     toast(t("side-question.promote_failed", { error: errorText(error) }), "error");
   }
