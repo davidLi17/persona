@@ -81,7 +81,7 @@ import { segmentChanges, shiftAbove, type SizeChange } from "./offscreen";
 import type { GlideOptions } from "./glide";
 import { AGENT_COMMANDS, Composer, type Outgoing } from "./Composer";
 import { CollapsibleComposer } from "./CollapsibleComposer";
-import { agentCommands, canClearTerminalSession, openPickerCommand } from "../../lib/composer-commands";
+import { agentCommands, canClearTerminalSession, canRequestTerminalClear, openPickerCommand } from "../../lib/composer-commands";
 import { CONTEXT_TOO_LONG_CODE, IMAGE_LIMIT_CODE } from "../../lib/api-errors";
 import { COMPACT_FEATURE, compactBody, compactPath } from "../../lib/compaction";
 import { canResendFailedTurn, compactResendSupport, failedTurnToResend, isCompactResendError, resolveFailedTurnPayload, type OutgoingPayload } from "../../lib/compact-resend";
@@ -194,6 +194,10 @@ import { lazyDialog, lazyOverlay } from "../LazyOverlay";
 import { AssistantUpdateSlot } from "./AssistantUpdateSlot";
 import { ConversationTopicsSlot } from "./ConversationTopicsSlot";
 import { PinnedCardSlot } from "./PinnedCardSlot";
+import { PinnedAnchorSlot } from "./PinnedAnchorSlot";
+import type { ReturnPosition } from "./PinnedAnchorBar";
+import { registerPinJumper, type MessagePin, type PinJumpTarget } from "../../lib/message-pins";
+const PinnedSidePanelAction = lazy(() => import("./PinnedAnchorBar").then((m) => ({ default: m.PinnedSidePanelAction })));
 import { askChoice } from "../../lib/node-ask";
 import type { RewindEditIntent, RewindEditSnapshot } from "./RewindEditController";
 
@@ -650,7 +654,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const live = useTranscript(mid, sid, { starting: Boolean(launching), updatedAt: session?.updated_at, rev: session?.rev, cache: mainCache, assistant, onNewestItemsRequested: isMain ? onMainNewestItemsRequested : onNewestItemsRequested, onFirstItemsRead, isFollowing });
   const hubFeatures = useStore((s) => s.features);
   const sessionClearScope = `${mid}/${sid}`;
-  const sessionClearAvailable = Boolean(!assistant && !readOnlySession && !archivedHere && canClearTerminalSession(session, hubFeatures));
+  const clearTarget = useStore((s) => s.machines.find((m) => m.id === displayMachineId));
+  const canUseSessionClear = !assistant && !readOnlySession && !archivedHere;
+  const sessionClearAvailable = canUseSessionClear && canClearTerminalSession(session, hubFeatures, clearTarget);
   const [sessionClearingKey, setSessionClearingKey] = useState<string>();
   const sessionClearing = sessionClearingKey === sessionClearScope;
   const sessionClearInFlight = useRef<string | undefined>(undefined);
@@ -2047,6 +2053,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // internalCompactIds tracks only `/compact` messages sent by that recovery flow (not user slash commands).
   const deliveredPayloads = useRef(new Map<string, OutgoingPayload>());
   const internalCompactIds = useRef(new Set<string>());
+  const [pinSendEpoch, setPinSendEpoch] = useState(0);
   // true: it went, or it stays in the chat as a failed bubble (`failed`); false: it never went and nothing shows it
   const deliver = useCallback(
     async (
@@ -2073,6 +2080,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         recent.set(id, { text: out.text, images: out.images.map((img) => ({ mime: img.mime, data: img.data })) });
         // this tab sent it: if Claude Code takes it back before answering (#24231), it comes back to this composer
         noteOwnSend(`${mid}/${sid}`, id, out);
+        setPinSendEpoch((n) => n + 1);
       }
       const flight = beginMessageSend(mid, sid, id, out.text);
       const queueing = deliveryModeRef.current === "queue" && !out.sendNow && !out.edit && !meta?.afterRewind &&
@@ -2269,7 +2277,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     if (!out.edit && isClearCommand(out.text, out.images.length)) {
       if (clears) return clearMainContext(sid);
       if (directionClear.available || directionClear.busy || directionClear.checking) return directionClear.clear();
-      if (sessionClearAvailable || sessionClearing) return runSessionClear(false);
+      if (sessionClearing || (canUseSessionClear && canRequestTerminalClear(session, hubFeatures))) return runSessionClear(false);
     }
     // /workflows opens the Agent's Background tasks panel at its latest workflow, as cindy's does (#5421): not words for it.
     // Not in a chat drawn inside a panel, whose page shows another session
@@ -2931,7 +2939,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     else toast(t("chat-chatview.search_origin_changed"));
   };
   const railJump = useCallback(
-    async (lineId: string, indexed?: IndexedJump) => {
+    async (lineId: string, indexed?: IndexedJump, pinItemId?: string) => {
       const current = beginNavigation();
       const target = indexed?.input;
       const epoch = trNow.current.replaceEpoch;
@@ -2940,13 +2948,19 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         epoch !== trNow.current.replaceEpoch ||
         (!allowLoaded && Boolean(indexed?.history && trNow.current.history && indexed.history !== trNow.current.history));
       const locate = () => {
+        if (pinItemId && scroller.current) {
+          const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(pinItemId) : pinItemId.replace(/["\\]/g, "\\$&");
+          const matches = scroller.current.querySelectorAll<HTMLElement>(`[data-items~="${escaped}"]`);
+          const exact = [...matches].find((el) => el.matches("[data-answer], [data-user-bubble]")) ?? matches[0];
+          if (exact) return { y: exact.getBoundingClientRect().top, value: exact };
+        }
         const owner = target ? lineOfItem(linesNow.current, trNow.current.items, target.id) : lineId;
         const row = owner ? scroller.current?.querySelector<HTMLElement>(`[data-line="${CSS.escape(owner)}"]`)?.firstElementChild : null;
         return row instanceof HTMLElement ? { y: row.getBoundingClientRect().top, value: row } : null;
       };
       const landOn = (row: HTMLElement) => {
         landRow(row, -12);
-        lightRow(row.querySelector<HTMLElement>("[data-hit-target]") ?? row);
+        lightRow(row.matches("[data-answer]") ? row : (row.querySelector<HTMLElement>("[data-hit-target]") ?? row));
         return true;
       };
       if (cancelled(true)) return false;
@@ -3314,6 +3328,44 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const jumpToTopicItem = useCallback((itemId: string) => {
     landTarget(itemId, true, beginNavigation());
   }, [beginNavigation, landTarget]);
+  const jumpToPinnedMessage = useCallback((pin: PinJumpTarget) => {
+    const sc = scroller.current;
+    if (sc) {
+      const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(pin.id) : pin.id.replace(/["\\]/g, "\\$&");
+      const matches = sc.querySelectorAll<HTMLElement>(`[data-items~="${escaped}"]`);
+      const exact = [...matches].find((el) => el.matches("[data-answer], [data-user-bubble]")) ?? matches[0];
+      if (exact) {
+        beginNavigation();
+        landRow(exact, -16);
+        lightRow(exact.matches("[data-answer]") ? exact : (exact.querySelector<HTMLElement>("[data-hit-target]") ?? exact));
+        return;
+      }
+    }
+    return landTarget(pin.id, true, beginNavigation());
+  }, [beginNavigation, landRow, lightRow, landTarget]);
+  useEffect(() => {
+    if (notFound || !mid || !sid) return;
+    return registerPinJumper(mid, sid, jumpToPinnedMessage);
+  }, [notFound, mid, sid, jumpToPinnedMessage]);
+  const renderPinExtraActions = useCallback((pin: MessagePin) => (
+    <Suspense fallback={null}>
+      <PinnedSidePanelAction mid={mid} sid={sid} pin={pin} speaker={actions.speaker} panelDrawn={panelDrawn} />
+    </Suspense>
+  ), [mid, sid, actions.speaker, panelDrawn]);
+  const returnFromPin = useCallback((point: ReturnPosition) => {
+    const sc = scroller.current;
+    if (!sc) return;
+    beginNavigation();
+    if (point.line) {
+      const row = chatLineRow(sc, point.line);
+      if (row) {
+        landRow(row, -(point.offset ?? 0));
+        return;
+      }
+    }
+    follow(false);
+    glideTo(() => point.scrollTop);
+  }, [beginNavigation, follow, glideTo, landRow]);
   // a message to open the chat at: a search hit's (`?at=`, #6283) or a forward card's original (#3899, lib/forward.ts
   // jumpWhenOpen). Brought into view once the transcript is in and holds it; one further up is paged back for, as "Load
   // earlier and keep searching" does (at most SEARCH_PAGES pages, the reader scrolling away or another landing stops
@@ -3692,8 +3744,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // the main conversation's /clear (#5095, lib/main-clear.ts) and every Persona conversation's /permissions (#6476)
   // /workflows opens this page's side panel: a chat drawn inside a panel (the Team panel's worker) does not offer it (#5421)
   const commands = useMemo(
-    () => (assistant ? [...(clears || directionClear.available ? mainCommands() : []), ...(session ? [permissionsCommand()] : [])] : agentCommands(AGENT_COMMANDS, session, hubFeatures).filter((c) => !(embedded && c.text === WORKFLOWS_COMMAND))),
-    [assistant, clears, directionClear.available, session, hubFeatures, embedded],
+    () => (assistant ? [...(clears || directionClear.available ? mainCommands() : []), ...(session ? [permissionsCommand()] : [])] : agentCommands(AGENT_COMMANDS, session, hubFeatures, clearTarget).filter((c) => !(embedded && c.text === WORKFLOWS_COMMAND))),
+    [assistant, clears, directionClear.available, session, hubFeatures, clearTarget, embedded],
   );
   // the permission picker after the + (#5324), where the mode can be switched: a Persona conversation whatever its state
   // (the hub applies it, #2416), an agent with modes while it runs; Plan mode is the + panel's check row. An agent that
@@ -4118,6 +4170,18 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             tr.reload();
             onRefresh?.();
           }}
+        />
+      )}
+      {!notFound && (
+        <PinnedAnchorSlot
+          mid={mid}
+          sid={sid}
+          scroller={scrollEl}
+          onJumpToPin={jumpToPinnedMessage}
+          onReturnToEnd={toEnd}
+          onReturnToPosition={returnFromPin}
+          sendEpoch={pinSendEpoch}
+          extraActions={!inPanel && !embedded ? renderPinExtraActions : undefined}
         />
       )}
       <div className="relative min-h-0 flex-1">
