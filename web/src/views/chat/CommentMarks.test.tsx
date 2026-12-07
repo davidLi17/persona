@@ -271,6 +271,21 @@ describe("selected transcript text actions", () => {
     } finally { Reflect.deleteProperty(window, "personaDesktop"); }
   });
 
+  it("gives a desktop selection priority over the app's existing Ctrl+E handler", async () => {
+    const appShortcut = vi.fn((event: KeyboardEvent) => { if (event.ctrlKey && event.key === "e") event.preventDefault(); });
+    window.addEventListener("keydown", appShortcut);
+    Object.defineProperty(window, "personaDesktop", { configurable: true, value: {} });
+    try {
+      const sideQuestion = vi.fn();
+      await select("Ask about these words.", 10, 21, { sideQuestion });
+      const key = new KeyboardEvent("keydown", { key: "e", ctrlKey: true, bubbles: true, cancelable: true });
+      await act(async () => document.body.dispatchEvent(key));
+      expect(key.defaultPrevented).toBe(true);
+      expect(sideQuestion).toHaveBeenCalledWith(expect.objectContaining({ text: "these words" }));
+      expect(appShortcut).not.toHaveBeenCalled();
+    } finally { window.removeEventListener("keydown", appShortcut); Reflect.deleteProperty(window, "personaDesktop"); }
+  });
+
   it("sends only the picked words to the chat manager in the UI language and keeps the transcript intact", async () => {
     const fetcher = vi.fn(async (path: string, _init?: RequestInit) => new Response(JSON.stringify(
       path.endsWith("/purposes/translate") ? { purpose: { effective: { provider: "sample" } } } : { text: "Localized excerpt" },

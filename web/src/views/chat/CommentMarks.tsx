@@ -207,15 +207,19 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     if (!draft || !window.personaDesktop) return;
     const press = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || composing(event) || event.altKey || event.shiftKey || focusKind(event.target) !== "page") return;
+      const selection = document.getSelection();
+      if (!selection || selection.isCollapsed || !selection.rangeCount || !scroller.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
       const modifier = navigator.platform.includes("Mac") ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       if (!modifier || !["l", "e"].includes(event.key.toLowerCase())) return;
       if (event.key.toLowerCase() === "e" && !chat?.sideQuestion) return;
       event.preventDefault();
+      event.stopPropagation();
       applySelection(event.key.toLowerCase() === "e");
     };
-    window.addEventListener("keydown", press);
-    return () => window.removeEventListener("keydown", press);
-  }, [draft, chat?.sideQuestion, applySelection]);
+    // Selection commands take precedence over the app's Ctrl+E sidebar grouping command.
+    window.addEventListener("keydown", press, true);
+    return () => window.removeEventListener("keydown", press, true);
+  }, [draft, chat?.sideQuestion, applySelection, scroller]);
 
   const reposition = useCallback(() => {
     const el = scroller.current;
