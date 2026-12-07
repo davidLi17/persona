@@ -21,7 +21,8 @@ export function SidesPanel({ mid, sid, side, at, onClose }: { mid: string; sid: 
   const parent = useStore(() => getSession(mid, sid));
   const features = useStore((s) => s.features);
   const assistant = useStore((s) => s.assistant);
-  const kids = useChildSessions(mid, sid, Boolean(parent?.children?.total) || Boolean(side && !side.startsWith("draft:")));
+  // Minimal Assistant rows can omit child totals; opening this panel explicitly asks for its saved questions.
+  const kids = useChildSessions(mid, sid, true);
   const sides = useMemo(() => sidesAmong(kids.rows), [kids.rows]);
   const tabs = useSideQuestionTabs(mid, sid);
   const savedDrafts = sideQuestionDrafts(mid, sid);
