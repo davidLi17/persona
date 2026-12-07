@@ -2956,8 +2956,9 @@ the host side (every call, every run, every log line) is the `Observer` in `exte
 - **Logs**: each extension keeps its last 2000 lines (4 KB per line), with source `program` (its stderr, plus stdout for ones that do not speak the protocol) or `hub` (what the hub says about it: restarts, timeouts, rollbacks, i.e. the `plugin <id>: …` lines in the hub log).
   Before going in, anything that looks like a credential is scrubbed by rule (`Authorization` / `Cookie` headers, `Bearer …`, `token=` / `secret=` / `password=` / `api_key=` and the like, `?token=` / `key=` in URLs) along with the hub's own token, replaced with `***`;
   for what the rules cannot catch, the extension is responsible: no secrets, message bodies or numbers in logs (see "Process extension protocol"). The hub's system log (journal) stays the unmodified copy as before.
-- **Retention**: one bucket per 5 minutes, 24 hours kept in memory; every hour closed buckets are written to the database (`extension_metrics` table, migration `0358`; when the hub stops, the current bucket is written too) and kept for 7 days;
-  after a hub restart the last 24 hours are read back from the database. Logs are only in memory and are gone when the hub restarts.
+- **Retention**: one bucket per 5 minutes, 24 hours kept in memory; every hour closed buckets are written to the database (`extension_metrics` table, migration `0358`; when the hub stops, the current bucket is written too) and kept for 7 days.
+  The manager checks the hourly wall-clock deadline every 5 minutes so a write due during sleep runs within one check interval after waking.
+  After a hub restart the last 24 hours are read back from the database. Logs are only in memory and are gone when the hub restarts.
 - **Calls to old endpoints** (#1924): each call to `/api/v1/plugins…` or `/api/v1/admin/plugins…` is recorded by route in a counter named `-legacy` (also persisted) and listed in the overview, to judge whether the compatibility layer can be removed.
 
 **Endpoints** (admin UI sessions only; the old path `/api/v1/admin/plugins/…` works the same):
@@ -5175,8 +5176,11 @@ appearance. Once the owning assistant confirms Settings v2 is enabled, Web reads
 opens or a saved token theme needs to be restored. It validates the full declaration, including both schemes and
 all supplied text colors, before applying it.
 
-The theme styles ordinary reply prose and message bubbles. In mixed content, only the prose and bubble words
-receive theme styles. Approval and permission cards, identity chrome, and recovery controls use built-in styles.
+The theme gives an ordinary Markdown reply one reading surface, including its inline code, file links, quotes,
+code blocks, tables, formulas, images, and footnotes. Image controls and the shell toolbar use built-in styles.
+A reply containing an embedded card or an unrecognized widget uses built-in styles
+throughout to keep its controls independent of the theme. A bubble with a quote or forward can theme its own
+words separately. Approval, permission, and decision cards, identity chrome, and recovery controls use built-in styles.
 The content and bubble palettes use their declared text and surface together when switching between light and
 dark. Without a supplied bubble palette, the bubble uses built-in colors.
 
