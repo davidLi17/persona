@@ -850,6 +850,8 @@ Rules for the hub-made one:
 
 ## Side chats
 
+Assistant side questions may explicitly relay a concise handover to their recorded source with `conversation_send` and `wake: true`, on user request or when the source clearly needs to take over. The relay preserves the side sender and wakes the source through the ordinary conversation relay flow. Other side messages stay private to the side; the existing Send to main chat button remains available.
+
 The owner can ask a question beside an assistant chat (the main chat, a direction's lead, an ordinary chat) without
 interrupting it: **Ask on the side…** in the chat's menu opens a side chat that knows the chat and answers in the chat's
 Side sessions panel. The chat itself is untouched: nothing is written to its transcript, a turn it is running goes on,

@@ -194,3 +194,32 @@ func TestOpenAside(t *testing.T) {
 		t.Fatalf("space openAside: %+v %v", res, err)
 	}
 }
+
+// A relay keeps side identity while source authority and task supervision remain inherited.
+func TestAsideCanWakeSource(t *testing.T) {
+	for _, entry := range []string{"Tool", "MCP"} {
+		t.Run(entry, func(t *testing.T) {
+			s, f := asideService(t)
+			f.setSessions("server", proto.Session{SessionID: "main1", Assistant: true, Status: proto.StatusWorking}, proto.Session{SessionID: "side1", Assistant: true, Status: proto.StatusIdle})
+			args := json.RawMessage(`{"id":"main1","text":"please take over","wake":true}`)
+			var res proto.ToolResult
+			if entry == "Tool" {
+				res = s.Tool(t.Context(), ToolCall{MachineID: "server", SessionID: "side1", Name: "conversation_send", Arguments: args})
+			} else {
+				res = s.mcpCallWithOrigin(t.Context(), "server", "side1", "conversation_send", args, true, OriginAside)
+			}
+			if res.IsError {
+				t.Fatalf("side send: %+v", res)
+			}
+			s.relays.mu.Lock()
+			q := append([]relayMsg(nil), s.relays.st.Queue["main1"]...)
+			s.relays.mu.Unlock()
+			if len(q) != 1 || q[0].From != "side1" || q[0].Text != "please take over" {
+				t.Fatalf("source queue = %+v", q)
+			}
+			if _, err := s.toolConversationSend(t.Context(), "main1", args); err == nil {
+				t.Fatal("ordinary self send accepted")
+			}
+		})
+	}
+}

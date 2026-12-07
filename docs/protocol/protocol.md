@@ -1210,6 +1210,8 @@ and Branch to new chat forks one.
 
 ## Assistant side chats (`assistant_aside`)
 
+Assistant side questions may explicitly relay a concise handover to their recorded source with `conversation_send` and `wake: true`, on user request or when the source clearly needs to take over. The relay preserves the side sender and wakes the source through the ordinary conversation relay flow. Other side messages stay private to the side; the existing Send to main chat button remains available.
+
 An assistant chat (main, a direction lead or an ordinary chat) can have a **side chat** without interrupting its turn
 or adding side messages to its history. The side inherits the source's model, permission mode and tools. Its prompt
 requests reading, searching and answering by default; an explicit user request in the side may authorize an action

@@ -146,7 +146,7 @@ func (s *Service) openAside(ctx context.Context, machine, id string, in asideReq
 		}
 		return asideResult{}, err
 	}
-	note := prompts.AssistantAside{Language: string(lang), Parent: parentTitle, Message: text}
+	note := prompts.AssistantAside{SourceID: id, Language: string(lang), Parent: parentTitle, Message: text}
 	if made.SessionID != "" {
 		if made.SessionID != sideID { // a node that picked its own id: noted as well before the first message
 			s.originSet(ctx, machine, made.SessionID, OriginAside, id, "")
