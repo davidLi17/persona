@@ -204,13 +204,17 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
   }, [selectedQuote, chat, key, closeDraft]);
 
   useEffect(() => {
-    if (!draft || !window.personaDesktop) return;
+    if (!draft) return;
     const press = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || composing(event) || event.altKey || event.shiftKey || focusKind(event.target) !== "page") return;
       const selection = document.getSelection();
       if (!selection || selection.isCollapsed || !selection.rangeCount || !scroller.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
       const modifier = navigator.platform.includes("Mac") ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       if (!modifier || !["l", "e"].includes(event.key.toLowerCase())) return;
+      if (!window.personaDesktop) {
+        event.stopPropagation(); // Keep browser defaults without triggering the app's grouping shortcut.
+        return;
+      }
       if (event.key.toLowerCase() === "e" && !chat?.sideQuestion) return;
       event.preventDefault();
       event.stopPropagation();
