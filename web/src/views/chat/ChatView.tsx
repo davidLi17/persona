@@ -183,7 +183,8 @@ import { AssistantUpdateSlot } from "./AssistantUpdateSlot";
 import { ConversationTopicsSlot } from "./ConversationTopicsSlot";
 import { PinnedAnchorSlot } from "./PinnedAnchorSlot";
 import type { ReturnPosition } from "./PinnedAnchorBar";
-import type { MessagePin } from "../../lib/message-pins";
+import { registerPinJumper, type MessagePin, type PinJumpTarget } from "../../lib/message-pins";
+const PinnedSidePanelAction = lazy(() => import("./PinnedAnchorBar").then((m) => ({ default: m.PinnedSidePanelAction })));
 import { askChoice } from "../../lib/node-ask";
 import type { RewindEditIntent, RewindEditSnapshot } from "./RewindEditController";
 
@@ -3133,7 +3134,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const jumpToTopicItem = useCallback((itemId: string) => {
     landTarget(itemId, true, beginNavigation());
   }, [beginNavigation, landTarget]);
-  const jumpToPinnedMessage = useCallback((pin: MessagePin) => {
+  const jumpToPinnedMessage = useCallback((pin: PinJumpTarget) => {
     const sc = scroller.current;
     if (sc) {
       const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(pin.id) : pin.id.replace(/["\\]/g, "\\$&");
@@ -3148,6 +3149,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     }
     return landTarget(pin.id, true, beginNavigation());
   }, [beginNavigation, landRow, lightRow, landTarget]);
+  useEffect(() => {
+    if (notFound || !mid || !sid) return;
+    return registerPinJumper(mid, sid, jumpToPinnedMessage);
+  }, [notFound, mid, sid, jumpToPinnedMessage]);
+  const renderPinExtraActions = useCallback((pin: MessagePin) => (
+    <Suspense fallback={null}>
+      <PinnedSidePanelAction mid={mid} sid={sid} pin={pin} speaker={actions.speaker} panelDrawn={panelDrawn} />
+    </Suspense>
+  ), [mid, sid, actions.speaker, panelDrawn]);
   const returnFromPin = useCallback((point: ReturnPosition) => {
     const sc = scroller.current;
     if (!sc) return;
@@ -3843,6 +3853,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           onReturnToEnd={toEnd}
           onReturnToPosition={returnFromPin}
           sendEpoch={pinSendEpoch}
+          extraActions={!inPanel && !embedded ? renderPinExtraActions : undefined}
         />
       )}
       <div className="relative min-h-0 flex-1">
