@@ -132,12 +132,23 @@ func (s *Service) sessionMCPTools(ctx context.Context, machine, session string, 
 // Discovery with a cursor must distinguish a denied/empty list from a failed
 // state read. Otherwise the failed list is cached until an unrelated link changes.
 func (s *Service) sessionMCPToolsChecked(ctx context.Context, machine, session string, assistant, guestHint bool) ([]proto.Tool, error) {
+
 	return s.sessionMCPToolsVisible(ctx, machine, session, assistant, guestHint, s.toolVisibilityDecision(ctx, machine, session, true))
 }
 
 func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session string, assistant, guestHint bool, visibility assistantwire.ToolVisibilityDecision) (result []proto.Tool, resultErr error) {
 	if extwire.IsWebBundleReviewSession(session) || visibility.Mode == assistantwire.ToolVisibilityFailClosed {
 		return []proto.Tool{}, nil
+	}
+	if assistant {
+		parent, aside, err := s.asideAuthority(ctx, machine, session, "")
+		if err != nil {
+			return nil, err
+		}
+		if aside {
+			session = parent
+			ctx = context.WithValue(ctx, toolSetKey{}, "")
+		}
 	}
 	defer func() {
 		result = localizedMCPTools(visibility.Filter(result, compat.MCPToolIdentity), s.toolLanguage(ctx))
@@ -212,9 +223,6 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		if assistant && toolSetOf(ctx) == toolSetSupervise {
 			tools = roundTools(tools)
 		}
-		if assistant && s.asideListing(ctx, machine, session) {
-			tools = s.asideTools(tools) // a side chat's read-only tools (aside_policy.go)
-		}
 		return tools, nil
 	}
 	// A plain guest's persisted allowlist names connector tools as they were when the guest was created. Intersect
@@ -276,11 +284,16 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 		s.noteAssistantDenied(ctx, machine, session, name)
 		return proto.TextResult(i18n.T(s.lang(ctx), "assistant-privacy.assistant_denied"), true)
 	}
+
+	if assistant || origin == OriginAside {
+		if parent, aside, err := s.asideAuthority(ctx, machine, session, origin); err != nil {
+			return proto.TextResult(err.Error(), true)
+		} else if aside {
+			return s.mcpCall(asideSourceContext(ctx, session, parent, name, args), machine, parent, name, args, true)
+		}
+	}
 	if res, refused := s.inboxModelRefusal(ctx, machine, session, origin, name); refused {
 		return res
-	}
-	if res, refused := s.asideModelRefusal(ctx, machine, session, origin, name, assistant); refused {
-		return res // a side chat reads only (aside_policy.go)
 	}
 	if res, refused := s.inboxVisibilityToolRefusal(ctx, machine, session, origin, name, args); refused {
 		return res
