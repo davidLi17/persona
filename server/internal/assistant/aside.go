@@ -79,6 +79,7 @@ func asideRefused(status int, code, key string) error {
 }
 
 func (s *Service) asideRoutes() {
+	s.asidePromoteRoute()
 	s.handle("POST /api/v1/assistant/conversations/{id}/aside", func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("only a full device can open a side chat"))
