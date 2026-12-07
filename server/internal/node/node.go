@@ -1620,9 +1620,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return ok(n.setUltracode(ctx, p.SessionID, p.Ultracode, p.DismissLost))
 	}
 	if method == "session.side_promote" {
-		if err := n.awaitStateLoaded(ctx); err != nil {
-			return nil, err
-		}
 		return n.promoteSide(ctx, p.SessionID, false)
 	}
 	if method == "session.fork" && p.Side { // a side chat (fork_side.go): before a runtime is asked to fork

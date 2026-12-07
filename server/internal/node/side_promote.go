@@ -17,9 +17,6 @@ func (n *Node) promoteAsideRPC(ctx context.Context, p sidePromoteParams) (map[st
 // Promotion is an owner's explicit action. It preserves the transcript and id, detaches the side, and restarts an
 // idle Assistant process on its next message so its tool set and sandbox follow an ordinary conversation's settings.
 func (n *Node) promoteSide(ctx context.Context, id string, assistant bool) (map[string]string, error) {
-	if err := n.awaitStateLoaded(ctx); err != nil {
-		return nil, err
-	}
 	unlock := n.recovery.lock(id)
 	defer unlock()
 	st, exists := n.state.get(id)
