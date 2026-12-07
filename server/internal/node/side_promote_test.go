@@ -15,7 +15,7 @@ func TestSidePromotionPreservesConversation(t *testing.T) {
 	n.markSide(id, parent)
 	path := filepath.Join(dir, id+".jsonl")
 	before, _ := os.ReadFile(path)
-	if _, err := request(t, n, "session.side_promote", map[string]string{"session_id": id}); err != nil {
+	if _, err := request(t, n, "session.side_promote", map[string]any{"session_id": id}); err != nil {
 		t.Fatal(err)
 	}
 	st, _ := n.state.get(id)
