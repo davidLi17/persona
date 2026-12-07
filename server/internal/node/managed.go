@@ -452,6 +452,10 @@ func shellAgentPath(ctx context.Context, bin string) string {
 	script := `if __persona_agent_path=$(builtin command -v ` + shellQuote(bin) + `); then
   builtin printf '\001persona-agent-path-begin\001%s\001persona-agent-path-end\001' "$__persona_agent_path"
 fi`
+	if runtime.GOOS == "windows" {
+		script = "$personaAgentPath = " + localCommandPath(bin) + "; [Console]::Out.Write(" +
+			powerShellQuote(begin) + " + $personaAgentPath + " + powerShellQuote(end) + ")"
+	}
 	out, err := launcherShellOutput(ctx, script)
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return ""
