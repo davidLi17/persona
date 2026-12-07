@@ -343,10 +343,8 @@ func TestMeetingRoomStartsUnderItsID(t *testing.T) {
 		t.Fatal("the node does not know the room it started")
 	}
 	line := startedArgs(t, "["+id+"]")
-	orderedTools := slices.Clone(tools)
-	slices.Sort(orderedTools)
 	for _, want := range []string{"[--tools] []", "[--strict-mcp-config]", "[--setting-sources] [project]", "[--session-id] [" + room + "]",
-		"[--allowedTools] [" + strings.Join(compat.MCPToolNames(orderedTools), ",") + "]"} {
+		"[--allowedTools] [" + strings.Join(compat.MCPToolNames(canonicalGuestTools(tools)), ",") + "]"} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("the room's process has no %s: %s", want, line)
 		}

@@ -388,6 +388,23 @@ func TestPowerShell7ClassicGuardBeforePaneCreation(t *testing.T) {
 	if err := windowsClassicTerminalGuard(t.Context(), &herdr.Client{}); err == nil {
 		t.Fatal("validated a different executable")
 	}
+	raw, _ = json.Marshal(ps)
+	if err := os.WriteFile(config, []byte("[terminal]\ndefault_shell = "+string(raw)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blocked := errors.New("fixture reload refusal")
+	windowsClassicReload = func(context.Context, *herdr.Client) error { return blocked }
+	h := &herdrHost{c: &herdr.Client{Bin: filepath.Join(t.TempDir(), "missing-herdr.exe"), Socket: filepath.Join(t.TempDir(), "missing.sock")}}
+	for name, create := range map[string]func() error{
+		"ordinary": func() error { _, err := h.CreateSpaceEnv(t.Context(), t.TempDir(), "work", nil); return err },
+		"home":     func() error { _, err := h.createHomeSpace(t.Context(), t.TempDir()); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := create(); !errors.Is(err, blocked) {
+				t.Fatalf("workspace creation bypassed terminal validation: %v", err)
+			}
+		})
+	}
 }
 
 func TestPowerShell7ClaudeExactHomeDirectory(t *testing.T) {

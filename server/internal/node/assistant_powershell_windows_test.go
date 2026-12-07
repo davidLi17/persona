@@ -37,7 +37,10 @@ func TestMainAssistantPowerShellCommandRoundTrip(t *testing.T) {
 	profile := filepath.Join(t.TempDir(), "profile ' 中文 $[x]")
 	want := []string{"", "two words", "中文", "quote'", `double"`, "`$&[];", `trailing\`}
 	args := append([]string{"-test.run=^TestPowerShell7HelperProcess$", "--"}, want...)
-	env := append(withoutEnv(os.Environ(), []string{"CLAUDE_CONFIG_DIR"}), "CLAUDE_CONFIG_DIR="+profile, "DISABLE_AUTOUPDATER=1")
+	// The managed executable directory must be restored by the startup command.
+	env := append(withoutEnv(os.Environ(), []string{"CLAUDE_CONFIG_DIR", "PATH", "PERSONA_ASSISTANT_BIN", "PERSONA_ASSISTANT", "PERSONA_LARK_CLI_GATE"}),
+		"PATH="+t.TempDir(), "PERSONA_ASSISTANT_BIN="+filepath.Dir(program), "PERSONA_ASSISTANT=1", "PERSONA_LARK_CLI_GATE=fixture",
+		"CLAUDE_CONFIG_DIR="+profile, "DISABLE_AUTOUPDATER=1")
 	n := windowsScriptNode(t, program)
 	for _, itself := range []bool{false, true} {
 		t.Run(map[bool]string{false: "launcher", true: "resume-itself"}[itself], func(t *testing.T) {
