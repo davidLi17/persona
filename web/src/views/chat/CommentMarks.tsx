@@ -1,13 +1,12 @@
 // Comments in the transcript (#2437, #11585): selecting words opens a floating one-line comment bar anchored right at
 // the selection (pressing C focuses it immediately); Enter or ✓ saves (empty note allowed), Esc cancels. Saved comments
 // stay lit in the transcript with a numbered pin beside them; clicking a pin reopens the same floating bar anchored at
-// that pin to edit or delete in place without jumping focus down to the bottom composer.
+// that pin to edit or delete in place. Saving returns focus to that conversation's composer.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { credentialOwner, getToken, subscribeCredentialOwner } from "../../lib/api";
 import { anchorOf, jumpToComment, onJumpToComment, rangeFor, readElementBounds, sameBounds } from "../../lib/comment-marks";
 import { textQuote, type TextAnchor } from "../../lib/comments";
 import { addQuote, cancelNote, getQuotes, removeQuote, setCommentImages, setNote, useQuotes, type CommentImage, type CommentImagePicker } from "../../lib/drafts";
-import { focusComposer } from "../../lib/card-keys";
 import { useLinkManager, useShownManager } from "../../lib/manager-choice";
 import { modelPurpose } from "../../lib/model-config";
 import { focusKind } from "../../lib/shortcuts";
@@ -366,7 +365,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       // The selection is the user's quote even if translation or streaming replaced the DOM before Save.
       const q = textQuote(cur.text, cur.anchor ?? undefined);
       if (note) q.comment!.body = note;
-      // write = false: note was already written in the floating bar; focus never jumps to the bottom composer
+      // write = false: the floating bar already collected the note; keep the composer's comment editor closed.
       return cur.quote.id = addQuote(key, q, false);
     },
     [key],
@@ -386,8 +385,9 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
   // clicking elsewhere (keepDraft) leaves the focus where that click put it.
   const typeOn = () => {
     if (!hasFinePointer()) return;
-    requestAnimationFrame(() => {
-      if (!focusComposer()) return;
+    requestAnimationFrame(() => whenComposer(key, (composer) => {
+      if (!scroller.current) return;
+      composer.focus();
       const el = document.activeElement;
       if (el instanceof HTMLTextAreaElement) el.setSelectionRange(el.value.length, el.value.length);
       else if (el instanceof HTMLElement && el.isContentEditable) {
@@ -395,7 +395,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
         selection?.selectAllChildren(el);
         selection?.collapseToEnd();
       }
-    });
+    }, undefined, 0));
   };
 
   const keepDraft = () => {

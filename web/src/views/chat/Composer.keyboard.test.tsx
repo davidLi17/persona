@@ -6,6 +6,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { loadPages } from "../../lib/lazy-page";
 import { onModelPicker } from "../../lib/model-switch";
 import { onPermissionPicker } from "../../lib/permissions-command";
+import { textQuote } from "../../lib/comments";
+import { addQuote, getQuotes, setQuotes } from "../../lib/drafts";
 import { Composer, type Outgoing } from "./Composer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -242,4 +244,31 @@ describe.sequential("composer keyboard sending without a reliable pointer query"
     await press({ ctrlKey: true });
     expect(onSendNow).not.toHaveBeenCalled();
   });
+  it.each(["main", "side"])("sends multiple %s annotations on plain Enter with an empty input", async (pane) => {
+    const key = `annotations-${pane}`;
+    const onSend = vi.fn(async (_m: Outgoing) => true);
+    mount({ draftKey: key, onSend });
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }));
+      for (const [passage, note] of [["First selected passage", "Explain the first point"], ["Second selected passage", "Compare the second point"]]) {
+        const quote = textQuote(passage, undefined);
+        quote.comment!.body = note;
+        addQuote(key, quote, false);
+      }
+      box().focus();
+    });
+    expect(box().value).toBe("");
+    try {
+      expect((await press({ shiftKey: true })).defaultPrevented).toBe(false);
+      expect(onSend).not.toHaveBeenCalled();
+      expect((await press()).defaultPrevented).toBe(true);
+      expect(onSend).toHaveBeenCalledTimes(1);
+      const text = onSend.mock.calls[0]![0].text;
+      for (const value of ["First selected passage", "Explain the first point", "Second selected passage", "Compare the second point"]) expect(text).toContain(value);
+      expect(getQuotes(key).list).toHaveLength(0);
+    } finally {
+      setQuotes(key, []);
+    }
+  });
+
 });

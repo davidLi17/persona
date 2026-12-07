@@ -8,6 +8,7 @@ import { anchorOf, jumpToComment } from "../../lib/comment-marks";
 import { textQuote } from "../../lib/comments";
 import { addQuote, getQuotes, removeQuote, setQuotes, storedQuotes } from "../../lib/drafts";
 import { LinkManager } from "../../lib/manager-choice";
+import { registerComposer } from "../../lib/links";
 import { ChatActionsContext, type ChatActions } from "./chat-actions";
 import { preloadCommentBar } from "./CommentBarOverlay";
 import { CommentMarks } from "./CommentMarks";
@@ -622,7 +623,7 @@ describe("CommentMarks multi-instance CSS.highlights coordination", () => {
       window.requestAnimationFrame = origRaf;
     }
   });
-  it("hands the focus to the composer, caret at the end, once a comment is saved with a pointer", async () => {
+  it.each(["main", "side"])("returns a saved %s comment to its own composer with another chat open", async (pane) => {
     await preloadCommentBar();
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
       matches: query === "(any-pointer: fine)",
@@ -646,8 +647,14 @@ describe("CommentMarks multi-instance CSS.highlights coordination", () => {
     composer.getClientRects = () => [new DOMRect(0, 700, 600, 40)] as unknown as DOMRectList;
     dock.append(composer);
     document.body.append(dock);
+    const other = document.createElement("textarea");
+    other.setAttribute("data-composer-input", "");
+    other.getClientRects = composer.getClientRects;
+    dock.prepend(other);
+    const key = `test-save-focuses-${pane}-composer`;
+    const unregisterOther = registerComposer({ key: `${key}-other`, focus: () => other.focus(), send: async () => true });
+    const unregister = registerComposer({ key, focus: () => composer.focus(), send: async () => true });
     try {
-      const key = "test-save-focuses-composer";
       const entry = mountPane(<ChatPane draftKey={key} itemId="m1" text="A passage to comment on." />);
       seedComment(key, "m1", "A passage to comment on.", "passage");
       act(() => entry.host.querySelector<HTMLButtonElement>('[data-comment-pin="1"]')!.click());
@@ -658,6 +665,8 @@ describe("CommentMarks multi-instance CSS.highlights coordination", () => {
       expect(document.activeElement).toBe(composer);
       expect(composer.selectionStart).toBe(composer.value.length);
     } finally {
+      unregister();
+      unregisterOther();
       window.requestAnimationFrame = origRaf;
       dock.remove();
     }
