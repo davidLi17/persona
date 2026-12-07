@@ -1,3 +1,4 @@
+import { answerTaken } from "./answer-taken";
 import { api, ApiError, enc, isNetworkFailure } from "./api";
 import { stampedHeaders } from "./manager-choice";
 import { refreshTodos } from "./store";
@@ -48,8 +49,7 @@ export async function acceptBrief(todoId: string, askedAt: string, answer?: AskA
   try {
     const res = await postAccept(todoId, askedAt, answer, manager);
     void refreshTodos();
-    if (res.delivered === "pending") return "pending";
-    return res.delivered === "none" ? "recorded" : "accepted";
+    return answerTaken(res.delivered);
   } catch (e) {
     if (e instanceof ApiError && e.status === 409 && (!e.code || e.code === "conflict")) return "handled";
     throw e;

@@ -1,3 +1,4 @@
+import { recordedRefusal } from "../../lib/answer-taken";
 // A decision in the Needs you tray that can be answered on its row (#3804, docs/assistant/todos.md "Waiting for the
 // owner"): what is to be decided, where the task came from and where it stands in one line, what each option leads to,
 // the options as buttons (the recommended one first, the only solid one), what happens when nobody answers, and an
@@ -29,7 +30,7 @@ type Answering = { state: "idle" } | { state: "busy"; key: string } | { state: "
 
 /** A dialog that has the Agent's terminal and kept the answer from it (423 dialog_open, #7343): its first line ("" when the
  *  hub could not read it) and the Agent whose terminal it is, when the hub said. */
-type Blocker = { dialog: string; mid?: string; sid?: string };
+type Blocker = { dialog: string; mid?: string; sid?: string; recorded?: boolean };
 
 /** The blocker a failed answer is, or undefined for any other failure. */
 export function dialogBlocker(e: unknown): Blocker | undefined {
@@ -184,14 +185,14 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
         if (res === "handled") void refreshTodos(); // acceptBrief reads them again only when the hub took it
       },
       (e) => {
-        const recorded = e instanceof ApiError && e.status === 423 && e.body.recorded === true;
-        if (recorded) {
-          admitted.current = false; // a later retry resumes this same recorded round after the terminal is cleared
+        // The hub kept the answer but the Agent's computer refused it, nothing typed (#25289): not a failure, and not
+        // on its way either. Said on the card with the way to the terminal; the options stay, and choosing again sends
+        // the same recorded answer.
+        if (recordedRefusal(e)) {
+          admitted.current = false;
           onBusyChange?.(false);
           setAnswering({ state: "idle" });
-          const b = dialogBlocker(e);
-          if (b) setBlocker(b);
-          setAnswering({ state: "done", text: t("assistant-brief.recorded_pending_delivery") });
+          setBlocker({ ...(dialogBlocker(e) ?? { dialog: "" }), recorded: true });
           return;
         }
         admitted.current = false;
@@ -321,7 +322,8 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
       {blocker && !replyDone && (
         <div data-decision-blocked role="alert" className="flex min-w-0 items-center gap-2 rounded-control bg-orange-tint px-2.5 py-1.5 text-label text-orange">
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            {blocker.dialog ? t("assistant-decisionrow.dialog_open", { dialog: blocker.dialog }) : t("assistant-decisionrow.dialog_open_unnamed")}
+            {blocker.recorded && <span data-decision-recorded className="block">{t("assistant-brief.recorded_refused")}</span>}
+            {(blocker.dialog || !blocker.recorded) && (blocker.dialog ? t("assistant-decisionrow.dialog_open", { dialog: blocker.dialog }) : t("assistant-decisionrow.dialog_open_unnamed"))}
           </span>
           {blocker.mid && blocker.sid && (
             <Button tone="secondary" onClick={() => navigate({ name: "session", mid: blocker.mid!, sid: blocker.sid!, view: "term" })} className="shrink-0">

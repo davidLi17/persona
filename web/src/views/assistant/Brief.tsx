@@ -1,3 +1,4 @@
+import { recordedRefusal } from "../../lib/answer-taken";
 import { TaskGoal, GoalReturn } from "./TaskGoal";
 // The `brief` item of a morning or evening routine's conversation: the fixed part of the run (what waits for the user,
 // what happened in the last hours, what is to be verified), as the hub worked it out when the run started; the same
@@ -151,7 +152,9 @@ export function AcceptRow({ row, handled = false, manager, verification, stacked
         admitted.current = false;
         onBusyChange?.(false);
         setState("idle");
-        toast(t("assistant-brief.accept_failed", { error: errorText(e) }), "error");
+        // kept, refused before anything was typed: not a failed answer; Accept again sends it (#25289)
+        if (recordedRefusal(e)) toast(t("assistant-brief.recorded_refused"));
+        else toast(t("assistant-brief.accept_failed", { error: errorText(e) }), "error");
       },
     );
   };
