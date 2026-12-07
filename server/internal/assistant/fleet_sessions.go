@@ -695,6 +695,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 			list[i].Tags = rowTagsOf(shown[list[i].SessionID].Tags)
 			v := shown[list[i].SessionID]
 			list[i].Origin, list[i].OriginRef, list[i].OpenedBy = v.Origin, v.OriginRef, v.OpenedBy // origins.go
+			restoreAsideParent(&list[i])
 			list[i].ModelPick = v.ModelPick                                                         // what its next messages run on (model_pick.go)
 			reconcileFoldedEffort(&list[i])
 			// Messages from other conversations wait in the assistant while it runs: shown like typed-ahead input, after

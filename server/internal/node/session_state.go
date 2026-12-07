@@ -248,6 +248,12 @@ func (s *stateFile) merge(m map[string]sessionState) {
 			s.Sessions[id] = v
 		} else {
 			cur.keepLaunchMetadata(v)
+			cur.SidePromoted = cur.SidePromoted || v.SidePromoted
+			if cur.SidePromoted {
+				cur.SideOf = ""
+			} else {
+				cur.SideOf = cmp.Or(cur.SideOf, v.SideOf)
+			}
 			cur.SegmentOperation = cmp.Or(cur.SegmentOperation, v.SegmentOperation)
 			if len(v.SegmentInputs) > 0 {
 				cur.SegmentInputs = mergeSegmentInputs(v.SegmentInputs, cur.SegmentInputs)
