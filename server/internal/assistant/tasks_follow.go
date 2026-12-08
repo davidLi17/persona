@@ -1,6 +1,8 @@
 package assistant
 
 import (
+	"crypto/sha256"
+	"github.com/nwverse/persona/server/internal/wireids"
 	"cmp"
 	"context"
 	"errors"
@@ -13,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -1633,6 +1636,21 @@ func (s *Service) newlyLinkedAgent(t Todo, todoID string) (proto.Session, bool) 
 }
 
 // sendToTaskAgent sends text to c, an agent of task todoID, and keeps it in conversation's feed (routeToTaskAs).
+type taskDecisionSendKey struct{}
+
+func withTaskDecisionSend(ctx context.Context, askedAt time.Time) context.Context {
+ return context.WithValue(ctx, taskDecisionSendKey{}, askedAt)
+}
+
+func taskDecisionSend(ctx context.Context) (time.Time, bool) {
+ askedAt, ok := ctx.Value(taskDecisionSendKey{}).(time.Time)
+ return askedAt, ok
+}
+
+func decisionSendClientMsgID(todoID string, askedAt time.Time, sessionID, text string) string {
+ return fmt.Sprintf("task-decision:%s:%s:%s:%x", todoID, askedAt.UTC().Format(time.RFC3339Nano), sessionID, sha256.Sum256([]byte(text)))
+}
+
 func (s *Service) sendToTaskAgent(ctx context.Context, conversation, todoID string, c proto.Session, text, relay, answer string, guard func(Todo) bool) (FeedItem, error) {
 	if _, ok := s.device(ctx, c.MachineID); !ok {
 		return FeedItem{}, agentUnavailable("assistant-tasks.route_offline")
@@ -1661,8 +1679,33 @@ func (s *Service) sendToTaskAgent(ctx context.Context, conversation, todoID stri
 		s.logf("task %s: card message: %v", todoID, err)
 		return FeedItem{}, i18n.Err("assistant-tasks.route_not_kept")
 	}
-	err = s.call(sctx, c.MachineID, DeviceSessionSend, map[string]any{"session_id": c.SessionID, "text": text}, nil)
-	note.sent(sctx, err)
+	params := map[string]any{"session_id": c.SessionID, "text": text, "message_source": prompts.SentSource(conversation, text)}
+	var clientMsgID string
+	if askedAt, ok := taskDecisionSend(ctx); ok {
+		clientMsgID = decisionSendClientMsgID(todoID, askedAt, c.SessionID, text)
+		params["client_msg_id"] = clientMsgID
+	}
+	err = s.call(sctx, c.MachineID, DeviceSessionSend, params, nil)
+	reconciled := false
+	if err != nil && clientMsgID != "" && writeDelivered(err) == "unknown" {
+		probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		var receipt proto.SessionEchoStatus
+		probe := s.call(probeCtx, c.MachineID, proto.MethodSessionEchoStatus,
+			proto.SessionEchoParams{SessionID: wireids.SessionID(c.SessionID), ClientMsgID: wireids.ClientMsgID(clientMsgID)}, &receipt)
+		probeCancel()
+		if probe == nil && receipt.State == proto.EchoSeen {
+			s.logf("task %s: decision send to %s/%s was unconfirmed (%v) but found in transcript", todoID, c.MachineID, short(c.SessionID), err)
+			err = nil
+			reconciled = true
+		}
+	}
+	postCtx := sctx
+	if reconciled || (err == nil && sctx.Err() != nil) {
+		var postCancel context.CancelFunc
+		postCtx, postCancel = context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer postCancel()
+	}
+	note.sent(postCtx, err)
 	if err != nil {
 		return FeedItem{}, s.dialogRefusal(ctx, c, err) // a dialog_open refusal names the agent and the dialog (#7343)
 	}

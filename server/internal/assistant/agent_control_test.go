@@ -33,7 +33,7 @@ func TestAgentInterrupt(t *testing.T) {
 	if got := f.interrupted(); len(got) != 1 || got[0] != "box/s1abcdef" {
 		t.Fatalf("interrupted %v", got)
 	}
-	if sent := sentToAgent(f); len(sent) != 1 || sent[0] != "别等 CI 了，先把测试修好" {
+	if sent := sentToAgent(f); len(sent) != 1 || sent[0] != "别等 CI 了，先把测试修好" || sentSources(f)[0] != "conversation conv1" {
 		t.Fatalf("sent %q", sent)
 	}
 
