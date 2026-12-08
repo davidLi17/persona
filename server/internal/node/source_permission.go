@@ -92,6 +92,11 @@ func (n *Node) sourcePermissionIn(pids []int, session, name string, args json.Ra
 			p.mu.Lock()
 			evidence.Class = permissionClass(p.mode)
 			p.mu.Unlock()
+			if p.agent == "codex" {
+				// App-server processes receive permissions per turn, not in p.mode.
+				mode, _ := n.modesOf(session)
+				evidence.Class = permissionClass(mode)
+			}
 			evidence.Generation = fmt.Sprintf("%d/%d", p.cmd.Process.Pid, p.born.UnixNano())
 		}
 		p.settingsMu.Unlock()

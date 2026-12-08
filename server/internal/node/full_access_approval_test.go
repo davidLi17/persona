@@ -164,6 +164,9 @@ func TestOwnerFullAccessToolPermissionProvenance(t *testing.T) {
 			n, _, _ := ownerAutoApproveNode(t, "user", false)
 			p := n.procs[testThread]
 			p.agent, p.mode, p.born = agent, proto.ModeBypass, time.Now()
+			if agent == "codex" {
+				p.mode = "" // Native Codex stores mode on the session, not on the process.
+			}
 			p.cmd = &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}
 			args := json.RawMessage(`{"action":"set","key":"assistant.notes","value":"test"}`)
 			if proof := n.sourcePermissionIn([]int{os.Getpid()}, testThread, "persona_settings", args); !proof.Matches(testThread, "persona_settings", args) || proof.Class != peerModeBypass {
