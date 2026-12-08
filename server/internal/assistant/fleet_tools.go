@@ -274,6 +274,8 @@ func (s *Service) mcpCall(ctx context.Context, machine, session, name string, ar
 // mcpCallWithOrigin also takes the node's attested conversation origin. It is needed before assistant.send returns:
 // the manager's origin book is written from the returned session afterwards.
 func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool, origin string) proto.ToolResult {
+	ctx, endConfirmationCall := withToolConfirmationCall(ctx, machine, session, name, args, assistant, origin)
+	defer endConfirmationCall()
 	if extwire.IsWebBundleReviewSession(session) {
 		return proto.TextResult(i18n.T(s.lang(ctx), "web-bundle.restricted_session"), true)
 	}

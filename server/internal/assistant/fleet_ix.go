@@ -2371,6 +2371,9 @@ func (s *Service) askHub(ctx context.Context, ix proto.Interaction) (proto.Resol
 	}
 	// SenderOptions and DefaultSender are populated exclusively by manager-internal toolMessageSend.
 	ix.SenderOptions, ix.DefaultSender = nil, ""
+	if r, ok := s.fullAccessToolConfirmation(ctx, ix); ok {
+		return r, nil
+	}
 	if ix.ID == "" {
 		ix.ID = "ix_" + randomHex(6)
 	}

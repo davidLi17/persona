@@ -114,6 +114,8 @@ type Placement struct {
 	// AutoApproveReversibleSettings skips confirmation cards only for the exact, restorable Assistant settings allowlist.
 	// It is set only by manager.json, never by persona_settings.
 	AutoApproveReversibleSettings bool `json:"auto_approve_reversible_settings,omitempty"`
+	// ToolConfirmation is set only by manager.json; a hub hello cannot enable it.
+	ToolConfirmation ToolConfirmationConfig `json:"tool_confirmation,omitzero"`
 	// SupervisionBatchMinutes is manager.json's administrator-pinned routine supervision interval. Nil leaves the
 	// assistant's saved setting in effect; an explicit zero pins immediate delivery through the legacy cadence.
 	SupervisionBatchMinutes *int `json:"supervision_batch_minutes,omitempty"`
@@ -127,6 +129,11 @@ type Placement struct {
 	// manager.json ("assistant_rewind_enabled": false). Default is enabled (false); never disables read-only viewing
 	// of already saved historical branches (#18238).
 	AssistantRewindOff bool `json:"assistant_rewind_off,omitempty"`
+}
+
+// ToolConfirmationConfig controls Persona's own tool cards, independently of command permissions.
+type ToolConfirmationConfig struct {
+	FullAccessAutoApprove bool `json:"full_access_auto_approve,omitempty"`
 }
 
 // DeviceCall is device.call's params. Device is a machine id, or DeviceAll for DeviceDevicesList and fleet-wide DeviceInteractionsList.

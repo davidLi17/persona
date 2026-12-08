@@ -105,6 +105,9 @@ func (s *Service) waitPreparedCard(ctx context.Context, ix proto.Interaction, op
 	if reservedCard(ix) || ix.Kind != proto.IxPermission || op.Apply == nil {
 		return approvalops.Outcome{}, errClarifyUnavailable
 	}
+	if _, ok := s.fullAccessToolConfirmation(ctx, ix); ok {
+		return s.waitOneShotPreparedCard(ctx, ix, op)
+	}
 	if proto.InternalMaintenanceApproval(ix) {
 		return s.waitOneShotPreparedCard(ctx, ix, op)
 	}

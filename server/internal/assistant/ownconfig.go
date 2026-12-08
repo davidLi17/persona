@@ -41,20 +41,21 @@ func (b *defaultTrueBool) UnmarshalJSON(data []byte) error {
 type ownConfig struct {
 	ProjectReview projectReviewConfig `json:"project_review"`
 	Assistant     *struct {
-		Owner                         *string                  `json:"owner"`
-		Notes                         *string                  `json:"notes"`
-		Machine                       *string                  `json:"machine"`
-		Launcher                      *string                  `json:"launcher"`
-		MemoryDreaming                bool                     `json:"memory_dreaming"`
-		CompleteAgentlessTodos        bool                     `json:"complete_agentless_todos"`
-		AutoApproveReversibleSettings bool                     `json:"auto_approve_reversible_settings"`
-		SupervisionBatchMinutes       *int                     `json:"supervision_batch_minutes"`
-		TaskExecutionWaitSeconds      *int                     `json:"task_execution_wait_seconds"`
-		TaskExecutionLegacyFallback   *bool                    `json:"task_execution_legacy_fallback"`
-		NodeUpdateHandoffGraceSeconds *int                     `json:"node_update_handoff_grace_seconds"`
-		AssistantRewindEnabled        defaultTrueBool          `json:"assistant_rewind_enabled"`
-		CommandGate                   *proto.CommandGatePolicy `json:"command_gate,omitempty"`
-		AutoFreshSegment              *segmentrotate.Config    `json:"auto_fresh_segment,omitempty"`
+		Owner                         *string                              `json:"owner"`
+		Notes                         *string                              `json:"notes"`
+		Machine                       *string                              `json:"machine"`
+		Launcher                      *string                              `json:"launcher"`
+		MemoryDreaming                bool                                 `json:"memory_dreaming"`
+		CompleteAgentlessTodos        bool                                 `json:"complete_agentless_todos"`
+		AutoApproveReversibleSettings bool                                 `json:"auto_approve_reversible_settings"`
+		ToolConfirmation              assistantwire.ToolConfirmationConfig `json:"tool_confirmation"`
+		SupervisionBatchMinutes       *int                                 `json:"supervision_batch_minutes"`
+		TaskExecutionWaitSeconds      *int                                 `json:"task_execution_wait_seconds"`
+		TaskExecutionLegacyFallback   *bool                                `json:"task_execution_legacy_fallback"`
+		NodeUpdateHandoffGraceSeconds *int                                 `json:"node_update_handoff_grace_seconds"`
+		AssistantRewindEnabled        defaultTrueBool                      `json:"assistant_rewind_enabled"`
+		CommandGate                   *proto.CommandGatePolicy             `json:"command_gate,omitempty"`
+		AutoFreshSegment              *segmentrotate.Config                `json:"auto_fresh_segment,omitempty"`
 	} `json:"assistant"`
 	Agents *assistantwire.AgentsConfig `json:"agents"`
 	KB     *struct {
@@ -99,7 +100,7 @@ func readOwnConfig(file string) (ownConfig, error) {
 	if file == "" {
 		return c, nil
 	}
-	b, err := managerconf.Sections(file, "project_review", "assistant.assistant_rewind_enabled", "assistant.command_gate", "assistant.auto_fresh_segment")
+	b, err := managerconf.Sections(file, "project_review", "assistant.assistant_rewind_enabled", "assistant.command_gate", "assistant.auto_fresh_segment", "assistant.tool_confirmation")
 	if err != nil {
 		if os.IsNotExist(err) {
 			return c, nil
@@ -135,7 +136,9 @@ func (c ownConfig) over(h Hello) Hello {
 	// This approval bypass is manager-file-only: unlike legacy hello sections, a missing assistant section must not
 	// preserve a value supplied by the hub.
 	h.Assistant.AutoApproveReversibleSettings = c.Assistant != nil && c.Assistant.AutoApproveReversibleSettings
+	h.Assistant.ToolConfirmation = assistantwire.ToolConfirmationConfig{}
 	if a := c.Assistant; a != nil {
+		h.Assistant.ToolConfirmation = a.ToolConfirmation
 		h.Assistant.MemoryDreaming = a.MemoryDreaming
 		h.Assistant.CompleteAgentlessTodos = a.CompleteAgentlessTodos
 		if a.SupervisionBatchMinutes != nil {
