@@ -313,6 +313,7 @@ type acceptResult struct {
 	taken             bool
 	undelivered       error
 	supervisorHandled bool
+	stillRunning *taskCloseWork // Work still active when the owner closes the task.
 }
 
 func acceptSucceeded() acceptResult { return acceptResult{taken: true} }

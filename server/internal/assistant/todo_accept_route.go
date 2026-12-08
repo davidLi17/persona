@@ -140,7 +140,7 @@ func (s *Service) todoAcceptRoute() {
 			apierr.Write(w, http.StatusConflict, i18n.Err("assistant-feishu_cards.already_handled"))
 			return
 		}
-		reply := acceptRouteReply{OK: true}
+		reply := acceptRouteReply{OK: true, StillRunning: result.stillRunning.stillRunning()}
 		if result.undelivered != nil {
 			reply.Delivered, reply.Reason = "none", decisionNotDeliveredReason(result.undelivered, s.requestCtxLang(r.Context()))
 		} else if result.supervisorHandled {
@@ -198,6 +198,7 @@ type acceptRouteReply struct {
 	OK        bool   `json:"ok"`
 	Delivered string `json:"delivered,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+	StillRunning *assistantwire.TodoStillRunning `json:"still_running,omitempty"`
 }
 
 const timeKeyLayout = time.RFC3339Nano

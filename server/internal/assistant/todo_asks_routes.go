@@ -255,6 +255,7 @@ func (s *Service) answerDecision(ctx context.Context, ask ownAsk, in assistantwi
 	if result.undelivered != nil || result.supervisorHandled {
 		out.Delivered = "none"
 	}
+	out.StillRunning = result.stillRunning.stillRunning() // a Pass that closed it while its Agent runs something (#25811)
 	return nil
 }
 
