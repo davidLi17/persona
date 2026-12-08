@@ -1,5 +1,21 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## A node that has just started has not looked yet: no live Agent is not a stopped one (#25955)
+
+A node restart (an update) leaves the host's server and the Agents in its panes running, but the new node's agent
+list is empty until that host answers it once. A claude in a pane is left to its host to list (`claudeInPane`, with
+five seconds of grace), so until then it is in no live list at all. Lists are built before that answer: a push from
+what the node holds, a `sessions.list` whose refresh failed (the error is dropped), a poll after a host that timed
+out. `markInterrupted` read "not in a live list" as "the restart stopped it", listed running Agents as interrupted
+and recorded `StopRestart`, which the supervisor may resume on. herdr can also answer with the pane and without its
+claude while the claude runs a tool, and the node that would have kept it (`claudeGraceAgents`) is the one that
+exited.
+
+Decide a stop from evidence, not from an empty list: the pane's host has answered since this node started (a
+failure or a timeout is not an answer), and no claude process has the session open. Until both hold, the row stays
+offline and nothing is recorded; a later list marks an Agent that did stop. Seeing the Agent run in its pane clears
+a cause recorded by mistake (`recordRunning`).
+
 ## A cache the session list sweeps must hold the whole sweep (Antigravity metadata, 2026-12-04)
 
 Every list rebuild, once a second, looks up the transcript metadata (`agyTranscriptMeta`) of every Antigravity row:
