@@ -14,7 +14,11 @@ import (
 // ownerFullAccessCommand requires manager-attested user provenance. A task may
 // run with bypass permissions too; that alone does not authorize these overrides.
 func (n *Node) ownerFullAccessCommand(session, cwd string, cfg proto.AssistantLark) bool {
-	if !cfg.Policy.FullAccessAutoApprove || n.assistantLarkInvalid() || n.state == nil ||
+	return cfg.Policy.FullAccessAutoApprove && !n.assistantLarkInvalid() && n.ownerFullAccessSession(session, cwd)
+}
+
+func (n *Node) ownerFullAccessSession(session, cwd string) bool {
+	if n.state == nil ||
 		!n.isAssistantSession(session) || n.guestOf(session) != nil || n.isRemoteRuntimeSession(session) ||
 		n.gates().spaceSession(session) || identity.InSpace(cwd) {
 		return false

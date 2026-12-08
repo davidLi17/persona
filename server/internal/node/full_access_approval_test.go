@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -153,5 +155,26 @@ func TestOwnerFullAccessExplicitDenyStaysDenied(t *testing.T) {
 	n.larkCfg.Gates[0].Rules = append([]proto.LarkRule{{Method: "DELETE", Path: "**", Action: "deny"}}, n.larkCfg.Gates[0].Rules...)
 	if out := checkOwnerCommand(t, n, cwd, `ol DELETE /messages/m1`); out.decision != "deny" || len(fh.interactions()) != 0 {
 		t.Fatalf("explicit deny changed: %+v cards=%d", out, len(fh.interactions()))
+	}
+}
+
+func TestOwnerFullAccessToolPermissionProvenance(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		t.Run(agent, func(t *testing.T) {
+			n, _, _ := ownerAutoApproveNode(t, "user", false)
+			p := n.procs[testThread]
+			p.agent, p.mode, p.born = agent, proto.ModeBypass, time.Now()
+			p.cmd = &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}
+			args := json.RawMessage(`{"action":"set","key":"assistant.notes","value":"test"}`)
+			if proof := n.sourcePermissionIn([]int{os.Getpid()}, testThread, "persona_settings", args); !proof.Matches(testThread, "persona_settings", args) || proof.Class != peerModeBypass {
+				t.Fatalf("live tool proof = %+v", proof)
+			}
+			st, _ := n.state.get(testThread)
+			st.Origin = "task"
+			n.state.put(testThread, st)
+			if proof := n.sourcePermissionIn([]int{os.Getpid()}, testThread, "persona_settings", args); proof.Valid() {
+				t.Fatalf("task inherited tool proof: %+v", proof)
+			}
+		})
 	}
 }

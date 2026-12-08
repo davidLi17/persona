@@ -27,10 +27,16 @@ func (n *Node) sourcePermission(c net.Conn, session, name string, args json.RawM
 }
 
 func (n *Node) sourcePermissionIn(pids []int, session, name string, args json.RawMessage) proto.SourcePermission {
+	toolConfirmation := false
 	switch name {
 	case "agent_send", "a2a_send", "report_to_supervisor", "task_review", "task_plan", "task_retry", "conversation_send":
 	default:
-		return proto.SourcePermission{}
+		// Persona's tool cards also need live permission evidence. Only an
+		// attested owner-opened local Assistant can receive this extra proof.
+		if !n.ownerFullAccessSession(session, "") {
+			return proto.SourcePermission{}
+		}
+		toolConfirmation = true
 	}
 	if session == "" {
 		return proto.SourcePermission{}
@@ -77,7 +83,7 @@ func (n *Node) sourcePermissionIn(pids []int, session, name string, args json.Ra
 	evidence := proto.SourcePermission{At: time.Now().UTC(), Session: session, Digest: proto.SourceCallDigest(name, args)}
 	n.mu.Lock()
 	p := n.procs[session]
-	managed := p != nil && p.agent == "claude" && p.cmd != nil && p.cmd.Process != nil && slices.Contains(pids, p.cmd.Process.Pid) && !p.born.IsZero()
+	managed := p != nil && (p.agent == "claude" || toolConfirmation && p.agent == "codex") && p.cmd != nil && p.cmd.Process != nil && slices.Contains(pids, p.cmd.Process.Pid) && !p.born.IsZero()
 	n.mu.Unlock()
 	if managed && p.settingsMu.TryLock() {
 		select {
