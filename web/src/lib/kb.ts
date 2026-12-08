@@ -175,6 +175,7 @@ export interface RecordingMinutes {
    *  (modules/recording/minutes-debates.ts `minutesDebates`), so a broken block never costs the fields above. */
   debates?: unknown;
   partial?: boolean;
+  /** Shared material text exceeded the prompt cap and was trimmed. */
   /** The same minutes as Markdown, what Copy sends; it follows the summary card when there is one. */
   markdown: string;
 }
