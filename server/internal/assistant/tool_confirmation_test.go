@@ -203,7 +203,10 @@ func TestToolConfirmationMainPreparedSettings(t *testing.T) {
 	ft := newFleetTest(t)
 	s := ft.s
 	ft.f.hello.Assistant.ToolConfirmation.FullAccessAutoApprove = true
-	ft.sessions("mac", proto.Session{MachineID: "mac", SessionID: "c1", Assistant: true})
+	ft.f.hello.Assistant.MachineID = "mac"
+	ft.f.devices = []Device{{ID: "mac", Kind: "link", Online: true, Reachable: true}}
+	machine, _ := s.fleetMachine("mac")
+	ft.sessions("mac", proto.Session{MachineID: "mac", SessionID: "c1", Cwd: machine.assistantCwd(), Assistant: true})
 	s.originSet(t.Context(), "mac", "c1", OriginUser, "", "")
 	if _, err := s.updateSettings(t.Context(), func(v *Settings) error { v.Main = "c1"; return nil }); err != nil {
 		t.Fatal(err)
