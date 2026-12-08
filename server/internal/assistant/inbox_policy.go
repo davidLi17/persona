@@ -106,7 +106,9 @@ func (s *Service) managerOriginDecision(ctx context.Context, machine, session, s
 		}
 		return "", false
 	}
-	return "", true
+	// Keep task, extension and user provenance distinct for permission policy.
+	// The node's tool fingerprint still groups ordinary origins together.
+	return origin, true
 }
 
 // inboxModelRefusal applies only to model/node tool entry points, never runTool. Owner-confirmed reply, Agent and to-do

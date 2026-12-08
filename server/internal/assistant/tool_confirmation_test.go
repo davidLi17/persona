@@ -198,3 +198,39 @@ func TestToolConfirmationSettingsMCPWrite(t *testing.T) {
 		t.Fatalf("callback error was lost: %v", err)
 	}
 }
+
+func TestToolConfirmationMainPreparedSettings(t *testing.T) {
+	ft := newFleetTest(t)
+	s := ft.s
+	ft.f.hello.Assistant.ToolConfirmation.FullAccessAutoApprove = true
+	ft.sessions("mac", proto.Session{MachineID: "mac", SessionID: "c1", Assistant: true})
+	s.originSet(t.Context(), "mac", "c1", OriginUser, "", "")
+	if _, err := s.updateSettings(t.Context(), func(v *Settings) error { v.Main = "c1"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	s.origins.mu.Lock()
+	s.origins.m["c1"].By = originByBackfill
+	s.origins.mu.Unlock()
+	args := json.RawMessage(`{"action":"set","key":"assistant.supervision_batch_minutes","value":1}`)
+	proof := testSourcePermission("c1", "persona_settings", args, "bypass")
+	raw, _ := json.Marshal(map[string]any{"name": "persona_settings", "session_id": "c1", "assistant": true, "args": args, "source_permission": proof})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	result, handled, err := s.NodeRequest(ctx, "mac", "mcp.call", raw)
+	if err != nil || !handled {
+		t.Fatalf("main settings call: %v, %v", handled, err)
+	}
+	out, ok := result.(proto.ToolResult)
+	if !ok || out.IsError || s.settings(t.Context()).SupervisionBatchMinutes == nil || *s.settings(t.Context()).SupervisionBatchMinutes != 1 {
+		t.Fatalf("main prepared setting was not applied: %+v", result)
+	}
+	if len(s.pendingQuestions()) != 0 || len(s.pendingInteractions()) != 0 {
+		t.Fatal("main settings call published a card")
+	}
+	for _, origin := range []string{OriginUser, OriginTask, OriginExtension} {
+		s.originSet(t.Context(), "mac", "source-check", origin, "", "")
+		if got, known := s.managerOriginDecision(t.Context(), "mac", "source-check", "", false); !known || got != origin {
+			t.Fatalf("source %q collapsed to ordinary provenance: %q, %v", origin, got, known)
+		}
+	}
+}

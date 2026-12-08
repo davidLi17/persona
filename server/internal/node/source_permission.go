@@ -19,11 +19,20 @@ import (
 // A claimed session id alone is insufficient: the socket must descend from the
 // live process that owns that session. Unsupported/ambiguous runtimes state none.
 func (n *Node) sourcePermission(c net.Conn, session, name string, args json.RawMessage) proto.SourcePermission {
-	pid, err := peerPID(c)
+	// The plugin peer reader also supports Windows AF_UNIX process IDs.
+	// Keep the legacy peerPID fallbacks unchanged for unrelated callers.
+	pid, err := ccPluginPeerPID(c)
 	if err != nil {
+		if name == "persona_settings" {
+			n.logf("🚀lhg[full_access][来源证明] session=%s tool=%s peer_error=%v", short(session), name, err)
+		}
 		return proto.SourcePermission{}
 	}
-	return n.sourcePermissionIn(lineage(pid, parentPID), session, name, args)
+	proof := n.sourcePermissionIn(lineage(pid, parentPID), session, name, args)
+	if name == "persona_settings" {
+		n.logf("🚀lhg[full_access][来源证明] session=%s tool=%s peer_pid=%d class=%s valid=%t", short(session), name, pid, proof.Class, proof.Valid())
+	}
+	return proof
 }
 
 func (n *Node) sourcePermissionIn(pids []int, session, name string, args json.RawMessage) proto.SourcePermission {

@@ -485,8 +485,12 @@ func (b *BusHub) storeHello(h Hello) Hello {
 	}
 	h = own.over(h)
 	b.mu.Lock()
+	previousToolApproval := b.hello.Assistant.ToolConfirmation.FullAccessAutoApprove
 	b.hello = h
 	b.mu.Unlock()
+	if b.opts.Logf != nil && previousToolApproval != h.Assistant.ToolConfirmation.FullAccessAutoApprove {
+		b.opts.Logf("🚀lhg[full_access][配置读取] assistant.tool_confirmation.full_access_auto_approve=%t", h.Assistant.ToolConfirmation.FullAccessAutoApprove)
+	}
 	return h
 }
 
