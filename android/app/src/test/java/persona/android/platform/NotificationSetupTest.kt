@@ -67,6 +67,7 @@ class NotificationSetupTest {
         setup.check()
         val permission = shadowOf(activity).lastRequestedPermission
         assertArrayEquals(arrayOf(Manifest.permission.POST_NOTIFICATIONS), permission.requestedPermissions)
+        assertEquals(permission.requestCode, shadowOf(activity).nextStartedActivityForResult.requestCode)
         setup.check()
         assertNull(shadowOf(activity).nextStartedActivityForResult)
         activity.activityResultRegistry.dispatchResult(permission.requestCode, false)
