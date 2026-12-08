@@ -28,9 +28,10 @@ func (n *Node) sourcePermission(c net.Conn, session, name string, args json.RawM
 		}
 		return proto.SourcePermission{}
 	}
-	proof := n.sourcePermissionIn(lineage(pid, parentPID), session, name, args)
+	pids := lineage(pid, parentPID)
+	proof := n.sourcePermissionIn(pids, session, name, args)
 	if name == "persona_settings" {
-		n.logf("🚀lhg[full_access][来源证明] session=%s tool=%s peer_pid=%d class=%s valid=%t", short(session), name, pid, proof.Class, proof.Valid())
+		n.logf("🚀lhg[full_access][来源证明] session=%s tool=%s peer_pid=%d lineage=%v class=%s valid=%t", short(session), name, pid, pids, proof.Class, proof.Valid())
 	}
 	return proof
 }
