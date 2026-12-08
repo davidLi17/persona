@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"github.com/nwverse/persona/server/internal/prompts"
 	"context"
 	"encoding/json"
 	"errors"
@@ -361,7 +362,7 @@ func (s *Service) handoffUserTurn(ctx context.Context, machine, self string) boo
 		if it.Role != "user" || it.Kind == proto.KindToolResult || it.ToolUseID != "" { // a tool's result (its pictures too)
 			continue
 		}
-		if it.Source != nil || it.Injected != nil || it.From != "" || it.Task != nil || it.Wake {
+		if it.Source != nil || it.Injected != nil || it.From != "" || it.Task != nil || it.Wake || prompts.ItemSource(it) != nil {
 			return false
 		}
 		words := it.Text
