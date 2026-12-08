@@ -159,22 +159,23 @@ func (h *hookFlights) active(id string) bool {
 }
 
 // stopIdleAssistant closes id's process only if it is still p and idle (no turn, background task, compaction,
-// control request waiting for its answer, or hook call in progress), checked and taken out of n.procs under n.mu
+// queued or unacknowledged input, control request waiting for its answer, active recovery, or hook call in progress),
+// checked and taken out of n.procs under n.mu
 // then p.mu (the reaper's order): a process a send started or made busy meanwhile stays.
 func (n *Node) stopIdleAssistant(id string, p *assistantProc) bool {
 	n.mu.Lock()
-	if n.procs[id] != p {
+	if n.procs[id] != p || n.recoveries[id] != nil {
 		n.mu.Unlock()
 		return false
 	}
 	p.mu.Lock()
-	idle := !p.busy && len(p.tasks) == 0 && !p.compacting && !p.manual && len(p.controls) == 0
+	idle := !p.workingLocked() && len(p.controls) == 0
 	p.mu.Unlock()
 	if !idle || n.hookFlights.active(id) {
 		n.mu.Unlock()
 		return false
 	}
-	delete(n.procs, id)
+	n.takeAssistantLocked(id)
 	n.mu.Unlock()
 	p.stop()
 	return true
