@@ -638,6 +638,16 @@ func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
 	}
 
 	switch {
+	case in.HookEventName == "PreToolUse" && in.ToolName == "Read" &&
+		n.ownerFullAccessCommand(in.SessionID, in.Cwd, n.assistantLark(ctx)) &&
+		n.inboxRuntimePermissionSecretDenied(in.ToolName, in.ToolInput, in.Cwd):
+		ix.Kind, ix.Summary, ix.AlwaysKeys = proto.IxPermission, toolSummary(in.ToolName, in.ToolInput), nil
+		out, err := n.confirmLark(ctx, in.SessionID, ix, nil, true, "")
+		if err != nil {
+			return preToolDecision("deny", "Credential confirmation did not complete."), err
+		}
+		return preToolDecision(out.decision, out.reason), nil
+
 	case in.HookEventName == "SessionStart":
 		if recovery := n.compactRecoveryStart(ctx, req, in); recovery != nil {
 			return recovery, nil

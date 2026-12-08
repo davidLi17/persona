@@ -68,6 +68,7 @@ type larkCall struct {
 type larkVerdict struct {
 	calls                    []larkCall
 	deny                     string // why the command is refused
+	credential               bool   // the refusal concerns credentials, which the local owner may confirm
 	other                    bool   // something besides gated calls and filters: the usual permission flow decides
 	unsure                   bool   // a command-word substitution prevents bypass and requires whole-command confirmation
 	unparsed                 bool   // the command could not be split into its parts at all
@@ -140,6 +141,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	if n.assistantLarkInvalid() {
 		effectivePolicy = proto.CommandGatePolicy{}
 	}
+	autoApprove := n.ownerFullAccessCommand(session, cwd, cfg)
 	downloadOpts := larkDownloadOpts{
 		remote:      remote,
 		relaxedPath: effectivePolicy.AllowLocalDownloadPaths && !remote && !inSpace && origin != originInbox && !guest,
@@ -171,6 +173,12 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	if origin == originInbox && inboxLarkOutbound(cfg, v, analysisCommand) {
 		return larkCheckOutcome{decision: "deny", reason: inboxLarkRefusal}, nil
 	}
+	if v.deny != "" && !v.credential {
+		return larkCheckOutcome{decision: "deny", reason: v.deny}, nil
+	}
+	if autoApprove && (v.credential || n.commandMentionsCredentials(command, cwd)) {
+		return n.confirmSensitiveCommand(ctx, session, command, ix)
+	}
 	if v.deny != "" {
 		return larkCheckOutcome{decision: "deny", reason: v.deny}, nil
 	}
@@ -196,6 +204,12 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		// rather than confirm different bytes.
 		needsConfirmation := decision != "allow" || (confirmWrites && !larkCallRead(cfg.Gates, c))
 		if c.queryUnknown && needsConfirmation {
+			if autoApprove && c.Gate >= 0 && cfg.Gates[c.Gate].Auth != nil {
+				return larkCheckOutcome{decision: "allow", reason: "The proxy will confirm the resolved request before sending it."}, nil
+			}
+			if autoApprove {
+				return n.confirmSensitiveCommand(ctx, session, command, ix)
+			}
 			return larkCheckOutcome{decision: "deny", reason: "查询要在执行时才能确定，无法绑定这次确认；请把查询直接写在路径或 --url-query 参数里。"}, nil
 		}
 		if reason := larkInvalidClientIDReason(c); reason != "" {
@@ -220,11 +234,17 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		// let through here: in a command the gate cannot follow it would be refused after the phone said yes.
 		for _, c := range v.calls {
 			if !c.CLI && c.Gate >= 0 && cfg.Gates[c.Gate].Auth != nil && !larkCallRead(cfg.Gates, c) {
+				if autoApprove {
+					return larkCheckOutcome{decision: "allow", reason: "The proxy will confirm the resolved request before sending it."}, nil
+				}
 				return larkCheckOutcome{decision: "deny", reason: "Proxy-authenticated writes must be standalone gated calls, outside loops, scripts and substitutions."}, nil
 			}
 		}
 		for _, g := range cfg.Gates {
 			if _, write := gateWrite([]proto.CommandGate{g}, analysisCommand); write && g.Auth != nil {
+				if autoApprove {
+					return larkCheckOutcome{decision: "allow", reason: "The proxy will confirm the resolved request before sending it."}, nil
+				}
 				return larkCheckOutcome{decision: "deny", reason: "写操作要单独一条 `" + g.Command + " METHOD PATH [BODY]` 发：不放进循环、脚本或 $(…) 里，输出可以接 jq / head / grep，" +
 					"或者用 -o 写到 /tmp。这样手机上能逐条确认，确认过的才发得出去。"}, nil
 			}
@@ -240,6 +260,10 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		// Text naming lark-cli in a command with no call is not one: classifyLark marks unknown what could run it
 		// (larkgate_text.go), so a grep pattern or a note written to a file is no card (#8119).
 		needsCard := write || boundary || v.cliWrite || v.unknown || larkCLIRe.MatchString(analysisCommand) && !classified
+		if needsCard && autoApprove {
+			n.grantGateCalls(cfg, session, v.calls, proto.LarkLetThrough{Kind: proto.LarkThroughBypass})
+			return larkCheckOutcome{decision: "allow", reason: "Full access auto-approve policy allows this command."}, nil
+		}
 		if needsCard && canRelaxNonGatedBypassScript(effectivePolicy, cfg, v, command, analysisCommand, bypass, origin, write, boundary) {
 			return larkCheckOutcome{}, nil
 		}
@@ -281,7 +305,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	for _, c := range v.calls {
 		decision := larkDecision(cfg, c)
 		if bypass && decision != "allow" {
-			if canBypass(c) {
+			if canBypass(c) || autoApprove {
 				bypassed = append(bypassed, c)
 				continue
 			}

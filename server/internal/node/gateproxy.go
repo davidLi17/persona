@@ -1057,10 +1057,22 @@ func (p *gateProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		gr, ok := p.take(gk, c.Method, c.Path, c.Query, c.Account, body, isJSON)
 		if !ok {
-			gateNeedsPhone(w, command, c)
-			return
+			// The shell could not bind a scripted call. In the opted-in owner
+			// conversation, confirm the actual request here before forwarding it.
+			if !gk.space && !gk.remote && n.ownerFullAccessCommand(session, "", cfg) {
+				var allowed bool
+				through, allowed = n.confirmResolvedGateRequest(r.Context(), cfg, session, c)
+				if !allowed {
+					gateNeedsPhone(w, command, c)
+					return
+				}
+			} else {
+				gateNeedsPhone(w, command, c)
+				return
+			}
+		} else {
+			session, through, rewriteBody = firstNonEmpty(gr.session, session), gr.through, gr.rewriteBody
 		}
-		session, through, rewriteBody = firstNonEmpty(gr.session, session), gr.through, gr.rewriteBody
 	}
 	if len(rewriteBody) > 0 {
 		body = rewriteBody

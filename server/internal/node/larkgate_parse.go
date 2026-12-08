@@ -215,6 +215,7 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 		v.calls = append(v.calls, child.calls...)
 		if child.deny != "" {
 			v.deny = child.deny
+			v.credential = child.credential
 		}
 		v.unknown = v.unknown || child.unknown || child.unparsed && larkCLIRe.MatchString(cmd)
 		v.dynamic = v.dynamic || child.dynamic
@@ -226,12 +227,14 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 	for _, g := range gates {
 		for _, name := range g.Secret {
 			if name != "" && strings.Contains(cmd, name) {
+				v.credential = true
 				v.deny = "不要读取、打印或直接使用 " + name + "：" + g.Title + "一律用 " + g.Command + "，它自己带凭据。"
 				return v
 			}
 		}
 	}
 	if strings.Contains(cmd, "/proc/") && strings.Contains(cmd, "environ") {
+		v.credential = true
 		v.deny = "不要读取进程的环境变量（/proc/*/environ）：里面有凭据。"
 		return v
 	}
@@ -240,6 +243,7 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 		return v
 	}
 	if larkMentionsConfigPath(cmd) {
+		v.credential = true
 		v.deny = "不要读或改 lark-cli 的配置和凭据（~/.lark-cli）：飞书用 lark-cli 命令，它自己带登录。"
 		return v
 	}

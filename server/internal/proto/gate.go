@@ -12,9 +12,10 @@ type LarkRule struct {
 }
 
 // CommandGatePolicy holds opt-in, file-only operator overrides for the assistant's Bash command gate.
-// Every flag defaults to false (strictest behavior). Hard redlines (outward writes, credential paths,
-// explicit deny/confirm rules, and Inbox mutation/outbound boundaries) are never relaxed.
+// Every flag defaults to false. FullAccessAutoApprove applies only to attested
+// local owner conversations; explicit deny rules and other conversation types stay enforced.
 type CommandGatePolicy struct {
+	FullAccessAutoApprove       bool `json:"full_access_auto_approve,omitempty"`
 	AllowLocalDownloadPaths     bool `json:"allow_local_download_paths,omitempty"`
 	RelaxNonGatedBypassScripts  bool `json:"relax_non_gated_bypass_scripts,omitempty"`
 	AllowInboxLocalReadOnlyBash bool `json:"allow_inbox_local_readonly_bash,omitempty"`
