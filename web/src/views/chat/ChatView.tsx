@@ -3439,7 +3439,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const leading = useMemo(() => (session && (modesOn || listedOn) ? <PermissionPicker session={session} assistant={assistant} /> : null), [session, modesOn, listedOn, assistant]);
   const planMode = usePlanMode(modesOn ? session : undefined, assistant);
   // the model pill: an Agent's (#5032), a Persona conversation's (#5033, its pick kept for the conversation)
-  const trailing = useMemo(() => (session ? assistant ? <AssistantModelPill session={session} /> : <AgentModelPill session={session} /> : null), [session, assistant]);
+  const trailing = useMemo(() => {
+    if (!session || (isAssistantChat && noRow)) return null;
+    return isAssistantChat ? <AssistantModelPill session={session} /> : <AgentModelPill session={session} />;
+  }, [session, isAssistantChat, noRow]);
 
   // the header's Team button (#5180): on a lead with workers, at every width (a phone has no other way to the panel); its dot
   // says a worker needs you while the panel is shut
