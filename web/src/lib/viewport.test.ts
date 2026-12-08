@@ -1,19 +1,22 @@
 // @vitest-environment jsdom
 import { act, createElement, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { enterSends, hasFinePointer, keyboardFrame, keyboardVars, useFinePointer, useKeyboardFrame } from "./viewport";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enterSends, keyboardFrame, keyboardVars, useKeyboardFrame } from "./viewport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement | undefined;
 let root: Root | undefined;
+let cleanUpPointers: (() => void) | undefined;
 
 afterEach(() => {
   if (root) act(() => root!.unmount());
   root = undefined;
   host?.remove();
   host = undefined;
+  cleanUpPointers?.();
+  cleanUpPointers = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -185,6 +188,21 @@ describe("enterSends", () => {
 });
 
 describe("fine pointer detection", () => {
+  let hasFinePointer: typeof import("./viewport").hasFinePointer;
+  let useFinePointer: typeof import("./viewport").useFinePointer;
+  beforeEach(async () => {
+    vi.resetModules();
+    ({ hasFinePointer, useFinePointer } = await import("./viewport"));
+    fine = false;
+    coarse = false;
+    mediaListeners.clear();
+    const add = vi.spyOn(window, "addEventListener");
+    cleanUpPointers = () => {
+      for (const [type, listener, options] of add.mock.calls) {
+        if (type === "pointerdown" || type === "pointermove") window.removeEventListener(type, listener, options);
+      }
+    };
+  });
   let fine = false;
   let coarse = false;
   const mediaListeners = new Map<string, Set<() => void>>();
@@ -232,6 +250,7 @@ describe("fine pointer detection", () => {
     changeMedia("(pointer: coarse)", false);
     expect(rendered.at(-1)).toBe(true);
     expect(add.mock.calls.filter(([type]) => type === "pointerdown")).toHaveLength(1);
+    expect(add.mock.calls.filter(([type]) => type === "pointermove")).toHaveLength(1);
     act(() => root!.unmount());
     root = undefined;
     expect([...mediaListeners.values()].every((listeners) => listeners.size === 0)).toBe(true);
@@ -275,5 +294,35 @@ describe("fine pointer detection", () => {
     press("mouse");
     press("");
     expect(rendered).toHaveLength(beforeRepeat);
+  });
+
+  it("promotes on mouse movement without a click and ignores touch/pen moves and repeated mouse moves", () => {
+    coarse = true;
+    setupMedia();
+    const rendered: boolean[] = [];
+    function Probe() {
+      rendered.push(useFinePointer());
+      return null;
+    }
+    mount();
+    act(() => root!.render(createElement(Probe)));
+    const pointer = (type: string, pointerType: string) => act(() => {
+      window.dispatchEvent(new PointerEvent(type, { pointerType }));
+    });
+    expect(hasFinePointer()).toBe(false);
+    for (const pointerType of ["touch", "pen"]) pointer("pointermove", pointerType);
+    expect(rendered).toEqual([false]);
+    pointer("pointermove", "mouse");
+    expect(hasFinePointer()).toBe(true);
+    expect(rendered).toEqual([false, true]);
+    for (const pointerType of ["mouse", "touch", "pen"]) pointer("pointermove", pointerType);
+    expect(rendered).toEqual([false, true]);
+    pointer("pointerdown", "pen");
+    expect(hasFinePointer()).toBe(false);
+    pointer("pointermove", "pen");
+    expect(hasFinePointer()).toBe(false);
+    pointer("pointermove", "mouse");
+    expect(hasFinePointer()).toBe(true);
+    expect(rendered).toEqual([false, true, false, true]);
   });
 });

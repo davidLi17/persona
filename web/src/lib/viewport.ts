@@ -97,7 +97,9 @@ let lastPointerType: string | undefined;
 let watchingPointer = false;
 const fineListeners = new Set<() => void>();
 
-function pointerDown(e: PointerEvent) {
+function pointerInput(e: PointerEvent) {
+  // Mouse movement restores desktop input before the first click; touch/pen movement never changes the mode.
+  if (e.type === "pointermove" && (e.pointerType !== "mouse" || lastPointerType === "mouse")) return;
   if (e.pointerType !== "mouse" && e.pointerType !== "touch" && e.pointerType !== "pen") return;
   const before = hasFinePointer();
   lastPointerType = e.pointerType;
@@ -109,11 +111,12 @@ function watchPointer() {
   watchingPointer = true;
   // Keep observing switches in either direction, including between imperative callers with no hook mounted.
   // Capture before a surface stops propagation; passive because this only observes.
-  window.addEventListener("pointerdown", pointerDown, { capture: true, passive: true });
+  window.addEventListener("pointerdown", pointerInput, { capture: true, passive: true });
+  window.addEventListener("pointermove", pointerInput, { capture: true, passive: true });
 }
 
-/** The latest pointer press decides focus restoration and Enter sending: mouse/trackpad enables them, touch/pen does
- *  not. Before any press, prefer a coarse primary pointer over a fine device that may only be a tablet's stylus. */
+/** The latest pointer press or mouse movement decides focus restoration and Enter sending: mouse/trackpad enables
+ *  them, touch/pen presses do not. Before input, prefer a coarse primary pointer over a tablet's fine stylus. */
 export function hasFinePointer(): boolean {
   watchPointer();
   return lastPointerType ? lastPointerType === "mouse" : !matches(COARSE) && matches(FINE);
@@ -160,7 +163,7 @@ function subscribeFine(listener: () => void) {
   };
 }
 
-/** Follows the latest pointer press and, before one is seen, the primary/available pointer queries. */
+/** Follows pointer presses and mouse movement; before input, follows the primary/available pointer queries. */
 export function useFinePointer(): boolean {
   return useSyncExternalStore(subscribeFine, hasFinePointer, () => false);
 }
