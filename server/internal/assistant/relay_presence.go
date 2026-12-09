@@ -12,28 +12,23 @@ import (
 // system puts into an assistant conversation (supervision messages, task notices, late ask_user answers, messages from
 // other conversations) waits while the owner is talking there, and what waits goes in by rank, not in the order it
 // came. A scheduled run into such a conversation waits as well (runHold, schedule.go runDue). The rules hold for the
-// main conversation and leader conversations alike; they are the manager's, and the queue (assistant.relay) keeps
-// its shape.
+// main conversation and leader conversations alike; relay messages wait for the owner's turn,
+// while scheduled runs retain their separate presence window.
 //
-// On top of the presence window stands the owner-turn gate (#6394): when the owner sends a message, every queued
-// message waits for the whole of the round that starts for them, not only for the fixed presence window and whatever
-// rank it carries. The gate ends when a session list shows the conversation stopped after showing it working, and on
+// The owner-turn gate (#6394): when the owner sends a message, every queued message waits
+// for the whole of the round that starts for them, whatever rank it carries. The gate ends when a session list
+// shows the conversation stopped after showing it working, and on
 // safety limits when the list says nothing.
 
 var (
-	// ownerPresentFor is how long after the owner's last message in a conversation nothing from the system is
-	// delivered to it.
+	// ownerPresentFor is the scheduled-run presence window after the owner's last message.
+	// Relay delivery does not wait for owner silence.
 	ownerPresentFor = 2 * time.Minute
 	// relayRankMaxWait bounds priority overtaking among eligible messages. New automatic input must not
 	// consume every idle boundary ahead of an older ordinary relay.
 	relayRankMaxWait = 5 * time.Minute
-	// relayDecisionMax is the longest a message that waits on a decision is held for a present owner, counted from
-	// when it queued: the time a card stays on one rung (askHoldFor).
+	// relayDecisionMax bounds scheduled-run deferral for a present owner (runHold).
 	relayDecisionMax = 5 * time.Minute
-	// relaySupervisionMax is the longest a non-decision supervision digest (such as completed task reports or reviews)
-	// is held for a continuously active owner, counted from when it queued: once reached, it delivers as one merged
-	// summary in the next gap between owner turns instead of starving indefinitely while the owner keeps chatting.
-	relaySupervisionMax = 10 * time.Minute
 	// ownerTurnStartWait is the safety limit for an owner-turn gate whose round no session list ever shows working
 	// (a send the node refused, a conversation the list dropped): it releases anyway so the queue cannot stick.
 	ownerTurnStartWait = time.Minute
@@ -148,8 +143,8 @@ func (msg relayMsg) queuedSince() time.Time {
 // While the conversation is on the owner's round (ownerTurns, #6394) every queued message waits whatever its rank,
 // even one that waits on a decision: the owner's own message always goes before the queue. The gate releases when a
 // session list shows the round ended (ownerRoundsSeen), or on its safety limits if the list never shows the round
-// working or never shows it stop. Once the owner's round ends, queued extension events (extensionEventTool) do not
-// wait out the post-turn ownerPresentFor window, matching direct delivery when the conversation is idle (#18288).
+// working or never shows it stop. Once the owner's round ends, all queued relay sources are eligible
+// immediately; recent owner input never adds a post-turn silence window.
 func (b *relayBook) holdLocked(to string, msg relayMsg, now time.Time) time.Duration {
 	if wait := msg.Due.Sub(now); !msg.Due.IsZero() && wait > 0 {
 		return wait // past the relay rate: it waits for the window (#10400)
@@ -170,26 +165,7 @@ func (b *relayBook) holdLocked(to string, msg relayMsg, now time.Time) time.Dura
 		delete(b.ownerTurns, to)
 		return 0
 	}
-	if msg.Tool == extensionEventTool {
-		return 0
-	}
-	spoke, ok := b.st.Spoke[to]
-	if !ok {
-		return 0
-	}
-	until := spoke.Add(ownerPresentFor)
-	if msg.decisionWaiting() {
-		if latest := msg.decisionSince().Add(relayDecisionMax); latest.Before(until) {
-			until = latest
-		}
-	} else if msg.Tool == superviseTool {
-		if since := msg.queuedSince(); !since.IsZero() {
-			if latest := since.Add(relaySupervisionMax); latest.Before(until) {
-				until = latest
-			}
-		}
-	}
-	return max(until.Sub(now), 0)
+	return 0
 }
 
 // recordMsgFailedLocked records when msg in conversation to failed with a retryable error (b.mu held).
