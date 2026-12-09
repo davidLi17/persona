@@ -32,6 +32,51 @@ func TestAgentDirPatterns(t *testing.T) {
 	if got := ClaudeDirBlockedBy("/work/a", "", []string{"/work"}); got != DirPatternMatchedBy("/work/a", "", []string{"/work"}) {
 		t.Fatal("the two lists match differently")
 	}
+	// Recursive "**" glob segments match zero or more nested directories (e.g. ephemeral automation workspaces).
+	recPat := []string{"~/multica_workspaces_*/**/codex-home"}
+	for _, tc := range []struct {
+		dir  string
+		want bool
+	}{
+		{"/home/me/multica_workspaces_1/codex-home", true},
+		{"/home/me/multica_workspaces_1/ws1/codex-home", true},
+		{"/home/me/multica_workspaces_1/ws1/issue-42/codex-home", true},
+		{"/home/me/multica_workspaces_1/ws1/issue-42/codex-home/sessions", true},
+		{"/home/me/multica_workspaces_1/ws1/other-home", false},
+		{"/home/me/.codex", false},
+	} {
+		if got := DirPatternMatchedBy(tc.dir, "/home/me", recPat) != ""; got != tc.want {
+			t.Errorf("recursive glob %q: got %v, want %v", tc.dir, got, tc.want)
+		}
+	}
+	if _, ok := CleanDirPattern("~/**"); ok {
+		t.Error("~/** covers everything under home and must be rejected")
+	}
+}
+
+func TestCleanDirPatternRejectsRecursiveWildcardCatchAlls(t *testing.T) {
+	for _, everything := range []string{
+		"/**/**", "/**/*", "/*/**", "**/*", "**/**", "*/**",
+		"//**//*//", "/a/../**/*",
+		"~/**/**", "~/*/**", "~/**/*", "~/a/../**",
+	} {
+		if got, ok := CleanDirPattern(everything); ok {
+			t.Errorf("CleanDirPattern(%q) = (%q, true), want rejected catch-all", everything, got)
+		}
+	}
+	for in, want := range map[string]string{
+		"~/*":         "~/*",
+		"/opt/*":      "/opt/*",
+		"/opt/**":     "/opt/**",
+		"~/work/**":   "~/work/**",
+		"/*/*":        "/*/*",
+		"*botfarm*":   "*botfarm*",
+		"/opt/a/../b": "/opt/a/../b",
+	} {
+		if got, ok := CleanDirPattern(in); !ok || got != want {
+			t.Errorf("CleanDirPattern(%q) = (%q, %v), want (%q, true)", in, got, ok, want)
+		}
+	}
 }
 
 // A home reached through a link: either name of it is the same folder, in the dir and in the pattern.

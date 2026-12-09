@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { resolveArkTSImport } from './support/arkts-import.mjs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 
 const stubs = new Map([
@@ -42,7 +43,7 @@ registerHooks({
       return { url: 'craft-stub:client', shortCircuit: true };
     }
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {
-      return { url: new URL(specifier.endsWith('.ets') ? specifier : specifier + '.ets', context.parentURL).href, shortCircuit: true };
+      return resolveArkTSImport(specifier, context.parentURL);
     }
     return next(specifier, context);
   },
@@ -275,9 +276,10 @@ test('ComposerTopStrip, Conversation, MarkdownText, WorkStepsCard, and localized
   assert.ok(conversation.includes('owner.reportError(error as Error)'));
   assert.ok(conversation.includes('toastCenter.error(tr('));
 
-  // MarkdownText: sync pasteboard + disposed guard + wrappedCodeKeys cleanup/pruning
+  // MarkdownText: async pasteboard + disposed guard + wrappedCodeKeys cleanup/pruning
   assert.ok(markdown.includes('wrappedCodeKeys'));
-  assert.ok(markdown.includes('setDataSync('));
+  assert.ok(markdown.includes('setData('));
+  assert.ok(!markdown.includes('setDataSync('));
   assert.ok(markdown.includes('this.disposed'));
   assert.ok(markdown.includes('this.wrappedCodeKeys = []'));
   assert.ok(markdown.includes("tr(this.isCodeWrapped(blockKey) ? 'code_unwrap_lines' : 'code_wrap_lines')"));

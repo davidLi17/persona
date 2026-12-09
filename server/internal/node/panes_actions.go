@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -297,7 +296,13 @@ func (n *Node) runAgentInPane(ctx context.Context, pane, launcher string) (*prot
 	if !ok {
 		return nil, unsupported(h)
 	}
-	names, err := f.PaneForeground(ctx, ref)
+	// herdr on Windows names only the pane's own shell: what runs inside it comes from this machine's processes, and
+	// its PowerShell is a shell at its prompt (panefront.go, #9854).
+	read, atPrompt := f.PaneForeground, shellProgram
+	if hh, ok := h.(*herdrHost); ok && windowsHerdrFront {
+		read, atPrompt = hh.paneFront, windowsPromptShell
+	}
+	names, err := read(ctx, ref)
 	if err != nil {
 		return nil, host.Mark(refusal("pane_foreground_unknown", i18n.T(i18n.From(ctx), "rpc-errors.pane_foreground_unreadable", i18n.Args{"detail": err.Error()}),
 			map[string]any{"reason": "unreadable", "detail": err.Error()}), err)
@@ -306,7 +311,7 @@ func (n *Node) runAgentInPane(ctx context.Context, pane, launcher string) (*prot
 		return nil, refusal("pane_foreground_unknown", i18n.T(i18n.From(ctx), "rpc-errors.pane_foreground_unknown"), nil)
 	}
 	for _, name := range names {
-		if !shellProgram(name) {
+		if !atPrompt(name) {
 			return nil, refusal("pane_not_at_prompt", i18n.T(i18n.From(ctx), "rpc-errors.pane_not_at_prompt", i18n.Args{"program": name}),
 				map[string]any{"program": name})
 		}
@@ -357,10 +362,7 @@ func (n *Node) gitDirOf(ctx context.Context, pane, workspace, kind string) (stri
 func gitRun(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.quotepath=off", "--no-pager"}, args...)...)
-	cmd.Env = append(cmd.Environ(), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C",
-		"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/usr/bin/false", "SSH_ASKPASS=/usr/bin/false", "GCM_INTERACTIVE=never")
-	cmd.WaitDelay = time.Second
+	cmd := gitCmd(ctx, dir, args...)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()

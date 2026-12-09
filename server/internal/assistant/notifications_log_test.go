@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -167,26 +170,26 @@ func TestNotificationsLogMergesAndDeduplicatesScheduledRuns(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatalf("lockedSchedule: %v", err)
 	}
-	sc.tasks = []Task{
+	sc.Tasks = []schedule.Task{
 		{ID: "job-1", Title: "Morning digest", RunMachineID: "mac", RunSessionID: "sess-job-1"},
 		{ID: "job-2", Title: "Nightly check", RunMachineID: "mac", RunSessionID: "sess-job-2"},
 		{ID: "page-job", Title: "Dashboard refresh", PageID: "page-1", RunMachineID: "mac", RunSessionID: "sess-page"},
 	}
-	sc.runs = []ScheduleRun{
+	sc.Runs = []schedule.ScheduleRun{
 		// Covered by a recorded notify_user in the same session window: must not duplicate.
-		{ID: "r1", Kind: "routine", RefID: "job-1", Title: "Morning digest", At: now.Add(-2 * time.Minute), Status: runOK, MachineID: "mac", SessionID: "sess-job-1"},
+		{ID: "r1", Kind: "routine", RefID: "job-1", Title: "Morning digest", At: now.Add(-2 * time.Minute), Status: schedule.RunOK, MachineID: "mac", SessionID: "sess-job-1"},
 		// Standalone historical run: must appear as routine_push and be ackable via run:r2.
-		{ID: "r2", Kind: "routine", RefID: "job-2", Title: "Nightly check", At: now.Add(-15 * time.Minute), Status: runFailed, Error: "upstream timeout", MachineID: "mac", SessionID: "sess-job-2"},
+		{ID: "r2", Kind: "routine", RefID: "job-2", Title: "Nightly check", At: now.Add(-15 * time.Minute), Status: schedule.RunFailed, Error: "upstream timeout", MachineID: "mac", SessionID: "sess-job-2"},
 		// Dashboard routine run: never pushes, must be excluded.
-		{ID: "r3", Kind: "routine", RefID: "page-job", Title: "Dashboard refresh", At: now.Add(-5 * time.Minute), Status: runOK, MachineID: "mac", SessionID: "sess-page"},
+		{ID: "r3", Kind: "routine", RefID: "page-job", Title: "Dashboard refresh", At: now.Add(-5 * time.Minute), Status: schedule.RunOK, MachineID: "mac", SessionID: "sess-page"},
 		// Owner-skipped run: must be excluded.
-		{ID: "r4", Kind: "routine", RefID: "job-2", Title: "Nightly check", At: now.Add(-20 * time.Minute), Status: runSkipped, OwnerSkipped: true, MachineID: "mac", SessionID: "sess-job-2"},
+		{ID: "r4", Kind: "routine", RefID: "job-2", Title: "Nightly check", At: now.Add(-20 * time.Minute), Status: schedule.RunSkipped, OwnerSkipped: true, MachineID: "mac", SessionID: "sess-job-2"},
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	s.recordNotification(ctx, notificationEntry{
 		id:        "ntf_morning",
@@ -316,7 +319,8 @@ func TestNotificationsLogDeduplicatesLongRoutineRuns(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	ft.sessions("mac", proto.Session{
+	// Seed the node's reply before testing the single completion below.
+	ft.d.setSessions("mac", []proto.Session{{
 		MachineID: "mac",
 		SessionID: "sess-long",
 		Title:     "Deep audit",
@@ -324,21 +328,21 @@ func TestNotificationsLogDeduplicatesLongRoutineRuns(t *testing.T) {
 		Status:    proto.StatusDone,
 		LastText:  "Deep audit completed with 0 regressions",
 		UpdatedAt: now,
-	})
+	}})
 
-	longTask := Task{ID: "job-long", Title: "Deep audit", RunMachineID: "mac", RunSessionID: "sess-long"}
-	legacyTask := Task{ID: "job-legacy", Title: "Legacy check", RunMachineID: "mac", RunSessionID: "sess-legacy"}
+	longTask := schedule.Task{ID: "job-long", Title: "Deep audit", RunMachineID: "mac", RunSessionID: "sess-long"}
+	legacyTask := schedule.Task{ID: "job-legacy", Title: "Legacy check", RunMachineID: "mac", RunSessionID: "sess-legacy"}
 	s.fleetTakeSnapshot(Snapshot{Tasks: []assistantwire.TaskView{
 		{ID: longTask.ID, Label: longTask.Title, RunMachineID: longTask.RunMachineID, RunSessionID: longTask.RunSessionID},
 		{ID: legacyTask.ID, Label: legacyTask.Title, RunMachineID: legacyTask.RunMachineID, RunSessionID: legacyTask.RunSessionID},
 	}})
 
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		t.Fatalf("lockedSchedule: %v", err)
 	}
-	sc.tasks = []Task{longTask, legacyTask}
-	sc.runs = []ScheduleRun{
+	sc.Tasks = []schedule.Task{longTask, legacyTask}
+	sc.Runs = []schedule.ScheduleRun{
 		// 20-minute routine run whose finish arrives via notifyFinishedNow well past the old 10m window.
 		{
 			ID:        "r-long",
@@ -346,7 +350,7 @@ func TestNotificationsLogDeduplicatesLongRoutineRuns(t *testing.T) {
 			RefID:     "job-long",
 			Title:     "Deep audit",
 			At:        now.Add(-20 * time.Minute),
-			Status:    runOK,
+			Status:    schedule.RunOK,
 			MachineID: "mac",
 			SessionID: "sess-long",
 		},
@@ -357,7 +361,7 @@ func TestNotificationsLogDeduplicatesLongRoutineRuns(t *testing.T) {
 			RefID:     "job-legacy",
 			Title:     "Legacy check",
 			At:        now.Add(-25 * time.Minute),
-			Status:    runOK,
+			Status:    schedule.RunOK,
 			MachineID: "mac",
 			SessionID: "sess-legacy",
 		},
@@ -368,12 +372,12 @@ func TestNotificationsLogDeduplicatesLongRoutineRuns(t *testing.T) {
 			RefID:     "job-legacy",
 			Title:     "Legacy check",
 			At:        now.Add(-5 * time.Minute),
-			Status:    runOK,
+			Status:    schedule.RunOK,
 			MachineID: "mac",
 			SessionID: "sess-legacy",
 		},
 	}
-	sc.mu.Unlock()
+	sc.Mu.Unlock()
 
 	// Seed a legacy persisted routine_done record (empty RunID) 18m after r-legacy-1 started.
 	s.notifs.mu.Lock()
@@ -499,5 +503,128 @@ func TestNotificationsLogNamesConversationsForTheOwner(t *testing.T) {
 		if got, ok := titles[id]; !ok || got != w {
 			t.Errorf("%s conversation_title = %q (listed %v), want %q", id, got, ok, w)
 		}
+	}
+}
+
+// listNotificationsForTest reads GET /api/v1/assistant/notifications into id → record.
+func listNotificationsForTest(t *testing.T, s *Service) map[string]assistantwire.NotificationRecord {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/notifications", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET notifications status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var list assistantwire.NotificationsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	out := make(map[string]assistantwire.NotificationRecord, len(list.Notifications))
+	for _, n := range list.Notifications {
+		out[string(n.ID)] = n
+	}
+	return out
+}
+
+func ackNotificationForTest(t *testing.T, s *Service, id, state string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/notifications/"+id+"/ack", strings.NewReader(`{"state":"`+state+`"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ack %s %s status = %d body=%s", id, state, rec.Code, rec.Body.String())
+	}
+}
+
+// TestNotificationsLogScheduledRunsStartHandledUnlessTheyNeedTheOwner (#22038): a scheduled run that went as planned is
+// history, listed handled; a failed one starts unhandled; the owner can reopen a handled run and it stays reopened.
+func TestNotificationsLogScheduledRunsStartHandledUnlessTheyNeedTheOwner(t *testing.T) {
+	hub := newFakeHub()
+	s := newTestService(t, hub)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	sc, err := s.schedule().LockedSchedule(ctx)
+	if err != nil {
+		t.Fatalf("lockedSchedule: %v", err)
+	}
+	sc.Tasks = []schedule.Task{{ID: "job-1", Title: "Evening review", RunMachineID: "mac", RunSessionID: "sess-1"},
+		{ID: "job-2", Title: "Weekly report", RunMachineID: "mac", RunSessionID: "sess-2"}}
+	sc.Runs = []schedule.ScheduleRun{
+		{ID: "ok1", Kind: "routine", RefID: "job-1", Title: "Evening review", At: now.Add(-3 * time.Hour), Status: schedule.RunOK, MachineID: "mac", SessionID: "sess-1"},
+		{ID: "bad1", Kind: "routine", RefID: "job-2", Title: "Weekly report", At: now.Add(-2 * time.Hour), Status: schedule.RunFailed, Error: "calendar sign-in expired", MachineID: "mac", SessionID: "sess-2"},
+	}
+	sc.Mu.Unlock()
+
+	got := listNotificationsForTest(t, s)
+	if ack := got["run:ok1"].Ack; !ack.Handled() || !ack.At.Equal(now.Add(-3*time.Hour)) {
+		t.Fatalf("a run that went as planned should start handled at its time, got %+v", ack)
+	}
+	if ack := got["run:bad1"].Ack; ack.Handled() {
+		t.Fatalf("a failed run should start unhandled, got %+v", ack)
+	}
+
+	ackNotificationForTest(t, s, "run:ok1", "unhandled")
+	if ack := listNotificationsForTest(t, s)["run:ok1"].Ack; ack.Handled() {
+		t.Fatalf("a reopened run should stay unhandled, got %+v", ack)
+	}
+	// The reopen outlives a restart of the manager (it is in the persisted book).
+	s.notifs.mu.Lock()
+	s.notifs.loaded, s.notifs.items, s.notifs.ackedRuns, s.notifs.reopenedRuns = false, nil, nil, nil
+	s.notifs.mu.Unlock()
+	if ack := listNotificationsForTest(t, s)["run:ok1"].Ack; ack.Handled() {
+		t.Fatalf("a reopened run should stay unhandled after a reload, got %+v", ack)
+	}
+	ackNotificationForTest(t, s, "run:ok1", "handled")
+	if ack := listNotificationsForTest(t, s)["run:ok1"].Ack; !ack.Handled() {
+		t.Fatalf("a run handled again should be handled, got %+v", ack)
+	}
+}
+
+// TestNotificationsLogRoutinePushesStartHandledUnlessTheyNeedTheOwner (#22038): a scheduled task's pushed result
+// starts handled; a question or cut-off turn, a failed run and an undelivered push start (or turn) unhandled;
+// notify_user alerts always start unhandled.
+func TestNotificationsLogRoutinePushesStartHandledUnlessTheyNeedTheOwner(t *testing.T) {
+	hub := newFakeHub()
+	s := newTestService(t, hub)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	routine := func(id string) notificationEntry {
+		return notificationEntry{id: id, kind: assistantwire.NotificationKindRoutinePush, source: "routine_done", title: "3 things done",
+			machineID: "mac", sessionID: "sess-1", taskID: "job-1", taskTitle: "Evening review", runStatus: assistantwire.NotificationRunStatusOK, at: at}
+	}
+	s.recordNotification(ctx, routine("ntf_done"))
+	asks := routine("ntf_asks")
+	asks.needsOwner = true
+	s.recordNotification(ctx, asks)
+	failed := routine("ntf_failed")
+	failed.runStatus = assistantwire.NotificationRunStatusFailed
+	s.recordNotification(ctx, failed)
+	undelivered := routine("ntf_undelivered")
+	undelivered.deliveryFailed, undelivered.deliveryReason = true, "hub unreachable"
+	s.recordNotification(ctx, undelivered)
+	s.recordNotification(ctx, routine("ntf_later_failed"))
+	s.recordNotification(ctx, notificationEntry{id: "ntf_alert", kind: assistantwire.NotificationKindNotifyUser, title: "Leave now", at: at})
+
+	got := listNotificationsForTest(t, s)
+	if ack := got["ntf_done"].Ack; !ack.Handled() || !ack.At.Equal(at) {
+		t.Fatalf("a pushed result that asks nothing should start handled at its time, got %+v", ack)
+	}
+	for _, id := range []string{"ntf_asks", "ntf_failed", "ntf_undelivered", "ntf_alert"} {
+		if got[id].Ack.Handled() {
+			t.Errorf("%s should start unhandled, got %+v", id, got[id].Ack)
+		}
+	}
+
+	// The hub reports later that no device took the push: nobody was told, so it needs the owner now.
+	s.PushDeliveryFailed(ctx, PushDeliveryFailed{NotificationID: "ntf_later_failed", Outcome: assistantwire.PushDeliveryOutcomeRefused})
+	s.notifs.deliveryWG.Wait()
+	if ack := listNotificationsForTest(t, s)["ntf_later_failed"].Ack; ack.Handled() {
+		t.Fatalf("a routine push no device took should turn unhandled, got %+v", ack)
+	}
+
+	// Written again (the same id), a record the owner reopened keeps the owner's state.
+	ackNotificationForTest(t, s, "ntf_done", "unhandled")
+	s.recordNotification(ctx, routine("ntf_done"))
+	if ack := listNotificationsForTest(t, s)["ntf_done"].Ack; ack.Handled() {
+		t.Fatalf("a rewrite should keep the owner's reopen, got %+v", ack)
 	}
 }

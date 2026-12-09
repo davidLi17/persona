@@ -60,6 +60,8 @@ internal data class MessageModel(
     val fromCard: Boolean = false,
     /** Files sent with it as `<persona-file>` tags (a video, a recording…): cards above the bubble, not tag text. */
     val attached: List<AttachedFile> = emptyList(),
+    /** [fromCard]'s tag: the card it answered and the form's values ([CardReplyNote]). */
+    val cardTag: persona.core.domain.views.PersonaActionTag? = null,
 ) {
     /** What it says without its contexts: what the long-press menu copies, shares and quotes. */
     val plain: String get() = parts.mapNotNull {
@@ -75,7 +77,7 @@ internal fun messageModel(raw: String, from: String? = null, user: Boolean = fal
     // already strips the block from the written text, so only drop it from the rendered contexts.
     val (parsedContexts, written) = parseContexts(raw)
     val contexts = parsedContexts.filterNot {
-        it.isInterjectContext() || (user && EngineChanges.fromContext(it) != null)
+        it.isInterjectContext() || (user && EngineChanges.fromContext(it, collaborationRoles = true) != null)
     }
     // Only the exact tag the hub ends a card's answer with, only on the user's own message.
     val card = if (user) persona.core.domain.views.PersonaActionTag.split(written) else null
@@ -106,7 +108,7 @@ internal fun messageModel(raw: String, from: String? = null, user: Boolean = fal
     }
     val photos = images.distinct()
     val sent = attached.map { it.path }.toSet()
-    return MessageModel(parts, photos, files.distinct().filterNot { it in photos || it in sent }.take(6), contexts, fromCard = card != null, attached = attached)
+    return MessageModel(parts, photos, files.distinct().filterNot { it in photos || it in sent }.take(6), contexts, fromCard = card != null, attached = attached, cardTag = card?.second)
 }
 
 internal fun messageParts(text: String, from: String? = null): List<MessagePart> = messageModel(text, from).parts

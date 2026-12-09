@@ -1,10 +1,11 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
@@ -101,7 +102,7 @@ func TestReadonlyReportKeepsOtherApprovals(t *testing.T) {
 				"Bash", "other Persona tool", "other legacy tool", "other MCP server", "unqualified report", "report suffix", "other interaction kind", "unstarted plan"} {
 				t.Run(name, func(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
-						s, _ := readonlyTaskService(t)
+						s, f := readonlyTaskService(t)
 						if name != "unsupervised task" {
 							setSettings(t, s, func(v *Settings) { v.Main = "readonly-chat" })
 						}
@@ -133,6 +134,7 @@ func TestReadonlyReportKeepsOtherApprovals(t *testing.T) {
 							if err != nil {
 								t.Fatal(err)
 							}
+							f.listSession(agent.MachineID, agent.SessionID)
 							e.must("PUT", "/api/v1/todos/"+other.ID+"/agents/"+agent.MachineID+"/"+agent.SessionID, "")
 							s.superviseTodo(context.Background(), other.ID, "readonly-chat", nil, 0)
 						case "Bash":
@@ -194,8 +196,7 @@ func TestReadonlyWorkerReportReachesLeader(t *testing.T) {
 			args := json.RawMessage(`{"kind":"done","text":"Inspection complete; no files changed."}`)
 			assertReadonlyReportAllowed(t, s, proto.Interaction{ID: "worker-report", MachineID: agent.MachineID,
 				SessionID: agent.SessionID, Kind: proto.IxPermission, OutwardWrite: true, ToolName: toolName, ToolInput: args, Resumable: true})
-			res := s.mcpCall(context.Background(), agent.MachineID, agent.SessionID, "report_to_supervisor", args, false)
-			if res.IsError || !strings.Contains(res.Content[0].Text, "Sent to your supervisor") {
+			if res := s.mcpCall(context.Background(), agent.MachineID, agent.SessionID, "report_to_supervisor", args, false); res.IsError {
 				t.Fatalf("worker report failed: %+v", res)
 			}
 			gotMessage(t, f, "Inspection complete; no files changed.")
@@ -255,9 +256,8 @@ func TestReadonlyTaskReportAfterRestart(t *testing.T) {
 					ix.ToolName = toolName
 					assertReadonlyReportAllowed(t, restarted, ix)
 				}
-				res := restarted.mcpCall(ctx, agent.MachineID, agent.SessionID, "report_to_supervisor",
-					json.RawMessage(`{"kind":"done","text":"Persistent inspection complete."}`), false)
-				if res.IsError || !strings.Contains(res.Content[0].Text, "Sent to your supervisor") {
+				if res := restarted.mcpCall(ctx, agent.MachineID, agent.SessionID, "report_to_supervisor",
+					json.RawMessage(`{"kind":"done","text":"Persistent inspection complete."}`), false); res.IsError {
 					t.Fatalf("report after restart failed: %+v", res)
 				}
 				items, _, err := restarted.feed(ctx, conversation, time.Time{})

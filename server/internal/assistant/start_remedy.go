@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -144,23 +145,7 @@ func (s *Service) remedyOf(ctx context.Context, id string) (Todo, *TaskPlan, int
 	if !ok {
 		return Todo{}, nil, 0, db.ErrTodoNotFound
 	}
-	p, i, err := s.currentPlanAssignmentIn(ctx, todo, func(ctx context.Context) ([]*TaskPlan, error) {
-		store, ok := s.store().(interface {
-			StartedTaskPlansForTodo(context.Context, string) ([]db.TaskPlanRow, error)
-		})
-		if !ok {
-			return s.planExecutionHistory(ctx)
-		}
-		rows, err := store.StartedTaskPlansForTodo(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		plans := make([]*TaskPlan, 0, len(rows))
-		for _, row := range rows {
-			plans = append(plans, planFromRow(row))
-		}
-		return plans, nil
-	})
+	p, i, err := s.currentPlanAssignment(ctx, todo)
 	if err != nil {
 		return todo, nil, 0, err
 	}
@@ -330,7 +315,7 @@ func (s *Service) toolTaskRetry(ctx context.Context, self string, args json.RawM
 			if with.launcher == "" && with.model != "" {
 				return "", i18n.Err("assistant-tasks.retry_model_without_launcher")
 			}
-			if err := checkModelID(with.model); err != nil {
+			if err := models.CheckModelID(with.model); err != nil {
 				return "", err
 			}
 			q := s.pendingPlacementQueueEntry(ctx, p.ID, 1, 0, s.placementNow())
@@ -593,7 +578,11 @@ func (s *Service) remedyGoesTo(to string, list []superviseSignal) {
 // again fails for good; a failure the turn did not tell the user about gets the hub's notice.
 func (s *Service) remedyTurnEnded(ctx context.Context, id string) supervisionEnd {
 	end := s.endSupervisionTurn(ctx, id, time.Now(), false)
-	s.remedyFinishedStarts(ctx, end)
+	if s.endedSupervisionMatches(ctx, id, end) {
+		s.remedyFinishedStarts(ctx, end)
+	} else {
+		end.hold = supervisionHold{}
+	}
 	return end
 }
 

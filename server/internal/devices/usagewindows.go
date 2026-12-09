@@ -284,6 +284,15 @@ func (u *usageWindowsHub) refresh(ctx context.Context, sources []usageSource, no
 			if acct.Provider == "codex" && sample.SourceKey != "" {
 				acct.Origin = id + "/source/" + sample.SourceKey
 			}
+			reading := acct
+			if sample.SourceKey != "" {
+				reading.Origin = id + "/source/" + sample.SourceKey
+			}
+			deadline := acct.SampledAt.Add(usageHubStaleAfter)
+			if reading.StaleAt == nil || reading.StaleAt.After(deadline) {
+				reading.StaleAt = &deadline
+			}
+			acct.LocalReadings = []proto.UsageAccount{reading}
 			all = append(all, acct)
 		}
 	}
@@ -383,7 +392,7 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 		k := key{provider: provider, minutes: w.WindowMinutes, resets: w.ResetsAt.Unix()}
 		if provider == antigravityUsageProvider {
 			// Reconcile local and external Antigravity windows individually in the display response.
-			k.scope, k.local = antigravityQuotaScope(a, w), a.Local
+			k.scope, k.local = a.AntigravityQuotaScope(w), a.Local
 		}
 		return k
 	}
@@ -615,22 +624,32 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 		acct := proto.UsageAccount{Provider: newest.Provider, Name: newest.Name, Plan: newest.Plan, SampledAt: newest.SampledAt,
 			Problem: newest.Problem, CodexAccountKey: newest.CodexAccountKey, Balance: newest.Balance, ReadingSource: newest.ReadingSource}
 		// A gateway's name is one somebody gave the account; the machines only know "Codex Pro".
+		provider := canonicalUsageProvider(newest.Provider)
 		naming := -1
+		namedLocal := -1
 		for i, m := range members {
-			if len(m.Sources) > 0 && !m.Local {
+			if naming < 0 && len(m.Sources) > 0 && !m.Local {
 				naming = i
-				break
+			}
+			if namedLocal < 0 && m.Details != nil {
+				namedLocal = i
 			}
 		}
+		claudeDetails := naming < 0 && namedLocal >= 0 && provider == "claude"
 		if naming >= 0 {
 			acct.Name, acct.Plan = members[naming].Name, members[naming].Plan
+		} else if claudeDetails {
+			// A Claude persona_account sample owns its plan exclusively via Details.Plan; ignore any
+			// heuristic top-level Name/Plan from local samples (including legacy/restored nodes).
+			acct.Name, acct.Plan = "Claude", ""
+		} else if namedLocal >= 0 {
+			acct.Name, acct.Plan = members[namedLocal].Name, members[namedLocal].Plan
 		}
 		type slot struct {
 			minutes int
 			model   string
 		}
 		bySlot := map[slot]proto.UsageWindow{}
-		provider := canonicalUsageProvider(newest.Provider)
 		hasAccountKey := acct.CodexAccountKey != ""
 		if !hasAccountKey {
 			for _, m := range members {
@@ -650,7 +669,7 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 			if acct.Details == nil && m.Details != nil { // the newest sample whose collector named the account
 				acct.Details = m.Details
 			}
-			if acct.Plan == "" && m.Plan != "" { // the newest sample that knows the plan names the account
+			if !claudeDetails && acct.Plan == "" && m.Plan != "" && (namedLocal < 0 || (len(m.Sources) > 0 && !m.Local) || (m.Details != nil && provider != "claude")) { // the newest sample that knows the plan names the account
 				acct.Plan = m.Plan
 				if naming < 0 && (provider != antigravityUsageProvider || antigravityAccountIdentity(acct) == "") {
 					acct.Name = m.Name
@@ -659,6 +678,7 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 			if naming < 0 && antigravityAccountIdentity(acct) == "" && antigravityAccountIdentity(m) != "" {
 				acct.Name = m.Name
 			}
+			acct.LocalReadings = append(acct.LocalReadings, m.LocalReadings...)
 			acct.Local = acct.Local || m.Local
 			sources = append(sources, m.Sources...)
 			machines = append(machines, m.Machines...)
@@ -990,6 +1010,7 @@ func mergeLocalIntoPassed(out, passed []proto.UsageAccount, now time.Time) []pro
 		machineIDs := slices.Clone(p.MachineIDs)
 		for _, li := range matchedLocals {
 			consumed[li] = true
+			p.LocalReadings = append(p.LocalReadings, out[li].LocalReadings...)
 			machines = append(machines, out[li].Machines...)
 			machineIDs = append(machineIDs, out[li].MachineIDs...)
 		}
@@ -1115,7 +1136,7 @@ func usageWindowModelKey(provider, model string) string {
 		return ""
 	}
 	if provider == antigravityUsageProvider {
-		return antigravityModelScope(model)
+		return proto.AntigravityModelScope(model)
 	}
 	return strings.ToLower(model)
 }
@@ -1152,7 +1173,7 @@ func buildModelOnlyInfo(index int, provider string, a proto.UsageAccount) (model
 		}
 		scope := usageWindowModelKey(provider, w.Model)
 		if provider == antigravityUsageProvider {
-			scope = antigravityQuotaScope(a, w)
+			scope = a.AntigravityQuotaScope(w)
 		}
 		slot := modelOnlySlot{scope: scope, minutes: w.WindowMinutes}
 		ts := w.ResetsAt.Unix()
@@ -1537,7 +1558,12 @@ func usageAccountDetails(accounts []proto.UsageAccount) []proto.UsageAccount {
 	out := slices.Clone(accounts)
 	for i := range out {
 		if d := out[i].Details; d != nil {
-			out[i].Name, out[i].Plan = cmp.Or(d.Email, out[i].Name), cmp.Or(d.Plan, out[i].Plan)
+			out[i].Name = cmp.Or(d.Email, out[i].Name)
+			if canonicalUsageProvider(out[i].Provider) == "claude" && len(out[i].Sources) == 0 {
+				out[i].Plan = d.Plan
+			} else {
+				out[i].Plan = cmp.Or(d.Plan, out[i].Plan)
+			}
 		}
 	}
 	return out

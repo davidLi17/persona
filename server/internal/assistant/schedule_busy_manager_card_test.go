@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_schedule
+
 package assistant
 
 import (
@@ -6,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -22,7 +25,7 @@ type managerCardRun struct {
 	s       *Service
 	f       *fakeHub
 	d       *fleetDevs
-	task    Task
+	task    schedule.Task
 	stopped proto.Session // the relay turn's stop
 }
 
@@ -44,17 +47,17 @@ func newManagerCardRun(t *testing.T) *managerCardRun {
 	if err := x.callQuiet(t, "Nothing new."); err != nil {
 		t.Fatal(err)
 	}
-	x.end(x.done, quietUse("q1", scheduleRunQuietTool), quietResult("q1", false), quietReply("Nothing new."))
+	x.end(x.done, quietUse("q1", schedule.ScheduleRunQuietTool), quietResult("q1", false), quietReply("Nothing new."))
 	d.setSessions("server", []proto.Session{x.done})
-	run := ScheduleRun{Kind: "routine", RefID: x.task.ID, Title: x.task.Title, At: time.Now(), Status: runOK, MachineID: "server", SessionID: sid}
-	run.ID = s.recordRun(run)
-	call, ok := s.quietRunTurn(t.Context(), "server", x.done)
+	run := schedule.ScheduleRun{Kind: "routine", RefID: x.task.ID, Title: x.task.Title, At: time.Now(), Status: schedule.RunOK, MachineID: "server", SessionID: sid}
+	run.ID = s.schedule().RecordRun(run)
+	call, ok := s.schedule().QuietRunTurn(t.Context(), "server", x.done)
 	if !ok {
 		t.Fatal("quiet receipt missing")
 	}
-	s.recordQuietRun(run, call, "server", x.done)
-	s.endRound("server", sid, x.task.ID) // its watcher saw the turn end
-	if got := runByID(t, s, run.ID); !got.Quiet || got.Status != runOK {
+	s.schedule().RecordQuietRun(run, call, "server", x.done)
+	s.schedule().EndRound("server", sid, x.task.ID) // its watcher saw the turn end
+	if got := runByID(t, s, run.ID); !got.Quiet || got.Status != schedule.RunOK {
 		t.Fatalf("the round did not end quietly: %+v", got)
 	}
 
@@ -111,11 +114,14 @@ func (r *managerCardRun) workState() proto.WorkState {
 		At: time.Now().UTC(), Line: "Waiting for your reply in the conversation", Questions: []proto.Question{{Question: relayStatement}}}
 }
 
-// publish sends the snapshot and waits for card id among the fleet's pending cards (askOnPhone registers it).
+// publish sends the snapshot and waits for card id among the fleet's pending cards (askOnPhone registers it) with its
+// announcement done, then for what the session lists started (#25290). The announcement routes the card to the main
+// conversation, and that route and the lists publish snapshots that would replace one the test takes after this.
 func (r *managerCardRun) publish(t *testing.T, id string) {
 	t.Helper()
 	r.s.publish(t.Context())
-	waitFor(t, "the manager's card among the pending cards", func() bool { _, ok := r.s.pendingIx(id); return ok })
+	waitFor(t, "the manager's card among the pending cards", func() bool { return cardAwaited(r.s, id) })
+	settleOriginsBackfill(t, r.s)
 }
 
 // show has the node list the conversation as row.
@@ -195,7 +201,7 @@ func TestScheduledRoundStillSkipsAConversationThatWaits(t *testing.T) {
 			defer cancel()
 			c.wait(ctx, t, r)
 			sends := r.f.sent()
-			if _, err := runNow(t, r.s, r.task.ID); !errors.Is(err, errTaskBusy) {
+			if _, err := runNow(t, r.s, r.task.ID); !errors.Is(err, schedule.ErrTaskBusy) {
 				t.Fatalf("err = %v, want the round skipped as busy", err)
 			}
 			if r.f.sent() != sends {
@@ -217,7 +223,7 @@ func TestSessionBusyLeavesOutOnlyManagerCards(t *testing.T) {
 			if row := listed(t, r.s, "server", sid); row.State != proto.StateNeedsYou || row.PendingInteractions != 1 {
 				t.Fatalf("the card leaves the conversation needs_you with one card: %+v", row)
 			}
-			if r.s.sessionBusy(t.Context(), "server", sid) {
+			if r.s.schedule().SessionBusy(t.Context(), "server", sid) {
 				t.Fatal("busy for the manager's card alone")
 			}
 			// The owner's message waits for its receipt; the snapshot carries the cards on as they are.
@@ -227,7 +233,7 @@ func TestSessionBusyLeavesOutOnlyManagerCards(t *testing.T) {
 			if row := listed(t, r.s, "server", sid); row.State != proto.StateNeedsYou || row.PendingInteractions != 1 {
 				t.Fatalf("still needs_you with the card: %+v", row)
 			}
-			if !r.s.sessionBusy(t.Context(), "server", sid) {
+			if !r.s.schedule().SessionBusy(t.Context(), "server", sid) {
 				t.Fatal("not busy while the owner's message has not gone in")
 			}
 		})
@@ -239,7 +245,7 @@ func TestSessionBusyLeavesOutOnlyManagerCards(t *testing.T) {
 // (its state draft closed, schedule_run_quiet refused). The conversation's own question still ends the watch at once.
 func TestTurnWatchGoesOnPastManagerCards(t *testing.T) {
 	r := newManagerCardRun(t)
-	r.s.turnPoll = 10 * time.Millisecond
+	r.s.schedule().SetTurnPoll(10 * time.Millisecond)
 	sid := r.stopped.SessionID
 	r.openManagerCard(t, sessionReviewTool)
 	working := r.stopped
@@ -248,7 +254,7 @@ func TestTurnWatchGoesOnPastManagerCards(t *testing.T) {
 	type watched struct{ ended, ran bool }
 	out := make(chan watched, 1)
 	go func() {
-		ended, ran := r.s.waitTurnEnd(t.Context(), "server", sid)
+		ended, ran := r.s.schedule().WaitTurnEnd(t.Context(), "server", sid)
 		out <- watched{ended, ran}
 	}()
 	select {
@@ -284,7 +290,7 @@ func TestTurnWatchGoesOnPastManagerCards(t *testing.T) {
 	r.show(working)
 	wctx, wcancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer wcancel()
-	if ended, _ := r.s.waitTurnEnd(wctx, "server", sid); !ended {
+	if ended, _ := r.s.schedule().WaitTurnEnd(wctx, "server", sid); !ended {
 		t.Fatal("the conversation's own question did not end the watch")
 	}
 }

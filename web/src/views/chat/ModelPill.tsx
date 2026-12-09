@@ -11,8 +11,8 @@
 // words as a label, except Codex: its panel explains why. A Persona chat (and the new-chat page) has `AssistantModelPill`
 // (#5033): the same pill over what the assistant's computer can run Persona chats on, its panel saying whether the chat
 // follows the default.
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { t } from "../../i18n";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { catalogSnapshot, subscribeCatalogs, t } from "../../i18n";
 import { agentName } from "../../lib/agent-kind";
 import { onModelPicker, requestModelPicker, sessionLauncher } from "../../lib/model-switch";
 import { effortVariantBase, withoutEffortQualifier } from "../../lib/launcher-models";
@@ -23,6 +23,7 @@ import { launcherTitle } from "../../lib/provider-names";
 import { executionMachineId } from "../../lib/mesh";
 import { ASSISTANT_MODEL_PICK_FEATURE, ASSISTANT_START_SERVICE_TIER_FEATURE, assistantModelHost, assistantPickKey, assistantPillView, assistantSetup, canonicalLauncher, findAssistantLauncher, type AssistantChat } from "../../lib/assistant-models";
 import { isExecutionProviderId } from "../../lib/execution-id";
+import { whenFirstMessages } from "../../lib/first-screen-gate";
 import {
   agentCatalogScope, assistantCatalogScope, assistantLaunchers, machineLauncherList, modelList, pendingView, pillView, readAgentLauncherNames, readAssistantLaunchers, readForPanel, readModels, readMainDefault, mainDefault, readSuperviseDefault, sessionModelHost, useRevisionReread, sessionSwitches, superviseDefault, useModelLists, currentModelRow, type PillSetup,
 } from "../../lib/session-models";
@@ -44,8 +45,14 @@ const SessionModelPanel = lazyOverlay(() => import("./SessionModelPanel").then((
 
 function pillDisplayName({ model, effort, engine }: PillSetup): string | undefined {
   if (!model || !effort) return model;
-  // Before the catalog arrives, Antigravity can report only the variant ID and its effort.
-  return (engine === "agy" && effortVariantBase(model, effort)) || withoutEffortQualifier(model);
+  // Before the catalog arrives, Antigravity can report only the variant ID and its effort: by its id
+  // ("gemini-3-pro-high") or by its name for people ("Gemini 3 Pro High", #26534), the effort is said once.
+  if (engine === "agy") {
+    const named = model.toLowerCase().endsWith(` ${effort.toLowerCase()}`) ? model.slice(0, -effort.length - 1) : undefined;
+    const base = effortVariantBase(model, effort) || named;
+    if (base) return base;
+  }
+  return withoutEffortQualifier(model);
 }
 
 // the composer card's widths (Composer.tsx `@container/composer`): narrow < 600, dense < 520, ultra < 420
@@ -100,6 +107,8 @@ export function ModelPill({
   workflow?: { label?: string; title?: string };
   buttonRef?: Ref<HTMLButtonElement>;
 }) {
+  // Late early/rest catalogs merge without a store revision; redraw read-time labels when they arrive.
+  useSyncExternalStore(subscribeCatalogs, catalogSnapshot, catalogSnapshot);
   const shown = pending ?? current;
   const launcher = shown.launcherName;
   const speedLabel = pillSpeedLabel(shown.speed);
@@ -338,27 +347,47 @@ export const AssistantModelPill = memo(function AssistantModelPill({ session, ma
   usePickedModel(key);
   usePickedEffort(key);
   const tier = usePickedServiceTier();
-  const { info } = assistantLaunchers(mid);
-  // the computer's default and what can run a Persona chat: once for the pill, again behind it on each opening
+  const { info, read: renderedRead } = assistantLaunchers(mid);
+  // Read the defaults and launchers once the request can name the effective manager.
   useEffect(() => {
-    if (!mid) return;
-    void readAssistantLaunchers(mid);
-    if (isMain) void readMainDefault(mid, { again: true });
-    if (supervisor) void readSuperviseDefault(mid);
+    if (!mid || !scope) return;
+    return whenFirstMessages(() => {
+      void readAssistantLaunchers(mid);
+      if (isMain) void readMainDefault(mid);
+      if (supervisor) void readSuperviseDefault(mid);
+    });
   }, [mid, scope, supervisor, isMain]);
+  // A queued revision may outlive the catalog target it was rendered with.
+  const rereadTarget = useRef({ mid, scope, isMain, supervisor });
+  useLayoutEffect(() => {
+    rereadTarget.current = { mid, scope, isMain, supervisor };
+  }, [mid, scope, isMain, supervisor]);
   // A long-open page must still show the effective Main chat model after a hub-side change (#6542): a push that moves
   // this conversation's revision re-reads the picker, so the pill can't keep an old model the hub no longer resolves.
   // Once per turn: the revision moves with every write while the turn streams (useRevisionReread).
-  useRevisionReread(session, Boolean(mid), () => {
-    if (!mid) return;
-    void readAssistantLaunchers(mid, { again: true });
-    if (isMain) void readMainDefault(mid, { again: true });
-    if (supervisor) void readSuperviseDefault(mid, { again: true });
+  useRevisionReread(session, Boolean(mid && scope), () => {
+    let active = true;
+    const cancel = whenFirstMessages(() => {
+      const { mid, scope, isMain, supervisor } = rereadTarget.current;
+      if (!mid || !scope || scope !== assistantCatalogScope()) return;
+      const read = readAssistantLaunchers(mid, { again: true });
+      if (isMain) void readMainDefault(mid, { again: true });
+      if (supervisor) void readSuperviseDefault(mid, { again: true });
+      // If this revision joined an older read, refresh after it settles. The gated initial read already covers it.
+      if (isMain && read === renderedRead) {
+        void read.then(() => {
+          if (active && scope === assistantCatalogScope()) void readAssistantLaunchers(mid, { again: true });
+        });
+      }
+    });
+    return () => {
+      cancel();
+      active = false;
+    };
   });
-  // a pick of this page's that the list no longer offers (gone, or it can't run the assistant) goes back to the default,
-  // its model and effort with it: on the new-conversation page they would otherwise go with the start
+  // Older hubs keep existing-chat picks on the page. New drafts retain their explicit pick and check it at send time.
   useEffect(() => {
-    if (!picked || (session && kept) || launcherOffered(info?.launchers ?? null, picked)) return;
+    if (!session || !picked || kept || launcherOffered(info?.launchers ?? null, picked)) return;
     dropPick(key);
     toast(t("chat-modelpill.pick_dropped", { launcher: picked }), "info");
   }, [key, picked, info, session, kept]);
@@ -380,7 +409,10 @@ export const AssistantModelPill = memo(function AssistantModelPill({ session, ma
     if (!startSpeedTier(currentModelRow(list.models, setup.model), speedId(tier))) pickServiceTier(undefined);
   }, [key, mid, session, catalogLauncher, realCatalogLauncher, modelHost, setup.model, tier, startServiceTier, version]);
   useEffect(() => {
-    if (mid && realCatalogLauncher) void readModels(mid, catalogLauncher, { purpose: "assistant", first: true, host: modelHost });
+    if (!mid || !scope || !realCatalogLauncher) return;
+    return whenFirstMessages(() => {
+      void readModels(mid, catalogLauncher, { purpose: "assistant", first: true, host: modelHost });
+    });
   }, [mid, scope, catalogLauncher, realCatalogLauncher, modelHost]);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -392,7 +424,7 @@ export const AssistantModelPill = memo(function AssistantModelPill({ session, ma
   const shown = Boolean(anchor) && Boolean(mid);
   // every list again behind the one shown, once per opening
   useEffect(() => {
-    if (!shown) return;
+    if (!shown || !scope) return;
     if (realCatalogLauncher) void readModels(mid, catalogLauncher, { purpose: "assistant", again: true, first: true, host: modelHost });
     if (isMain) void readMainDefault(mid, { again: true });
     if (supervisor) void readSuperviseDefault(mid, { again: true });

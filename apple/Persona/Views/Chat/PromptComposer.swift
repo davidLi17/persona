@@ -12,6 +12,7 @@ import PersonaWire
 /// bar where its own would be; the Mac keeps the bar's.
 /// The callers keep their own state: the chat's drafts, SendSafety and uploads stay in `Composer`.
 struct PromptComposer: View {
+    @Environment(AppModel.self) private var model
     var placeholder: String
     @Binding var text: String
     @Binding var selection: TextSelection?
@@ -22,6 +23,7 @@ struct PromptComposer: View {
     /// Set while the agent works.
     var stop: (() -> Void)?
     var attach: [PromptSource]
+    var offersRoles = false
     /// Built when the @ menu opens (it reads the chat), not on every keystroke.
     var mentions: () -> [PromptSource] = { [] }
     var commands: [PromptCommand] = []
@@ -42,10 +44,13 @@ struct PromptComposer: View {
     /// The new assistant's one-shot control request; other prompt composers leave both of these nil.
     var dictationRequest: DictationRequest? = nil
     var takeDictation: ((DictationRequest) -> Bool)? = nil
+    /// Attaches an image pasted from the inline clipboard placeholder prompt.
+    var pasteImage: ((UIImage) -> Void)? = nil
     var send: () -> Void
 
     @State private var bar = PromptBarModel(selectedModelID: "")
     @State private var mentionRows: [PromptSource] = []
+    @State private var roleRows: [PromptSource] = []
     @State private var dictation = Dictation()
 
     /// `PromptBar`'s control side, and how far its controls sit in from its edges (its composer's padding): where it
@@ -56,6 +61,15 @@ struct PromptComposer: View {
     /// The bar would show its stop: the agent works and there is nothing to send. Ours stands in send's place.
     private var stopping: Bool {
         stop != nil && !hasAttachments && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var mentionQuery: String? {
+        guard bar.token?.kind == .mention else { return nil }
+        return bar.token?.query
+    }
+
+    private var roles: [String: ModelRole] {
+        offersRoles && mentionQuery != nil ? model.modelRoles.catalog?.roles ?? [:] : [:]
     }
 
     var body: some View {
@@ -87,17 +101,32 @@ struct PromptComposer: View {
                     .padding(.horizontal, Theme.Space.m)
                     .padding(.top, Theme.Space.m)
             }
-            PromptBar(model: bar, sources: mentionRows, commands: commands, models: models, placeholder: placeholder,
-                      options: o, onSend: { _ in if !disabled { stopDictation(); commitTyped(); send() } })
-                #if os(iOS)
-                // Return Key Sends (#8178): as the bar's send, which empties the draft after; not while its @ or / list is up.
-                .returnSends(text: $text, canSend: !disabled && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasAttachments),
-                             paused: bar.token != nil || bar.isSourceMenuOpen || bar.isModelMenuOpen) {
-                    stopDictation(); commitTyped(); send(); text = ""
-                }
-                #endif
-                .mask { SendCutout(cut: stopping, control: Self.control, inset: Self.barInset).fill(style: FillStyle(eoFill: true)) }
-                .overlay(alignment: .bottomTrailing) { sharedButtons }
+            PromptComposerPasteHost(
+                placeholder: placeholder,
+                focused: focused.wrappedValue && text.isEmpty && !bar.isListening,
+                pasteText: { pasted in
+                    text = text.isEmpty ? pasted : text + pasted
+                    selection = TextSelection(insertionPoint: text.endIndex)
+                    focused.wrappedValue = true
+                },
+                pasteImage: pasteImage
+            ) { effectivePlaceholder in
+                PromptBar(model: bar, sources: (offersRoles ? roleRows : []) + mentionRows, commands: commands, models: models, placeholder: effectivePlaceholder,
+                          options: o, onSend: { _ in if !disabled { stopDictation(); commitTyped(); send() } })
+                    #if os(iOS)
+                    // Return Key Sends (#8178): as the bar's send, which empties the draft after; not while its @ or / list is up.
+                    .returnSends(text: $text, canSend: !disabled && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasAttachments),
+                                 paused: bar.token != nil || bar.isSourceMenuOpen || bar.isModelMenuOpen) {
+                        stopDictation()
+                        commitTyped()
+                        send()
+                        selection = nil
+                        text = ""
+                    }
+                    #endif
+                    .mask { SendCutout(cut: stopping, control: Self.control, inset: Self.barInset).fill(style: FillStyle(eoFill: true)) }
+                    .overlay(alignment: .bottomTrailing) { sharedButtons }
+            }
         }
             // The glass goes behind the bar, not around it: on iOS 27 a view with a glass effect takes no taps outside
             // its shape, and the bar's menus hang above it (#1005).
@@ -111,6 +140,12 @@ struct PromptComposer: View {
                 pickModel(id)
             }
             .onChange(of: bar.token?.kind == .mention) { _, open in if open { mentionRows = mentions() } }
+            .onChange(of: mentionQuery) { _, _ in rebuildRoles() }
+            .onChange(of: roles) { _, _ in rebuildRoles() }
+            .task(id: offersRoles && mentionQuery != nil ? AssistantSettingsRequestScope(model) : nil) {
+                guard offersRoles, mentionQuery != nil else { return }
+                await model.modelRoles.load()
+            }
             .onChange(of: dictation.isListening) { _, on in bar.isListening = on }
             .onDisappear { stopDictation() }
             #if os(iOS)
@@ -123,6 +158,15 @@ struct PromptComposer: View {
             #if DEBUG
             .task { await debugMenu() }
             #endif
+    }
+
+    private func rebuildRoles() {
+        guard let mentionQuery else { roleRows = []; return }
+        roleRows = MentionRows.roles(roles, query: mentionQuery).compactMap { row in
+            guard case .role(let handle) = row.kind else { return nil }
+            return PromptSource(id: row.id, name: row.name, detail: row.detail, icon: .symbol(Theme.Icon.mention),
+                                insert: "@\(handle) ")
+        }
     }
 
     /// The shell composer's mic and stop, where the bar draws its send: the stop's circle in send's corner (the same gap
@@ -618,6 +662,39 @@ final class Dictation {
         recognizer.recognitionTask(with: request) { result, error in
             report(result?.bestTranscription.formattedString, error != nil || result?.isFinal == true)
         }
+    }
+}
+
+/// Isolates `PasteboardImages` observation from `PromptComposer.body` (P5): hides `PromptBar`'s placeholder and draws
+/// `ComposerPastePlaceholder` across its input row (placeholder leading, compact paste capsule trailing) only while
+/// focused, empty, and holding unconsumed clipboard content.
+private struct PromptComposerPasteHost<Content: View>: View {
+    var placeholder: String
+    var focused: Bool
+    var pasteText: (String) -> Void
+    var pasteImage: ((UIImage) -> Void)?
+    @ViewBuilder var content: (String) -> Content
+    @State private var board = PasteboardImages.shared
+
+    private var offersPaste: Bool {
+        ComposerPastePlaceholder.activeOffer(focused: focused, offer: board.offer, supportsImage: pasteImage != nil) != nil
+    }
+
+    var body: some View {
+        content(offersPaste ? "" : placeholder)
+            .overlay(alignment: .top) {
+                if offersPaste {
+                    ComposerPastePlaceholder(
+                        placeholder: placeholder,
+                        focused: true,
+                        pasteText: pasteText,
+                        pasteImage: pasteImage
+                    )
+                    .scaledFrame(minHeight: Theme.Size.wellM)
+                    .padding(.horizontal, Theme.Space.m)
+                    .padding(.top, Theme.Space.sm)
+                }
+            }
     }
 }
 

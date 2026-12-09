@@ -14,7 +14,7 @@ import { STATE_LABEL, stateName } from "../../lib/state-labels";
 import type { AgentState } from "../../lib/types";
 import type { FilterCounts } from "../../lib/agent-filter";
 import { cx, Menu, sidebarFoldMotion, useMenu, useNow, type MenuItem } from "../../ui/atoms";
-import { ListError } from "../../ui/ListError";
+import { ListError, ListLoading } from "../../ui/ListError";
 import { Icon } from "../../ui/icons";
 import { SegmentedTrack } from "../../ui/Segmented";
 import { StatusMark } from "../../ui/StatusMark";
@@ -67,6 +67,12 @@ export interface PagedSessionListProps<T> {
   needsYou?: (row: T) => boolean;
   /** The open row: the Earlier group opens by itself while it holds that row. */
   isOpen?: (row: T) => boolean;
+  /** Known session data for the target row so its group can be resolved immediately before paginated rows finish loading. */
+  openSession?: T;
+  /** True while an explicit locate request is waiting for the target row to render in this list. */
+  locating?: boolean;
+  /** Called once this list has confirmed the target row is absent after loading (e.g. excluded by active filters). */
+  onLocateMiss?: () => void;
   /** The identity of the row a row is drawn under (#5935, `parent_agent_id`): given, a row whose parent is loaded comes
    *  under it a level in, each group where its most recent member was (lib/side-sessions.ts). Rows and counts stay the
    *  server's; only the order of the loaded rows changes. */
@@ -78,13 +84,13 @@ export interface PagedSessionListProps<T> {
    *  complete list does, with no value pill or search field of its own. A search lists its matches flat. `label` names
    *  the dimension. */
   grouping?: PagedGrouping<T>;
-  /** The words a failed read of the list's rows or groups is said in, given its reason (the reason alone by default): the
-   *  sidebar's says it could not read the Agents list, as its complete list does. */
-  failureText?: (reason: string) => string;
   /** The hub's counts of this list's scope as the page shows them, given rows read in that scope: the sidebar's leaves
    *  out of Unread an agent seen on this page that those rows, and so the counts read with them, still have Unread
    *  (lib/seen-outbox.ts heldCounts). The chips' numbers and By state's sections follow it. */
   holdCounts?: (counts: ListCounts, rows: readonly T[]) => ListCounts;
+  /** Hears every page of rows the list and its open sections read: the runtime lists tell the page which space is a
+   *  computer's home space from them (lib/space-name.ts noteHomeRows), so By space names its group My terminals. */
+  noteRows?: (rows: readonly T[]) => void;
 }
 
 export interface PagedGrouping<T> {
@@ -129,8 +135,6 @@ const browseBy = (stored: string | null, personal: boolean): GroupDimension | ""
 /** A counts query in a stable key order, so the same scope reached through different filters compares equal. */
 const countsQuery = (filters: ListFilters) => filterQuery(filters);
 
-const sameText = (reason: string) => reason;
-
 export function scrollParent(el: HTMLElement | null): HTMLElement | null {
   for (let p = el?.parentElement; p; p = p.parentElement) {
     if (/auto|scroll/.test(getComputedStyle(p).overflowY)) return p;
@@ -138,7 +142,7 @@ export function scrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-export function PagedSessionList<T>({ root, path, identity, compare, removeIdentity, event, renderRow, personal = false, label, accountMark, providerOptions = [], machineOrder, catalog = false, justFinished = false, placeOf, activeAt, needsYou, isOpen, parentOf, excludeIdentities, grouping, failureText = sameText, holdCounts }: PagedSessionListProps<T>) {
+export function PagedSessionList<T>({ root, path, identity, compare, removeIdentity, event, renderRow, personal = false, label, accountMark, providerOptions = [], machineOrder, catalog = false, justFinished = false, placeOf, activeAt, needsYou, isOpen, openSession, locating = false, onLocateMiss, parentOf, excludeIdentities, grouping, holdCounts, noteRows }: PagedSessionListProps<T>) {
   const [query, setQuery] = useState("");
   const [typed, setTyped] = useState("");
   // the sidebar's groupings take ⌘K's words (#6589); every other list its own field's, once typing pauses
@@ -191,15 +195,18 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   const countsPath = rootsMode ? `${queryPath}roots=1&${crossMachineMode ? "cross_machine_hierarchy=1&" : ""}` : queryPath;
   const rowOrder = grouping?.rowOrder;
   const presentation = useMemo(() => rowOrder ? { ...rowOrder, parentOf } : undefined, [rowOrder, parentOf]);
-  const list = useMemo(() => filtered ? new SessionList<T>(path, identity, compare, undefined, removeIdentity, { summary: summaryMode, roots: rootsMode, crossMachineHierarchy: crossMachineMode, pageCounts: () => root.usesPageCounts(), presentation }) : root,
-    [filtered, path, identity, compare, removeIdentity, summaryMode, rootsMode, crossMachineMode, root, filters, presentation]);
-  // The root is shared with the hub's counts and invalidation. Apply the same retention as a filtered list instead of
-  // letting an activity-only transport prefix displace a flat list's shown rows (#11801).
-  // The sidebar's list also lets go of it when the activity order is chosen (Settings › Agents), which has none.
+  const presentationRef = useRef(presentation);
+  presentationRef.current = presentation;
+  const list = useMemo(() => filtered ? new SessionList<T>(path, identity, compare, undefined, removeIdentity, { summary: summaryMode, roots: rootsMode, crossMachineHierarchy: crossMachineMode, pageCounts: () => root.usesPageCounts(), presentation: presentationRef.current }) : root,
+    [filtered, path, identity, compare, removeIdentity, summaryMode, rootsMode, crossMachineMode, root, filters]);
+  // The root is shared with the hub's counts and invalidation. Apply presentation updates in place on whichever list is
+  // active (root or filtered) so comparator refreshes re-sort in memory without refetching (#11801).
   const sidebarList = Boolean(grouping);
-  useLayoutEffect(() => { if (presentation || sidebarList) root.setPresentation(presentation); }, [root, presentation, sidebarList]);
+  useLayoutEffect(() => { if (presentation || sidebarList) list.setPresentation(presentation); }, [list, presentation, sidebarList]);
   const page = useSyncExternalStore(list.subscribe, list.getSnapshot, list.getSnapshot);
   const rootPage = useSyncExternalStore(root.subscribe, root.getSnapshot, root.getSnapshot);
+  useEffect(() => { if (rootPage.rows.length) noteRows?.(rootPage.rows); }, [rootPage.rows, noteRows]);
+  useEffect(() => { if (page.rows.length) noteRows?.(page.rows); }, [page.rows, noteRows]);
   const scopeQuery = useMemo(() => {
     const scope = { ...filters };
     for (const key of CHIP_KEYS) delete scope[key];
@@ -532,9 +539,9 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   };
   const chooseGroup = (key: string) => setPicked(key ? groups.find((g) => g.key === key) ?? null : null);
   // an open section reads the collection as the list above it does
-  const source: GroupedSource<T> = useMemo(() => ({ path, identity, compare, removeIdentity, event, summary: summaryMode, roots: rootsMode, crossMachineHierarchy: crossMachineMode, parentOf, rowOrder, excludeIdentities, hold: Boolean(grouping?.hold) && Boolean(grouping?.byUpdate) }),
-    [path, identity, compare, removeIdentity, event, summaryMode, rootsMode, crossMachineMode, parentOf, rowOrder, excludeIdentities, grouping?.hold, grouping?.byUpdate]);
-  const openRow = sections && isOpen && placeOf ? rootPage.rows.find(isOpen) : undefined;
+  const source: GroupedSource<T> = useMemo(() => ({ path, identity, compare, removeIdentity, event, summary: summaryMode, roots: rootsMode, crossMachineHierarchy: crossMachineMode, parentOf, rowOrder, excludeIdentities, hold: Boolean(grouping?.hold) && Boolean(grouping?.byUpdate), noteRows }),
+    [path, identity, compare, removeIdentity, event, summaryMode, rootsMode, crossMachineMode, parentOf, rowOrder, excludeIdentities, grouping?.hold, grouping?.byUpdate, noteRows]);
+  const openRow = sections && isOpen && placeOf ? (rootPage.rows.find(isOpen) ?? openSession) : undefined;
   const autoMore = useRef(0);
   useEffect(() => {
     // Load to the open row's group, stopping on a repeated page (#7327).
@@ -546,9 +553,45 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
     void root.more().catch(() => {});
   }, [sections, isOpen, placeOf, openRow, root, rootPage]);
   const openPlace = useMemo(() => openRow && placeOf ? placeOf(openRow) : undefined, [openRow, placeOf]);
+  // If an explicit locate is running on grouped sections and groups have loaded, report a miss when no group holds openPlace.
+  useEffect(() => {
+    if (!locating || !sections || !displayGroups || grouped.error) return;
+    if (!openPlace) {
+      if (rootPage.loaded && !rootPage.loading && !rootPage.hasMore) onLocateMiss?.();
+      return;
+    }
+    if (!displayGroups.some((g) => holdsPlace(g, dimension as GroupDimension, openPlace))) {
+      onLocateMiss?.();
+    }
+  }, [locating, sections, displayGroups, grouped.error, openPlace, dimension, rootPage.loaded, rootPage.loading, rootPage.hasMore, onLocateMiss]);
+  // In the flat virtualized view (e.g. active search query), scroll the virtual list to the target row so it mounts,
+  // or report a miss once all pages are loaded without matching it.
+  const flatAutoMore = useRef(0);
+  useEffect(() => {
+    if (!locating || sections || !isOpen) return;
+    const idx = presentedRows.findIndex(isOpen);
+    if (idx >= 0) {
+      const vIdx = earlier && idx >= earlier.recent ? idx + 1 : idx;
+      if (vIdx >= 0 && vIdx < itemCount) virtual.scrollToIndex(vIdx, { align: "center" });
+      return;
+    }
+    if (!page.loaded || page.loading || page.loadingMore || page.error) return;
+    if (page.hasMore) {
+      const n = page.rows.length;
+      if (flatAutoMore.current > n) flatAutoMore.current = 0;
+      if (flatAutoMore.current === n) {
+        onLocateMiss?.();
+        return;
+      }
+      flatAutoMore.current = n;
+      void list.more().catch(() => {});
+      return;
+    }
+    onLocateMiss?.();
+  }, [locating, sections, isOpen, presentedRows, earlier, itemCount, virtual, page.loaded, page.loading, page.loadingMore, page.error, page.hasMore, page.rows.length, list, onLocateMiss]);
   const shownTotal = sections ? grouped.total : visiblePageTotal;
   const states = personal ? ["unread", "idle"] : ["needs_you", "working", "unread", "idle", "offline", "unknown"];
-  const loadingLine = <p role="status" className="px-2 py-2 text-xs text-ink-3">{t("sidebar.loading")}</p>;
+  const loadingLine = <ListLoading />;
   const searchField = <SearchField value={query} onChange={setQuery} placeholder={t("paged-agents.search")} />;
   const stateChips = (
     <div role="radiogroup" aria-label={t("sidebar.quick_filters")} className="flex flex-wrap gap-0.5">
@@ -613,10 +656,10 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
       {sections && <>
         {displayGroups && displayGroups.length > 0 && <Suspense fallback={loadingLine}>
           <GroupedSessions groups={displayGroups} dimension={dimension as GroupDimension} kind={personal ? "personal" : "runtime"} scope={groupScope} source={source}
-            renderRow={renderRow} groupName={groupName} groupLead={groupLead} groupTip={groupTip} machineName={machineName} open={openPlace} foldScope={grouping?.foldScope} heldSeen={heldSeen} placeOf={placeOf} justFinished={justFinished} chipless={chipless} byComputer={byComputer} machineOrder={machineOrder} />
+            renderRow={renderRow} groupName={groupName} groupLead={groupLead} groupTip={groupTip} machineName={machineName} open={openPlace} isOpen={isOpen} locating={locating} onLocateMiss={onLocateMiss} foldScope={grouping?.foldScope} heldSeen={heldSeen} placeOf={placeOf} justFinished={justFinished} chipless={chipless} byComputer={byComputer} machineOrder={machineOrder} />
         </Suspense>}
         {!displayGroups && !grouped.error && loadingLine}
-        {grouped.error && <ListError text={failureText(grouped.error)} onRetry={grouped.retry} />}
+        {grouped.error && <ListError text={t("sidebar.agents_read_failed")} original={grouped.error} onRetry={grouped.retry} />}
         {displayGroups && !displayGroups.length && !grouped.error && <p className="px-2 py-2 text-xs text-ink-3">{t("sidebar.no_match")}</p>}
       </>}
       {!sections && <><div ref={container} data-virtual-sessions className="relative" style={{ height: totalSize }}>
@@ -632,7 +675,7 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
       </div>
       {/* a background refresh moves nothing: only a first read or a page someone asked for says Loading (#9215) */}
       {page.loading && (!page.loaded || page.loadingMore) && loadingLine}
-      {page.error && <ListError text={failureText(page.error)} onRetry={() => void list.retry().catch(() => {})} />}
+      {page.error && <ListError text={t("sidebar.agents_read_failed")} original={page.error} onRetry={() => void list.retry().catch(() => {})} />}
       {page.loaded && !page.loading && !page.error && !pageRows.length && <p className="px-2 py-2 text-xs text-ink-3">{t("sidebar.no_match")}</p>}
       {hasMore && !page.loadingMore && !page.error && <ShowMoreRow label={t("paged-agents.more")} onClick={() => void list.more().catch(() => {})} />}
       </>}

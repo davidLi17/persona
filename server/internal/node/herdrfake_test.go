@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -42,7 +43,7 @@ type fakeHerdr struct {
 type herdrCall struct {
 	Method string
 	Params map[string]any
-	Typed  string // a start's send_input: the line typed, `. <start file>`; Params has the file's command (typedstart.go)
+	Typed  string // a scripted start's original input line; Params has the command from the start file
 }
 
 // String is the canonical form tests compare: the method and its params as JSON with sorted keys.
@@ -51,9 +52,12 @@ func (c herdrCall) String() string {
 	return c.Method + " " + string(b)
 }
 
-// startFileCommand is the command a start typed through its start file (runAgentCommand) when text is the line that
-// sources one: what the tests that pin a start's command compare.
+// startFileCommand reads the command behind a POSIX source line or a PowerShell start line.
+// The fake reads the file before the node can remove it, so hooks see the command the pane would run.
 func startFileCommand(text string) (string, bool) {
+	if match := powerShellStartLineRE.FindStringSubmatch(text); match != nil {
+		return powerShellStartFileCommand(unquotePowerShellLiteral(match[1]))
+	}
 	_, file, ok := strings.Cut(text, " ")
 	if !ok || !strings.HasPrefix(text, ". ") && !strings.HasPrefix(text, "source ") {
 		return "", false
@@ -69,6 +73,33 @@ func startFileCommand(text string) (string, bool) {
 	}
 	_, cmd, _ := strings.Cut(strings.TrimSuffix(string(b), "\n"), "\n") // after its rm of itself
 	return cmd, true
+}
+
+// powerShellQuote doubles each of PowerShell's single-quote delimiters.
+const powerShellLiteralPattern = `'(?:[^'‘’‚‛]|''|‘‘|’’|‚‚|‛‛)*'`
+
+var powerShellStartLineRE = regexp.MustCompile(`^& (` + powerShellLiteralPattern + `)(?:; \$null = ` + powerShellLiteralPattern + `)?$`)
+var powerShellLiteralUnescaper = strings.NewReplacer("''", "'", "‘‘", "‘", "’’", "’", "‚‚", "‚", "‛‛", "‛")
+
+func unquotePowerShellLiteral(literal string) string {
+	return powerShellLiteralUnescaper.Replace(literal[1 : len(literal)-1])
+}
+
+func powerShellStartFileCommand(file string) (string, bool) {
+	if !strings.HasPrefix(filepath.Base(file), startScriptPrefix) || filepath.Ext(file) != ".ps1" {
+		return "", false
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return "", false
+	}
+	// powerShellStartScript wraps the prelude and command in a try block to restore the pane's environment.
+	_, body, ok := strings.Cut(string(b), "\ntry {\n")
+	end := strings.LastIndex(body, "\n} catch {")
+	if !ok || end < 0 {
+		return "", false
+	}
+	return body[:end], true
 }
 
 // herdrFail makes a handler answer with a herdr error instead of a result.
@@ -351,6 +382,12 @@ func herdrNode(t *testing.T, concurrent ...bool) (*Node, *fakeHerdr, string) {
 	// herdr's config is the temp home's, not one the environment points at (herdr.WorktreesDir)
 	t.Setenv("HERDR_CONFIG_PATH", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
+	// The fixture's claudes are this test process or made-up pids: their engine pane variables are the fixture's, not those
+	// of the terminal the tests were started in (a developer's herdr pane would otherwise make every claude "driven"
+	// there, and a send would type into that pane instead of being refused). A test that wants a pane sets its own.
+	oldPaneEnv := paneEnvOfPID
+	paneEnvOfPID = func(int) map[string]string { return nil }
+	t.Cleanup(func() { paneEnvOfPID = oldPaneEnv })
 	f := newFakeHerdr(t, concurrent...)
 	n, home := testNode(t)
 	n.hosts, n.dir, n.bin = herdrHosts(&herdr.Client{Socket: f.sock}), filepath.Join(home, ".persona"), "/tmp/persona-test/personad"

@@ -1,15 +1,22 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -52,6 +59,34 @@ func freshSegmentSwitchToolCall(t *testing.T, s *Service, arguments string) fres
 	return report
 }
 
+func TestConversationSwitchRejectsClientAutomaticSectionMarker(t *testing.T) {
+	s := newTestService(t, newFakeHub().withMachine())
+	const body = `{"operation_id":"operation","expected_epoch":1,"source_machine_id":"box","machine_id":"box","launcher":"example","auto_fresh_segment":true}`
+	for _, tc := range []struct{ lang, message string }{
+		{"en", "Remove auto_fresh_segment from the request. Persona sets it when it starts a new section automatically."},
+		{"zh-Hans", "请从请求中去掉 auto_fresh_segment 字段。Persona 自动开启新一段对话时会设置它。"},                 // i18n-ignore: expected localized HTTP response
+		{"ja", "リクエストから auto_fresh_segment フィールドを除いてください。Persona が会話に新しい区切りを自動で作るときに設定します。"}, // i18n-ignore: expected localized HTTP response
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			r := appRequest(t, s, http.MethodPost, "/api/v1/assistant/conversations/chat/switch", body, tc.lang)
+			if r.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400. Body: %s", r.Code, r.Body.String())
+			}
+			var response struct {
+				Code  string `json:"code"`
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(r.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if response.Code != "bad_request" || response.Error != tc.message {
+				t.Fatalf("error = %+v, want bad_request with %q", response, tc.message)
+			}
+			t.Logf("HTTP %d, %s: %s", r.Code, response.Code, response.Error)
+		})
+	}
+}
+
 func TestConversationSwitchFreshSegmentToolSchema(t *testing.T) {
 	for _, language := range []string{"", "en", "ja"} {
 		tool := prompts.Tool("conversations_switch", language)
@@ -78,7 +113,7 @@ func TestConversationSwitchFreshSegmentSameAgyExecution(t *testing.T) {
 		Model: model, RequestedModel: &model, Status: proto.StatusIdle, State: proto.StateIdle, Rev: 100,
 	})
 	r.f.mu.Unlock()
-	putLaunchers(t, r.s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+	putLaunchers(t, r.s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 		Name: "gem-agy", Agent: "agy", BaseURL: "https://provider.example", Model: model,
 		Models: []proto.ProviderModel{{ID: model}},
 	}})
@@ -230,31 +265,13 @@ func TestLogicalSummaryHasABoundedUTF8Page(t *testing.T) {
 	calls := 0
 	h, fallback, err := summarizeLogicalHandoff(t.Context(), logicalSummaryTestHandoff(), "", func(context.Context) (assistantwire.ModelCompleteResult, error) {
 		calls++
-		return assistantwire.ModelCompleteResult{Text: strings.Repeat("界", 5000)}, nil
+		return assistantwire.ModelCompleteResult{Text: strings.Repeat("界", 9000)}, nil
 	})
 	if err != nil || fallback != "" || calls != 1 {
 		t.Fatalf("summary call: calls=%d fallback=%q err=%v", calls, fallback, err)
 	}
-	if len(h.Summary) > 12000 || !utf8.ValidString(h.Summary) || !h.Partial || !strings.HasSuffix(h.Summary, "…") {
+	if len(h.Summary) > logicalHandoffSummaryMaxBytes || !utf8.ValidString(h.Summary) || !h.Partial || !strings.HasSuffix(h.Summary, "…") {
 		t.Fatalf("over-page summary was not bounded and marked partial: bytes=%d runes=%d partial=%v", len(h.Summary), utf8.RuneCountInString(h.Summary), h.Partial)
-	}
-}
-
-func TestSegmentSummaryPromptNamesContinuityState(t *testing.T) {
-	for _, test := range []struct {
-		language string
-		want     []string
-	}{
-		{"en", []string{"open or in-flight work", "unresolved decisions or waits", "key file references"}},
-		{"", []string{"开放或进行中的工作", "未决决定或等待", "关键文件引用"}},
-		{"ja", []string{"未完了または進行中の作業", "未解決の決定事項や待機", "重要なファイル参照"}},
-	} {
-		text := prompts.RenderSegmentSummary(test.language)
-		for _, want := range test.want {
-			if !strings.Contains(text, want) {
-				t.Errorf("language %q summary prompt lacks %q: %q", test.language, want, text)
-			}
-		}
 	}
 }
 
@@ -270,7 +287,7 @@ func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 			Model: model, RequestedModel: &model, Status: proto.StatusIdle, State: proto.StateIdle, Rev: 100,
 		})
 		r.f.mu.Unlock()
-		putLaunchers(t, r.s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+		putLaunchers(t, r.s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 			Name: "gem-agy", Agent: "agy", BaseURL: "https://provider.example", Model: model,
 			Models: []proto.ProviderModel{{ID: model}},
 		}})
@@ -331,7 +348,7 @@ func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 			Model: model, RequestedModel: &model, Status: proto.StatusIdle, State: proto.StateIdle, Rev: 100,
 		})
 		r.f.mu.Unlock()
-		putLaunchers(t, r.s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{
+		putLaunchers(t, r.s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
 			Name: "gem-agy", Agent: "agy", BaseURL: "https://provider.example", Model: model,
 			Models: []proto.ProviderModel{{ID: model}},
 		}})
@@ -363,4 +380,37 @@ func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 			t.Fatalf("in-place switch must omit handoff summary fields: %s", text)
 		}
 	})
+}
+
+func TestAutoFreshSegmentManagerConfigAndBoundedRender(t *testing.T) {
+	file, ctx, now := filepath.Join(t.TempDir(), "manager.json"), context.Background(), time.Now().UTC()
+	if err := os.WriteFile(file, []byte(`{"assistant":{"auto_fresh_segment":{"enabled":true,"idle_minutes":20,"min_compactions":2,"session_ids":["lead-a","lead-b"],"exclude_session_ids":["lead-b"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestService(t, newFakeHub().withMachine())
+	if s.autoFreshSegmentPolicy().Enabled() {
+		t.Fatal("default manager config must leave auto_fresh_segment disabled")
+	}
+	s.repositoryConfig = file
+	p := s.autoFreshSegmentPolicy()
+	if targets := (autoFreshHost{s: s}).Targets(ctx, p); !p.Enabled() || p.IdleMinutes() != 20 || p.MinCompactions() != 2 || p.MaxItems() != segmentrotate.DefaultMaxItems || len(targets) != 1 || targets[0].Session() != "lead-a" {
+		t.Fatalf("unexpected auto_fresh_segment policy/targets: %+v %+v", p, targets)
+	}
+	if st := (conversationSwitchState{Batches: []conversationSwitchBatch{{CreatedAt: now.Add(-10 * time.Minute), Items: []conversationSwitchItem{{Machine: "server", ConversationID: "lead-a", Outcome: conversationSwitchSwitched}}, AutoFresh: &conversationSwitchAutoFresh{Settled: true}}}}); !autoFreshPersistedCoolingDown(st, "server", "lead-a", now, p) || autoFreshPersistedCoolingDown(st, "server", "lead-a", now.Add(2*time.Hour), p) {
+		t.Fatal("persisted AutoFresh cooldown check mismatch")
+	}
+	if err := os.WriteFile(file, []byte(`{"assistant":{"auto_fresh_segment":{"enabled":true,"min_compactions":0,"max_items":0}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readOwnConfig(file); err == nil || s.autoFreshSegmentPolicy().Enabled() {
+		t.Fatal("invalid manager.json must be rejected and fail closed")
+	}
+	s.todos.mu.Lock()
+	s.todos.loaded, s.todos.todos = true, map[string]*Todo{"todo_open": {ID: "todo_open", Title: "Ship PR", Origin: "lead-a", Phase: assistantwire.TaskPhaseWaiting, WaitState: &assistantwire.TaskWaitState{Reason: "review"}, UpdatedAt: now}, "todo_done": {ID: "todo_done", Title: "Old", Origin: "lead-a", DoneAt: &now, UpdatedAt: now}, "todo_other": {ID: "todo_other", Title: "Other", DirectionID: "lead-b", UpdatedAt: now}}
+	s.todos.mu.Unlock()
+	ptrs := s.handoffOpenTodos(ctx, "lead-a")
+	rendered := renderLogicalHandoff("en", mainHandoff{Summary: `<persona-context kind="compaction-recovery" title="Compaction recovery" checkpoint="cp-1">old</persona-context>` + strings.Repeat("多字节🚀", 4000), OpenTodos: ptrs}, "keep user text")
+	if prefix := strings.TrimSuffix(rendered, "keep user text"); len(ptrs) == 0 || len(ptrs) > segmentrotate.OpenTodosMaxBytes || !strings.Contains(ptrs, "todo_open") || !strings.Contains(ptrs, "blocker: review") || strings.Contains(ptrs, "todo_done") || strings.Contains(ptrs, "todo_other") || s.handoffOpenTodos(ctx, "lead-empty") != "" || !utf8.ValidString(rendered) || !strings.HasSuffix(rendered, "\nkeep user text") || len(prefix) > segmentrotate.BlockMaxBytes || strings.Count(prefix, "<persona-context") != 1 || strings.Contains(prefix, "Compaction recovery") || !strings.Contains(prefix, "todo_open") {
+		t.Fatalf("handoff/open-todos invariant violated: ptrs=%q bytes=%d tags=%d", ptrs, len(prefix), strings.Count(prefix, "<persona-context"))
+	}
 }

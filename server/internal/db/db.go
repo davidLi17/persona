@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	neturl "net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,6 +61,10 @@ type DB struct {
 	closeDone chan struct{}
 	// pids are the server processes of this pool's connections (OtherManagers tells them from another process's).
 	pids *pidSet
+	// writerLease, when set on a manager pool, fences all setting writes against the active epoch (writer_lease.go).
+	writerLease atomic.Pointer[ManagerWriterLease]
+	// reconcileDecisionDial is nil in production; db tests wrap a real session to prove close-without-unlock behavior.
+	reconcileDecisionDial reconcileDecisionDialFunc
 }
 
 // QueryRow runs one ordinary read on the existing pool. It carries no manager-owned types.
@@ -151,6 +156,19 @@ func Attach(ctx context.Context, url string, sets Sets, opts ...OpenOption) (*DB
 	return attach(ctx, url, sets, opts)
 }
 
+// AttachReadOnly attaches to the database at raw with every transaction read-only (Postgres refuses any write): the
+// readouts and dry runs of the assistant's commands (north-star, owner-utterances backfill --dry-run).
+func AttachReadOnly(ctx context.Context, raw string, sets Sets) (*DB, error) {
+	u, err := neturl.Parse(raw)
+	if err != nil {
+		return nil, errors.New("not a postgres:// URL")
+	}
+	q := u.Query()
+	q.Set("default_transaction_read_only", "on")
+	u.RawQuery = q.Encode()
+	return attach(ctx, u.String(), sets, nil)
+}
+
 func attach(ctx context.Context, url string, sets Sets, opts []OpenOption) (*DB, error) {
 	cfg := newOpenConfig(opts)
 	pids := &pidSet{}
@@ -183,6 +201,12 @@ func (d *DB) BackendPIDs() []int32 { return d.pids.list() }
 // Session-level advisory locks (LockKeyRotation, LockManagerMove) use this instead of
 // borrowing a pooled slot (#18578).
 func (d *DB) dialDedicatedConn(ctx context.Context, purpose string) (*pgx.Conn, func(), error) {
+	c, closeFn, err := d.dialDedicatedConnContext(ctx, purpose)
+	return c, func() { closeFn(context.Background()) }, err
+}
+
+// dialDedicatedConnContext is dialDedicatedConn with a close whose caller must supply a bounded context.
+func (d *DB) dialDedicatedConnContext(ctx context.Context, purpose string) (*pgx.Conn, func(context.Context), error) {
 	cfg := d.pool.primary.p.Config().ConnConfig.Copy()
 	cfg.Tracer = nil
 	if cfg.RuntimeParams == nil {
@@ -209,12 +233,12 @@ func (d *DB) dialDedicatedConn(ctx context.Context, purpose string) (*pgx.Conn, 
 		d.pids.add(pid)
 	}
 	var once sync.Once
-	closeFn := func() {
+	closeFn := func(ctx context.Context) {
 		once.Do(func() {
 			if d.pids != nil {
 				d.pids.remove(pid)
 			}
-			_ = c.Close(context.Background())
+			_ = c.Close(ctx)
 		})
 	}
 	return c, closeFn, nil

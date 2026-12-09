@@ -944,6 +944,100 @@ test('desktop merges trajectory-only sessions when ListConversations returns emp
     node.last('runtime.sessions').sessions[0].session_id === legacySession)
 })
 
+test('desktop list never reports the Go zero space timestamp that V8 parses as 2001', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-zero-time-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const zeroId = 'dddddddd-1111-4222-8333-555555555555'
+  const zeroSession = 'desktop-agy-' + zeroId
+  // The exact value conversation_summaries.db / trajectory records carry for a 0-step session:
+  // a space (not T) separator and an explicit offset. V8 Date.parse maps it to 2001-01-01.
+  const zeroSpace = '0001-01-01 00:00:00+00:00'
+  const node = await startFakeNode(t)
+  const runtime = createDesktopRuntime({
+    dir,
+    socketPath: node.path,
+    pollMs: 25,
+    workingPollMs: 0,
+    refreshMs: 0,
+    discover: async () => ({ httpPort: 12345, csrfToken: 'tok' }),
+    conversationCall: async (_, method) => method === 'ListConversations' ? { conversations: [] } : {},
+    call: async (_, method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            [zeroId]: {
+              summary: 'Zero-time empty trajectory',
+              lastModifiedTime: zeroSpace,
+              status: 'CASCADE_RUN_STATUS_RUNNING',
+              stepCount: 0,
+            },
+          },
+        }
+      }
+      return {}
+    },
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  await node.ready
+  await waitUntil('zero-time running trajectory listed', () =>
+    node.last('runtime.sessions')?.sessions?.some(s => s.session_id === zeroSession))
+  const row = node.last('runtime.sessions').sessions.find(s => s.session_id === zeroSession)
+  assert.ok(row, 'the running zero-time trajectory must stay listed (pinned active)')
+  // The raw space zero string must never reach the wire as updated_at; with no real time source the
+  // field is omitted and the Go node stamps ingestion time (or a normalized recent ISO is sent).
+  assert.ok(row.updated_at === undefined || row.updated_at === null || Date.parse(row.updated_at) >= Date.UTC(2026, 0, 1),
+    `zero timestamp leaked as updated_at=${JSON.stringify(row.updated_at)} (parsed ${Date.parse(row.updated_at)})`)
+  assert.notEqual(row.updated_at, zeroSpace)
+  assert.notEqual(row.updated_at, '2001-01-01T00:00:00.000Z')
+})
+
+test('desktop list falls through a zero-space lastModifiedTime to a valid createdTime', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-zero-fallback-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const fallbackId = 'eeeeeeee-1111-4222-8333-666666666666'
+  const fallbackSession = 'desktop-agy-' + fallbackId
+  const createdIso = '2026-12-01T00:05:00.000Z'
+  const node = await startFakeNode(t)
+  const runtime = createDesktopRuntime({
+    dir,
+    socketPath: node.path,
+    pollMs: 25,
+    workingPollMs: 0,
+    refreshMs: 0,
+    discover: async () => ({ httpPort: 12345, csrfToken: 'tok' }),
+    conversationCall: async (_, method) => method === 'ListConversations' ? { conversations: [] } : {},
+    call: async (_, method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            [fallbackId]: {
+              summary: 'Zero modified but valid created',
+              // Non-empty Go zero time: a plain || chain would short-circuit here and drop createdTime.
+              lastModifiedTime: '0001-01-01 00:00:00+00:00',
+              createdTime: createdIso,
+              status: 'CASCADE_RUN_STATUS_RUNNING',
+              stepCount: 1,
+            },
+          },
+        }
+      }
+      return {}
+    },
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  await node.ready
+  await waitUntil('fallback trajectory listed', () =>
+    node.last('runtime.sessions')?.sessions?.some(s => s.session_id === fallbackSession))
+  const row = node.last('runtime.sessions').sessions.find(s => s.session_id === fallbackSession)
+  assert.ok(row, 'the trajectory must stay listed')
+  // The invalid zero lastModifiedTime must not short-circuit the priority chain: the valid createdTime wins.
+  assert.equal(row.updated_at, createdIso)
+  assert.notEqual(row.updated_at, '0001-01-01 00:00:00+00:00')
+  assert.ok(Date.parse(row.updated_at) > Date.UTC(2026, 0, 1), `fallback time too old: ${row.updated_at}`)
+})
+
 test('desktop findHub skips symlinked and null-JSON hub files, postJson rejects non-object/oversized replies, and send wraps context cleanly', async t => {
   // 1. postJson rejects null/primitive JSON and oversized (>16 MiB) responses cleanly once.
   const rpcServer = createServer((req, res) => {
@@ -1527,4 +1621,539 @@ test('desktop refreshWaiting tails large trajectories with PROD_UI verbosity and
     items: [{ text: 'fallback' }],
     cascadeConfig: { plannerConfig: { requestedModel: { model: 'claude-opus-5-5-high' } } },
   })
+})
+
+test('desktop start and send accept null or omitted images, and resolveModel accepts a null catalog', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-null-images-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const createdIds = [
+    'aaaaaaaa-1111-4222-8333-444444444444',
+    'bbbbbbbb-1111-4222-8333-444444444444',
+    'cccccccc-1111-4222-8333-444444444444',
+  ]
+  let createIndex = 0
+  const convCalls = []
+  const sent = []
+  const node = await startFakeNode(t)
+  const runtime = createDesktopRuntime({
+    dir,
+    home: '/workspace/home',
+    socketPath: node.path,
+    refreshMs: 0,
+    workingPollMs: 0,
+    discover: async () => ({ httpPort: 42100, csrfToken: 'tok' }),
+    conversationCall: async (_hub, method, params) => {
+      convCalls.push({ method, params })
+      if (method === 'ListConversations') return { conversations: [] }
+      if (method === 'ListModels') return { models: [{ id: 'pro', displayName: 'Pro', default: true }] }
+      if (method === 'CreateConversation') {
+        const id = createdIds[createIndex++]
+        return { conversation: { id, metadata: { createTime: '2026-12-05T00:00:00Z' } } }
+      }
+      if (method === 'GetConversation') return { conversation: { id: params.conversationId } }
+      return {}
+    },
+    call: async (_hub, method, params) => {
+      if (method === 'GetAllCascadeTrajectories') return { trajectorySummaries: {} }
+      if (method === 'SendUserCascadeMessage') {
+        sent.push(params)
+        return {}
+      }
+      return {}
+    },
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  await node.ready
+
+  const startedNull = await node.peer.call('session.start', {
+    cwd: '/workspace/home',
+    prompt: 'Hello with null images',
+    images: null,
+    model: 'pro',
+  })
+  assert.equal(startedNull.session.session_id, 'desktop-agy-' + createdIds[0])
+  assert.deepEqual(convCalls.filter(c => c.method === 'CreateConversation')[0].params.prompt, [{ text: 'Hello with null images' }])
+
+  const startedOmitted = await node.peer.call('session.start', {
+    cwd: '/workspace/home',
+    prompt: 'Hello without images',
+    model: 'pro',
+  })
+  assert.equal(startedOmitted.session.session_id, 'desktop-agy-' + createdIds[1])
+  assert.deepEqual(convCalls.filter(c => c.method === 'CreateConversation')[1].params.prompt, [{ text: 'Hello without images' }])
+
+  const startedIdleNull = await node.peer.call('session.start', {
+    cwd: '/workspace/home',
+    images: null,
+    model: 'pro',
+  })
+  assert.equal(startedIdleNull.session.status, 'idle')
+  assert.equal(convCalls.filter(c => c.method === 'CreateConversation')[2].params.prompt, undefined)
+
+  await node.peer.call('session.send', {
+    session_id: startedNull.session.session_id,
+    text: 'Follow-up with null images',
+    images: null,
+  })
+  await node.peer.call('session.send', {
+    session_id: startedNull.session.session_id,
+    text: 'Follow-up without images',
+  })
+  assert.deepEqual(sent.map(p => p.items), [
+    [{ text: 'Follow-up with null images' }],
+    [{ text: 'Follow-up without images' }],
+  ])
+
+  assert.equal(resolveModel('pro', 'high', null), 'pro')
+})
+
+test('desktop excludes trajectories archived directly in Antigravity Desktop when ListConversations(includeArchived:false) omits them', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-downstream-archive-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const activeId = 'aaaaaaaa-2222-4222-8333-444444444444'
+  const archivedId = 'bbbbbbbb-2222-4222-8333-444444444444'
+  const nowIso = new Date().toISOString()
+  let archived = true
+  let getConvCalls = 0
+  const node = await startFakeNode(t)
+
+  const runtime = createDesktopRuntime({
+    dir,
+    socketPath: node.path,
+    workingPollMs: 0,
+    discover: async () => ({ httpPort: 12345, csrfToken: 'tok' }),
+    conversationCall: async (_, method, params) => {
+      if (method === 'ListConversations') {
+        const list = [
+          { id: activeId, annotations: { title: 'Active chat', archived: false }, metadata: { createTime: nowIso }, state: { runState: 'RUN_STATE_IDLE', updateTime: nowIso } },
+        ]
+        if (!archived) {
+          list.push({ id: archivedId, annotations: { title: 'Restored chat', archived: false }, metadata: { createTime: nowIso }, state: { runState: 'RUN_STATE_IDLE', updateTime: nowIso } })
+        }
+        return { conversations: list }
+      }
+      if (method === 'GetConversation' && params?.conversationId === archivedId) {
+        getConvCalls++
+        return { conversation: { id: archivedId, annotations: { title: 'Archived in Desktop', archived } } }
+      }
+      return {}
+    },
+    call: async (_, method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            [activeId]: { summary: 'Active chat', lastModifiedTime: nowIso, stepCount: 2 },
+            [archivedId]: { summary: 'Archived in Desktop', lastModifiedTime: nowIso, stepCount: 2 },
+          },
+        }
+      }
+      return {}
+    },
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  await node.ready
+
+  await waitUntil('archived trajectory excluded via GetConversation', () => {
+    const ids = node.last('runtime.sessions')?.sessions?.map(s => s.session_id) || []
+    return ids.length === 1 && ids[0] === 'desktop-agy-' + activeId
+  })
+  const callsAfterFirstPoll = getConvCalls
+  assert.ok(callsAfterFirstPoll >= 1, 'expected GetConversation check for omitted trajectory')
+
+  // Repeated poll with unchanged trajectory stamp reuses the negative cache without re-querying GetConversation.
+  await runtime.pushNow()
+  assert.equal(getConvCalls, callsAfterFirstPoll)
+
+  // Unarchiving in Antigravity Desktop brings it back via ListConversations and clears the exclusion cache.
+  archived = false
+  await runtime.pushNow()
+  await waitUntil('unarchived conversation restored', () => {
+    const ids = node.last('runtime.sessions')?.sessions?.map(s => s.session_id) || []
+    return ids.includes('desktop-agy-' + activeId) && ids.includes('desktop-agy-' + archivedId)
+  })
+})
+
+test('desktop reports and clears host_pids, verifies Turn-1/archived sessions, and resolves unique live tool calls fail-closed', async t => {
+  const { createHash } = await import('node:crypto')
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-vouch-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const node = await startFakeNode(t)
+  const convA = '11111111-2222-4333-8444-555555555551'
+  const convB = '22222222-3333-4444-8555-666666666662'
+  const convTurn1 = '33333333-4444-4555-8666-777777777773'
+  const nowIso = new Date().toISOString()
+
+  let currentHub = { pid: 5100, httpPort: 51234, csrfToken: 'tok' }
+  let archivedA = false
+  let listHasTurn1 = false
+  let trajs = {
+    [convA]: { summary: 'Conv A', status: 'CASCADE_RUN_STATUS_RUNNING', lastModifiedTime: nowIso, stepCount: 3 },
+    [convB]: { summary: 'Conv B', status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: nowIso, stepCount: 2 },
+  }
+  let stepsById = {
+    [convA]: [],
+    [convB]: [],
+  }
+
+  const runtime = createDesktopRuntime({
+    dir,
+    socketPath: node.path,
+    refreshMs: 0,
+    workingPollMs: 0,
+    hubCacheMs: 0,
+    discover: async () => currentHub,
+    conversationCall: async (_, method, params) => {
+      if (method === 'ListConversations') {
+        const list = []
+        if (!archivedA) {
+          list.push({ id: convA, annotations: { title: 'Conv A', archived: false }, metadata: { createTime: nowIso }, state: { runState: trajs[convA]?.status === 'CASCADE_RUN_STATUS_RUNNING' ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE', updateTime: nowIso } })
+        }
+        list.push({ id: convB, annotations: { title: 'Conv B', archived: false }, metadata: { createTime: nowIso }, state: { runState: trajs[convB]?.status === 'CASCADE_RUN_STATUS_RUNNING' ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE', updateTime: nowIso } })
+        if (listHasTurn1) {
+          list.push({ id: convTurn1, annotations: { title: 'Turn 1', archived: false }, metadata: { createTime: nowIso }, state: { runState: 'RUN_STATE_RUNNING', updateTime: nowIso } })
+        }
+        return { conversations: list }
+      }
+      if (method === 'GetConversation') {
+        if (params?.conversationId === convA) {
+          return { conversation: { id: convA, annotations: { title: 'Conv A', archived: archivedA }, state: { runState: 'RUN_STATE_RUNNING', updateTime: nowIso } } }
+        }
+        if (params?.conversationId === convTurn1) {
+          return { conversation: { id: convTurn1, annotations: { title: 'Turn 1', archived: false }, metadata: { createTime: nowIso }, state: { runState: 'RUN_STATE_RUNNING', updateTime: nowIso } } }
+        }
+        throw new Error('HTTP 404: not found')
+      }
+      return {}
+    },
+    call: async (_, method, params) => {
+      if (method === 'GetAllCascadeTrajectories') return { trajectorySummaries: trajs }
+      if (method === 'GetCascadeTrajectorySteps') return { steps: stepsById[params?.cascadeId] || [] }
+      return {}
+    },
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  await node.ready
+
+  assert.equal(node.hello.caps.verify_session, true)
+  assert.equal(node.hello.caps.resolve_call, true)
+
+  // 1. Companion publishes hub.pid via runtime.host_pids on discovery.
+  await waitUntil('host_pids published', () => node.last('runtime.host_pids')?.pids?.[0] === 5100)
+
+  // 2. session.verify discovers Turn-1 conversation not yet in ListConversations and pushes runtime.sessions immediately.
+  const verifyTurn1 = await node.peer.call('session.verify', { session_id: 'desktop-agy-' + convTurn1 })
+  assert.deepEqual(verifyTurn1, { active: true, session_id: 'desktop-agy-' + convTurn1 })
+  assert.ok(node.last('runtime.sessions')?.sessions?.some(s => s.session_id === 'desktop-agy-' + convTurn1))
+
+  // 3. session.verify rejects archived conversation immediately and evicts it from runtime.sessions.
+  archivedA = true
+  const verifyArchived = await node.peer.call('session.verify', { session_id: 'desktop-agy-' + convA })
+  assert.deepEqual(verifyArchived, { active: false })
+  assert.ok(!node.last('runtime.sessions')?.sessions?.some(s => s.session_id === 'desktop-agy-' + convA))
+  archivedA = false
+  // Unarchive via fresh runtime check by testing convB for resolve_call below.
+
+  // 4. session.resolve_call matches strictly 1 running MCP_TOOL step (including HTML <>& canonical hash).
+  const htmlArgs = { html: '<h1>Hello & Welcome</h1>', title: 'Demo' }
+  const wantHash = createHash('sha256').update('{"html":"<h1>Hello & Welcome</h1>","title":"Demo"}').digest('hex')
+  trajs[convB].status = 'CASCADE_RUN_STATUS_RUNNING'
+  stepsById[convB] = [{
+    status: 'CORTEX_STEP_STATUS_RUNNING',
+    mcpTool: {
+      serverName: 'persona-desktop',
+      toolCall: {
+        name: 'mcp_persona-desktop_web_publish',
+        // Reversed key order verifies canonical JSON hashing.
+        argumentsJson: JSON.stringify({ title: 'Demo', html: '<h1>Hello & Welcome</h1>' }),
+      },
+    },
+  }]
+  const resolvedUnique = await node.peer.call('session.resolve_call', { kind: 'mcp', tool_name: 'web_publish', args_sha256: wantHash })
+  assert.deepEqual(resolvedUnique, { session_id: 'desktop-agy-' + convB, matches: 1 })
+
+  // 5. Wrong args hash -> 0 matches (fail closed).
+  const wrongHash = createHash('sha256').update('{"title":"Other"}').digest('hex')
+  const resolvedMismatch = await node.peer.call('session.resolve_call', { kind: 'mcp', tool_name: 'web_publish', args_sha256: wrongHash })
+  assert.deepEqual(resolvedMismatch, { session_id: '', matches: 0 })
+
+  // 6. Ambiguous: two concurrent running cascades with identical call -> fail closed (matches: 2, session_id: "").
+  listHasTurn1 = true
+  trajs[convTurn1] = { summary: 'Turn 1', status: 'CASCADE_RUN_STATUS_RUNNING', lastModifiedTime: nowIso, stepCount: 1 }
+  stepsById[convTurn1] = [{
+    status: 'RUNNING',
+    metadata: {
+      toolCall: {
+        name: 'call_mcp_tool',
+        args: { ServerName: 'persona-desktop', ToolName: 'web_publish', Arguments: htmlArgs },
+      },
+    },
+  }]
+  const resolvedAmbiguous = await node.peer.call('session.resolve_call', { kind: 'mcp', tool_name: 'web_publish', args_sha256: wantHash })
+  assert.deepEqual(resolvedAmbiguous, { session_id: '', matches: 2 })
+
+  // 7. CLI run_command resolution matches strictly 1 active persona-node tool web_publish step.
+  stepsById[convTurn1] = []
+  stepsById[convB] = [{
+    status: 'CORTEX_STEP_STATUS_RUNNING',
+    runCommand: { commandLine: '~/.persona/bin/persona-node tool web_publish \'{"title":"Demo"}\'' },
+  }]
+  const resolvedCLI = await node.peer.call('session.resolve_call', { kind: 'cli', tool_name: 'web_publish' })
+  assert.deepEqual(resolvedCLI, { session_id: 'desktop-agy-' + convB, matches: 1 })
+
+  // 8. When Desktop restarts with a new PID, host_pids updates; when Desktop goes offline, host_pids clears to [].
+  currentHub = { pid: 5200, httpPort: 51235, csrfToken: 'tok2' }
+  await runtime.pushNow()
+  await waitUntil('host_pids updated on restart', () => node.last('runtime.host_pids')?.pids?.[0] === 5200)
+
+  currentHub = undefined
+  await runtime.pushNow()
+  await waitUntil('host_pids cleared when offline', () => Array.isArray(node.last('runtime.host_pids')?.pids) && node.last('runtime.host_pids').pids.length === 0)
+  const verifyOffline = await node.peer.call('session.verify', { session_id: 'desktop-agy-' + convB })
+  assert.deepEqual(verifyOffline, { active: false })
+})
+
+test('desktop clears stale archivedIds when a conversation is unarchived directly in Antigravity Desktop', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-unarchive-sync-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const node = await startFakeNode(t)
+  const convId = 'aaaaaaaa-1111-4222-8333-444444444444'
+  const sessionId = 'desktop-agy-' + convId
+  const nowIso = new Date().toISOString()
+  let archived = false
+  let omitFromListPage1 = false
+  let running = false
+  let steps = []
+
+  const runtime = createDesktopRuntime({
+    dir,
+    socketPath: node.path,
+    refreshMs: 0,
+    workingPollMs: 0,
+    hubCacheMs: 0,
+    discover: async () => ({ pid: 5300, httpPort: 51236, csrfToken: 'tok' }),
+    conversationCall: async (_hub, method, params) => {
+      if (method === 'ListConversations') {
+        const includeArchived = Boolean(params?.includeArchived)
+        if (!includeArchived && (archived || omitFromListPage1)) return { conversations: [] }
+        return {
+          conversations: [{
+            id: convId,
+            annotations: { title: 'Unarchive Me', archived },
+            metadata: { createTime: nowIso },
+            state: { runState: running ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE', updateTime: nowIso },
+          }],
+        }
+      }
+      if (method === 'GetConversation' && params?.conversationId === convId) {
+        return {
+          conversation: {
+            id: convId,
+            annotations: { title: 'Unarchive Me', archived },
+            metadata: { createTime: nowIso },
+            state: { runState: running ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE', updateTime: nowIso },
+          },
+        }
+      }
+      if (method === 'UpdateConversation' && params?.conversationId === convId) {
+        if (typeof params?.annotations?.archived === 'boolean') archived = params.annotations.archived
+        return { ok: true }
+      }
+      if (method === 'ListModels') return { models: [] }
+      return {}
+    },
+    call: async (_hub, method, params) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            [convId]: {
+              summary: 'Unarchive Me',
+              status: running ? 'CASCADE_RUN_STATUS_RUNNING' : 'CASCADE_RUN_STATUS_IDLE',
+              lastModifiedTime: nowIso,
+              stepCount: Math.max(1, steps.length),
+            },
+          },
+        }
+      }
+      if (method === 'GetCascadeTrajectorySteps' && params?.cascadeId === convId) {
+        return { steps }
+      }
+      return {}
+    },
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  await node.ready
+  await waitUntil('initial listed', () => node.last('runtime.sessions')?.sessions?.some(s => s.session_id === sessionId))
+
+  // Archive via Persona (populates archivedIds), then verify sees archived.
+  await node.peer.call('session.archive', { session_id: sessionId })
+  await waitUntil('archived removed from runtime.sessions', () => !node.last('runtime.sessions')?.sessions?.some(s => s.session_id === sessionId))
+  assert.deepEqual(await node.peer.call('session.verify', { session_id: sessionId }), { active: false })
+
+  // User unarchives directly in Antigravity Desktop (outside Persona's session.unarchive RPC).
+  archived = false
+
+  // 1. session.verify must re-query GetConversation and return active: true (clearing stale archivedIds).
+  assert.deepEqual(await node.peer.call('session.verify', { session_id: sessionId }), { active: true, session_id: sessionId })
+  assert.ok(node.last('runtime.sessions')?.sessions?.some(s => s.session_id === sessionId))
+
+  // Re-archive via Persona, then unarchive directly in Desktop and let listSessions/listHistory observe it first.
+  await node.peer.call('session.archive', { session_id: sessionId })
+  await waitUntil('re-archived removed', () => !node.last('runtime.sessions')?.sessions?.some(s => s.session_id === sessionId))
+  archived = false
+
+  // 2. listHistory must reflect authoritative archived: false from Desktop instead of stale archivedIds.
+  const hist = await node.peer.call('sessions.history', { since: new Date(Date.now() - 86400e3).toISOString(), until: new Date(Date.now() + 86400e3).toISOString(), limit: 10 })
+  const histRow = hist.rows.find(s => s.session_id === sessionId)
+  assert.ok(histRow, 'expected conversation in sessions.history')
+  assert.equal(histRow.archived, undefined)
+
+  // Re-archive via Persona, then unarchive directly in Desktop and let listSessions clear stale archivedIds.
+  await node.peer.call('session.archive', { session_id: sessionId })
+  await waitUntil('re-archived removed again', () => !node.last('runtime.sessions')?.sessions?.some(s => s.session_id === sessionId))
+  archived = false
+  await runtime.pushNow()
+  await waitUntil('restored in runtime.sessions', () => node.last('runtime.sessions')?.sessions?.some(s => s.session_id === sessionId))
+
+  // 3. After listSessions clears archivedIds, resolve_call's trajectory fallback must find the running unarchived conversation.
+  omitFromListPage1 = true
+  running = true
+  steps = [{
+    status: 'CORTEX_STEP_STATUS_RUNNING',
+    runCommand: { commandLine: '~/.persona/bin/persona-node tool web_publish \'{"title":"Restored"}\'' },
+  }]
+  const resolved = await node.peer.call('session.resolve_call', { kind: 'cli', tool_name: 'web_publish' })
+  assert.deepEqual(resolved, { session_id: sessionId, matches: 1 })
+})
+
+test('listHistory filters deleted/probe conversations, deduplicates mixed-case UUIDs, and preserves recentlyCreated cwd (#27476)', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-history-filter-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const node = await startFakeNode(t)
+  const nowIso = new Date().toISOString()
+
+  const probeId = '11111111-1111-4222-8333-111111111111'
+  const deletedTopId = '22222222-1111-4222-8333-222222222222'
+  const deletedStateId = '33333333-1111-4222-8333-333333333333'
+  const archivedId = '44444444-1111-4222-8333-444444444444'
+  const mixedDiskId = 'bbbbbbbb-1111-4222-8333-444444444444'
+  const mixedHubId = mixedDiskId.toUpperCase()
+  const mixedTrajId = 'BbBbBbBb-1111-4222-8333-444444444444'
+  const freshId = 'eeeeeeee-1111-4222-8333-eeeeeeeeeeee'
+
+  // Put brain/<uuid> dirs on disk for probe, deleted, archived, and lowercase mixed-case conversation.
+  for (const id of [probeId, deletedTopId, deletedStateId, archivedId, mixedDiskId]) {
+    mkdirSync(join(dir, 'brain', id), { recursive: true })
+  }
+
+  let deleteFreshOnHub = false
+  const workspaceCwd = '/tmp/desktop-custom-workspace'
+  const mixedWorkspaceCwd = '/tmp/desktop-mixed-case-ws'
+
+  const runtime = createDesktopRuntime({
+    dir,
+    socketPath: node.path,
+    refreshMs: 0,
+    workingPollMs: 0,
+    hubCacheMs: 0,
+    discover: async () => ({ pid: 5301, httpPort: 51237, csrfToken: 'tok' }),
+    conversationCall: async (_hub, method, params) => {
+      if (method === 'ListConversations') {
+        const conversations = [
+          { id: probeId, metadata: { createTime: nowIso, tags: ['persona-probe'] }, annotations: { title: 'Probe' }, state: { updateTime: nowIso } },
+          { id: deletedTopId, deleted: true, metadata: { createTime: nowIso }, annotations: { title: 'Deleted Top' }, state: { updateTime: nowIso } },
+          { id: deletedStateId, metadata: { createTime: nowIso }, annotations: { title: 'Deleted State' }, state: { deleted: true, updateTime: nowIso } },
+          { id: archivedId, metadata: { createTime: nowIso }, annotations: { title: 'Kept Archived', archived: true }, state: { updateTime: nowIso } },
+          { id: mixedHubId, metadata: { createTime: nowIso }, annotations: { title: 'Hub Enriched Title', archived: true }, state: { updateTime: nowIso } },
+        ]
+        if (deleteFreshOnHub) {
+          conversations.push({ id: freshId.toUpperCase(), deleted: true, metadata: { createTime: nowIso }, state: { updateTime: nowIso } })
+        }
+        return { conversations }
+      }
+      if (method === 'CreateConversation') {
+        return {
+          conversation: {
+            id: freshId,
+            metadata: { createTime: nowIso },
+            annotations: { title: params?.title || 'Fresh Session' },
+            state: { runState: 'RUN_STATE_IDLE', updateTime: nowIso },
+          },
+        }
+      }
+      if (method === 'ListModels') return { models: [] }
+      return {}
+    },
+    call: async (_hub, method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            [mixedTrajId]: {
+              summary: 'Traj Summary',
+              lastModifiedTime: nowIso,
+              stepCount: 7,
+              workspaces: [{ workspaceFolderAbsoluteUri: 'file://' + mixedWorkspaceCwd }],
+            },
+          },
+        }
+      }
+      return {}
+    },
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  await node.ready
+
+  // Start a fresh session in a custom workspace; it stays in recentlyCreated (not on disk / not in ListConversations).
+  await node.peer.call('session.start', { cwd: workspaceCwd, title: 'Fresh Session' })
+
+  const hist = await node.peer.call('sessions.history', {
+    since: new Date(Date.now() - 86400e3).toISOString(),
+    until: new Date(Date.now() + 86400e3).toISOString(),
+    limit: 50,
+  })
+  const rows = hist.rows
+  const idsLower = rows.map(r => r.session_id.toLowerCase())
+
+  // 1. Deleted and persona-probe conversations must be excluded even though brain/<uuid> dirs exist on disk.
+  assert.ok(!idsLower.includes('desktop-agy-' + probeId), 'probe conversation leaked into sessions.history')
+  assert.ok(!idsLower.includes('desktop-agy-' + deletedTopId), 'deleted conversation leaked into sessions.history')
+  assert.ok(!idsLower.includes('desktop-agy-' + deletedStateId), 'state.deleted conversation leaked into sessions.history')
+
+  // Archived conversations stay in history marked archived: true.
+  const archivedRow = rows.find(r => r.session_id === 'desktop-agy-' + archivedId)
+  assert.ok(archivedRow, 'archived conversation should remain in sessions.history')
+  assert.equal(archivedRow.archived, true)
+
+  // 2. Mixed-case UUID across brain/<uuid>, hub ListConversations, and trajectories must deduplicate and enrich.
+  const mixedRows = rows.filter(r => r.session_id.toLowerCase() === 'desktop-agy-' + mixedDiskId)
+  assert.equal(mixedRows.length, 1, `expected 1 deduplicated row for mixed-case UUID, got ${mixedRows.length}`)
+  assert.equal(mixedRows[0].session_id, 'desktop-agy-' + mixedDiskId)
+  assert.equal(mixedRows[0].title, 'Hub Enriched Title')
+  assert.equal(mixedRows[0].archived, true)
+  assert.equal(mixedRows[0].cwd, mixedWorkspaceCwd)
+  assert.equal(mixedRows[0].rev, 7)
+
+  // 3. recentlyCreated fallback must preserve sessionMeta.cwd instead of hardcoding homedir().
+  const freshRow = rows.find(r => r.session_id === 'desktop-agy-' + freshId)
+  assert.ok(freshRow, 'recentlyCreated session missing from sessions.history')
+  assert.equal(freshRow.cwd, workspaceCwd)
+  assert.equal(freshRow.space_id, workspaceCwd)
+  assert.equal(freshRow.space_name, 'desktop-custom-workspace')
+
+  // 4. If a recentlyCreated conversation is deleted on the hub (even with different UUID case), exclude it too.
+  deleteFreshOnHub = true
+  const histAfterDelete = await node.peer.call('sessions.history', {
+    since: new Date(Date.now() - 86400e3).toISOString(),
+    until: new Date(Date.now() + 86400e3).toISOString(),
+    limit: 50,
+  })
+  assert.ok(
+    !histAfterDelete.rows.some(r => r.session_id.toLowerCase() === 'desktop-agy-' + freshId),
+    'deleted recentlyCreated conversation leaked into sessions.history',
+  )
 })

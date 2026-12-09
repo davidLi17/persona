@@ -134,6 +134,25 @@ class RatchetTests(unittest.TestCase):
         with self.assertRaises(w.WireTypesError):
             w.check(self.root, counter=self.counter({}))
 
+    def test_parse_baseline_rejects_bool_counts_non_objects_and_invalid_exceptions(self):
+        bad_docs = {
+            "bool-metric-count": {"metrics": {"bare-id": {"A.ID": True}}},
+            "bool-wide-count": {"metrics": {}, "wide": {"bare-id": {"A.ID": True}}},
+            "bool-exception-count": {"metrics": {}, "exceptions": {"bare-id": {"A.ID": {"count": True, "pr": "#1", "why": "x"}}}},
+            "unknown-exception-metric": {"metrics": {}, "exceptions": {"no-such-metric": {"A.ID": {"count": 1, "pr": "#1", "why": "x"}}}},
+            "non-dict-exceptions": {"metrics": {}, "exceptions": []},
+            "non-dict-exception-names": {"metrics": {}, "exceptions": {"bare-id": []}},
+            "non-dict-metric-names": {"metrics": {"bare-id": []}},
+            "non-dict-wide-names": {"metrics": {}, "wide": {"bare-id": []}},
+            "bare-hash-pr": {"metrics": {}, "exceptions": {"bare-id": {"A.ID": {"count": 1, "pr": "#", "why": "x"}}}},
+            "non-numeric-pr": {"metrics": {}, "exceptions": {"bare-id": {"A.ID": {"count": 1, "pr": "#abc", "why": "x"}}}},
+            "blank-why": {"metrics": {}, "exceptions": {"bare-id": {"A.ID": {"count": 1, "pr": "#1", "why": "   "}}}},
+            "non-string-why": {"metrics": {}, "exceptions": {"bare-id": {"A.ID": {"count": 1, "pr": "#1", "why": [1]}}}},
+        }
+        for label, doc in bad_docs.items():
+            with self.subTest(label=label), self.assertRaises(w.WireTypesError):
+                w.parse_baseline(json.dumps(doc))
+
     def test_a_missing_baseline_is_not_invented(self):
         self.assertIn("baseline missing", w.check(self.root, counter=self.counter({}))[0])
         with self.assertRaises(w.WireTypesError):
@@ -207,6 +226,25 @@ class CounterTests(unittest.TestCase):
         self.assertEqual({"bare-id": {"Clip.MachineID": 1, "Pic.ID": 1}}, before["wide"])
         self.assertEqual({"bare-id": {"Clip.MachineID": 1}}, after["metrics"])
         self.assertEqual(before["wide"], after["wide"])  # the alias is not a struct: the lift keeps the wide count
+
+    def test_the_counts_file_backend_reads_the_go_counter_document(self):
+        # The JSON document TestEmit writes to WIRE_COUNTS_OUT is exactly what --counts-file / WIRE_COUNTS_FILE reads.
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Path(tmp) / "server"
+            (server / "internal/kbwire").mkdir(parents=True)
+            # Count walks the four handler packages as well as the contract packages; their directories must exist.
+            for name in ("hub", "assistant", "devices", "extmgr"):
+                (server / "internal" / name).mkdir(parents=True)
+            (server / "internal/archguard/testdata").mkdir(parents=True)
+            (server / "internal/archguard/testdata/contracts.txt").write_text("internal/kbwire\n")
+            (server / "internal/kbwire/a.go").write_text(
+                "package kbwire\ntype Clip struct { State string }\n")
+            counts = w.run_counter_in(server)
+            document = Path(tmp) / "counts.json"
+            document.write_text(json.dumps({"metrics": counts["metrics"], "wide": counts["wide"]}), encoding="utf-8")
+            loaded = w.counts_file_counter(document)()
+        self.assertEqual(counts, loaded)
+        self.assertEqual({"bare-enum-state": {"Clip.State": 1}}, loaded["metrics"])
 
 
 @unittest.skipUnless(shutil.which("go") and shutil.which("git"), "go or git is not on PATH")

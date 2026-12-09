@@ -2,7 +2,7 @@
 // `<persona-context kind="engine-switch" ...>` divider parsing, read-only stretch slicing,
 // and `ModelChangeDivider` exchange boundary analysis. Strict ArkTS compatible.
 import type { TranscriptItem } from './Domain';
-import { legacyContextTag } from './WireCompatibility';
+import { legacyContextTag } from './WireCompatibility.ts';
 
 export const LAUNCHER_SWITCH_FEATURE: string = 'launcher_switch';
 export const ENGINE_SWITCH_FEATURE: string = 'engine_switch';
@@ -35,6 +35,10 @@ export interface EngineSwitchContext {
   model: string;
   resumed: boolean;
   text: string;
+  handoffId?: string;
+  todoId?: string;
+  fromTier?: string;
+  toTier?: string;
 }
 
 export interface ParsedEngineSwitchText {
@@ -51,6 +55,15 @@ export interface StretchSlice {
   beforeMs: number | undefined;
 }
 
+export interface RefusalFallbackMeta {
+  readonly originalModel: string;
+  readonly fallbackModel: string;
+  readonly category?: string;
+  readonly subtype?: string;
+  readonly explanation?: string;
+  readonly text?: string;
+}
+
 export interface ModelChangePoint {
   lineIndex: number;
   before: boolean;
@@ -59,6 +72,10 @@ export interface ModelChangePoint {
   to: string;
   fromLabel: string;
   toLabel: string;
+  hasRefusal?: boolean;
+  refusalCategory?: string;
+  mergedNoticeLineId?: string;
+  standaloneRefusalOnly?: boolean;
 }
 
 export interface ModelChangeCandidateLine {
@@ -70,6 +87,7 @@ export interface ModelChangeCandidateLine {
   isUserNoticeOrImages: boolean;
   replyModel: string;
   replySeq: number;
+  refusalFallback?: RefusalFallbackMeta;
 }
 
 export interface SessionHistoryLookupRow {
@@ -166,22 +184,31 @@ function readXmlAttr(attrsRaw: string, attrName: string): string {
   return m ? unescapeXmlAttr(m[1]).trim() : '';
 }
 
-export function engineSwitchOf(kind: string, attrsRaw: string, innerBody: string): EngineSwitchContext | undefined {
+export function engineSwitchOf(kind: string, attrsRaw: string, innerBody: string, collaborationRoles: boolean = false): EngineSwitchContext | undefined {
   if (kind !== ENGINE_SWITCH_KIND) return undefined;
-  const from = readXmlAttr(attrsRaw, 'from').toLowerCase();
-  const to = readXmlAttr(attrsRaw, 'to').toLowerCase();
-  if (!from || !to || from === to) return undefined;
-  if (!SUPPORTED_ENGINES.includes(from) || !SUPPORTED_ENGINES.includes(to)) return undefined;
+  const from = readXmlAttr(attrsRaw, 'from');
+  const to = readXmlAttr(attrsRaw, 'to');
+  if (!from || !to) return undefined;
   const model = readXmlAttr(attrsRaw, 'model');
   const resumed = readXmlAttr(attrsRaw, 'resumed') === '1';
-  return { from, to, model, resumed, text: innerBody.trim() };
+  const handoffId = readXmlAttr(attrsRaw, 'handoff_id');
+  const todoId = readXmlAttr(attrsRaw, 'todo_id');
+  const text = innerBody.trim();
+  if (collaborationRoles && handoffId && todoId) {
+    return { from, to, model, resumed, text, handoffId, todoId,
+      fromTier: readXmlAttr(attrsRaw, 'from_tier'), toTier: readXmlAttr(attrsRaw, 'to_tier') };
+  }
+  const legacyFrom = from.toLowerCase();
+  const legacyTo = to.toLowerCase();
+  if (legacyFrom === legacyTo || !SUPPORTED_ENGINES.includes(legacyFrom) || !SUPPORTED_ENGINES.includes(legacyTo)) return undefined;
+  return { from: legacyFrom, to: legacyTo, model, resumed, text };
 }
 
 /**
  * Extracts leading `<persona-context kind="engine-switch" ...>...</persona-context>` blocks from user prompt text
  * while preserving non-engine `<persona-context>` blocks (forwards/quotes/workspaces) verbatim for Compatibility.ts.
  */
-export function parseEngineSwitchText(input: string): ParsedEngineSwitchText {
+export function parseEngineSwitchText(input: string, collaborationRoles: boolean = false): ParsedEngineSwitchText {
   let remaining = input || '';
   let captured: EngineSwitchContext | undefined = undefined;
   const preservedPrefix: string[] = [];
@@ -194,7 +221,7 @@ export function parseEngineSwitchText(input: string): ParsedEngineSwitchText {
     const attrs = m[2];
     const body = m[3];
     const kind = readXmlAttr(attrs, 'kind');
-    const sw = tag === 'persona-context' ? engineSwitchOf(kind, attrs, body) : undefined;
+    const sw = tag === 'persona-context' ? engineSwitchOf(kind, attrs, body, collaborationRoles) : undefined;
     if (sw && !captured) {
       captured = sw;
     } else {
@@ -292,22 +319,26 @@ export function liveStretch(
 }
 
 export function bareModel(raw: string): string {
-  const id = (raw || '').trim();
-  const slash = id.lastIndexOf('/');
-  const withoutProvider = slash >= 0 ? id.slice(slash + 1) : id;
-  return withoutProvider.replace(/-\d{8}$/, '').replace(/\[1m\]$/i, '');
+  const trimmed = (raw || '').trim();
+  const slash = trimmed.lastIndexOf('/');
+  let s = slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+  s = s.replace(/^(?:[a-z]+\.)?anthropic\./i, '');
+  s = s.replace(/@[^@]*$/, '');
+  s = s.replace(/-v\d+:\d+(?=(?:\[[^\]]*\])?$)/i, '');
+  s = s.replace(/-\d{8}(?=(?:\[[^\]]*\])?$)/, '');
+  return s || trimmed;
 }
 
 export function replyModelName(raw: string): string {
   const id = (raw || '').trim();
   if (!id || id === '<synthetic>') return '';
   const base = bareModel(id);
-  const claude = /^claude-([a-z]+)-(\d+)(?:-(\d+))?/i.exec(base);
+  const claude = /^claude-([a-z]+)((?:-\d{1,2})*)(?:\[1m\])?$/i.exec(base);
   if (claude) {
     const family = claude[1].charAt(0).toUpperCase() + claude[1].slice(1).toLowerCase();
-    const version = claude[3] ? claude[2] + '.' + claude[3] : claude[2];
-    const suffix = /\[1m\]$/i.test(id) ? ' (1M)' : '';
-    return family + ' ' + version + suffix;
+    const version = claude[2].split('-').filter((p: string) => !!p).join('.');
+    const suffix = /\[1m\]$/i.test(base) ? ' (1M)' : '';
+    return [family, version].filter((p: string) => !!p).join(' ') + suffix;
   }
   if (/^gpt-/i.test(base)) {
     return 'GPT-' + base.slice(4);
@@ -332,17 +363,62 @@ function modelEquals(aId: string, bId: string): boolean {
   return replyModelName(aId) === replyModelName(bId);
 }
 
-/** Identifies exchange boundaries where consecutive assistant replies use different canonical models (`ModelChangeDivider`). */
+interface PendingExchangeRefusal {
+  original: string;
+  to: string;
+  category: string;
+  noticeLineId: string;
+  noticeIndex: number;
+}
+
+/** Identifies exchange boundaries where consecutive assistant replies use different canonical models (`ModelChangeDivider`),
+ *  merging matching `model_refusal` / `model_refusal_fallback` notices onto the exchange divider or emitting a standalone
+ *  quiet divider when no matching exchange boundary preceded it (`f7844dd2e8`). */
 export function markModelChanges(lines: readonly ModelChangeCandidateLine[]): ModelChangePoint[] {
   let previousId = '';
   const marks: ModelChangePoint[] = [];
   let start = 0;
   let boundary = -1;
   let before = false;
+  let lastMarkIdx = -1;
+  let hasReplyInExchange = false;
+  let pendingRefusal: PendingExchangeRefusal | undefined = undefined;
+
+  const pushRefusalPoint = (
+    lineIndex: number,
+    placeBefore: boolean,
+    fromId: string,
+    toId: string,
+    category: string,
+    noticeLineId: string,
+    standaloneOnly: boolean
+  ): void => {
+    marks.push({
+      lineIndex,
+      before: placeBefore,
+      id: 'mc-' + noticeLineId,
+      from: fromId,
+      to: toId,
+      fromLabel: fromId ? replyModelName(fromId) : '',
+      toLabel: toId ? replyModelName(toId) : '',
+      hasRefusal: true,
+      refusalCategory: category || undefined,
+      mergedNoticeLineId: noticeLineId,
+      standaloneRefusalOnly: standaloneOnly || undefined
+    });
+    lastMarkIdx = marks.length - 1;
+    if (toId) previousId = toId;
+  };
 
   const finish = (end: number): void => {
     if (end <= start) {
       start = end;
+      if (pendingRefusal) {
+        const ref = pendingRefusal;
+        pendingRefusal = undefined;
+        pushRefusalPoint(ref.noticeIndex, true, ref.original || previousId || ref.to, ref.to, ref.category, ref.noticeLineId, false);
+      }
+      hasReplyInExchange = false;
       return;
     }
     let latestModel = '';
@@ -357,30 +433,111 @@ export function markModelChanges(lines: readonly ModelChangeCandidateLine[]): Mo
         latestSeq = line.replySeq;
       }
     }
+    const refusal = pendingRefusal;
+    pendingRefusal = undefined;
+    hasReplyInExchange = false;
     start = end;
-    if (!latestModel) return;
+    if (!latestModel) {
+      if (refusal) {
+        pushRefusalPoint(
+          refusal.noticeIndex,
+          true,
+          refusal.original || previousId || refusal.to,
+          refusal.to,
+          refusal.category,
+          refusal.noticeLineId,
+          false
+        );
+      }
+      return;
+    }
     const prev = previousId;
     previousId = latestModel;
-    if (!prev || modelEquals(prev, latestModel) || boundary < 0) return;
-    marks.push({
-      lineIndex: boundary,
-      before,
-      id: 'mc-' + lines[boundary].id,
-      from: prev,
-      to: latestModel,
-      fromLabel: replyModelName(prev),
-      toLabel: replyModelName(latestModel)
-    });
+    if (boundary >= 0 && refusal && modelEquals(refusal.to, latestModel)) {
+      const fromModel = prev && !modelEquals(prev, latestModel) ? prev : (refusal.original || prev || latestModel);
+      marks.push({
+        lineIndex: boundary,
+        before,
+        id: 'mc-' + lines[boundary].id,
+        from: fromModel,
+        to: latestModel,
+        fromLabel: replyModelName(fromModel),
+        toLabel: replyModelName(latestModel),
+        hasRefusal: true,
+        refusalCategory: refusal.category || undefined,
+        mergedNoticeLineId: refusal.noticeLineId
+      });
+      lastMarkIdx = marks.length - 1;
+      return;
+    }
+    if (prev && !modelEquals(prev, latestModel) && boundary >= 0) {
+      marks.push({
+        lineIndex: boundary,
+        before,
+        id: 'mc-' + lines[boundary].id,
+        from: prev,
+        to: latestModel,
+        fromLabel: replyModelName(prev),
+        toLabel: replyModelName(latestModel)
+      });
+      lastMarkIdx = marks.length - 1;
+    }
+    if (refusal) {
+      pushRefusalPoint(
+        refusal.noticeIndex,
+        true,
+        refusal.original || prev || refusal.to,
+        refusal.to,
+        refusal.category,
+        refusal.noticeLineId,
+        false
+      );
+    }
   };
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (line.inFoldedRound) continue;
+    if (line.refusalFallback) {
+      const ref = line.refusalFallback;
+      const fallbackTarget = normalizeReplyModel(ref.fallbackModel);
+      const originalTarget = normalizeReplyModel(ref.originalModel) || previousId;
+      if (fallbackTarget && boundary >= start && !hasReplyInExchange) {
+        // Notice arrived inside an open exchange after its user prompt and before the fallback reply:
+        // attach to that exchange once its fallback reply arrives rather than splitting inside the exchange.
+        pendingRefusal = {
+          original: originalTarget,
+          to: fallbackTarget,
+          category: ref.category || '',
+          noticeLineId: line.id,
+          noticeIndex: i
+        };
+        continue;
+      }
+      finish(i);
+      if (fallbackTarget && lastMarkIdx >= 0 && modelEquals(marks[lastMarkIdx].to, fallbackTarget)) {
+        marks[lastMarkIdx].hasRefusal = true;
+        if (ref.category) marks[lastMarkIdx].refusalCategory = ref.category;
+        marks[lastMarkIdx].mergedNoticeLineId = line.id;
+      } else if (fallbackTarget) {
+        const fromId = originalTarget || previousId || fallbackTarget;
+        pushRefusalPoint(i, true, fromId, fallbackTarget, ref.category || '', line.id, false);
+      } else {
+        pushRefusalPoint(i, true, '', '', ref.category || '', line.id, true);
+      }
+      boundary = -1;
+      before = false;
+      start = i + 1;
+      continue;
+    }
     const opening = line.role === 'user';
     if (opening || line.startsExchange) {
       finish(i);
       boundary = i;
       before = opening ? false : !line.isUserNoticeOrImages;
+    }
+    if (!line.isSupervisionOrRecap && normalizeReplyModel(line.replyModel)) {
+      hasReplyInExchange = true;
     }
   }
   finish(lines.length);

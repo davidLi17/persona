@@ -19,7 +19,15 @@ func (n *Node) nativeModelRunCodexCommand(ctx context.Context, launcher string, 
 	source := modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin)
 	env := append(withoutEnv(os.Environ(), envNames(source)), source...)
 	if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
-		cmd := exec.CommandContext(ctx, n.bin, append([]string{"launch", launcher}, args...)...)
+		bin := n.bin
+		if bin == "" {
+			var err error
+			bin, err = os.Executable()
+			if err != nil || bin == "" {
+				return nil, true, fmt.Errorf("model.run: cannot resolve current executable for managed launcher: %v", err)
+			}
+		}
+		cmd := exec.CommandContext(ctx, bin, append([]string{"launch", launcher}, args...)...)
 		cmd.Dir, cmd.Stdin, cmd.Env = dir, input, env
 		return cmd, true, nil
 	}
@@ -39,11 +47,12 @@ func (n *Node) nativeModelRunCodexCommand(ctx context.Context, launcher string, 
 		return nil, false, nil // a discovered POSIX wrapper, not a native Windows executable
 	}
 	// Do not reinterpret a custom wrapper (for example ssh or a shell function) as the local Codex executable.
-	if name := strings.TrimSuffix(strings.ToLower(filepath.Base(words[0])), ".exe"); name != "codex" && name != "codex.cmd" {
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(words[0])), ".exe")
+	if name != "codex" && name != "codex.cmd" {
 		return nil, false, nil
 	}
 	path, err := exec.LookPath(words[0])
-	if err != nil && words[0] == "codex" {
+	if err != nil && name == "codex" && filepath.Dir(words[0]) == "." {
 		path = agentExecutableOnDisk("codex")
 	}
 	if path == "" {

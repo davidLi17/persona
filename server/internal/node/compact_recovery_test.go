@@ -1,10 +1,14 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -18,21 +22,34 @@ func TestCompactRecoveryDeliveryRetryAndRestart(t *testing.T) {
 	if st.RecoveryPending == "" {
 		t.Fatal("compaction did not create a checkpoint")
 	}
-	// Serialize the durable node record: a restart must retain an undelivered checkpoint.
-	raw, err := json.Marshal(st)
+	// A restart keeps only what the hub kept: the record goes the way state.put and state.load take it, through the
+	// hub's db.NodeSession, which once dropped the checkpoint (#24652).
+	raw, err := json.Marshal(st) // state.put
 	if err != nil {
 		t.Fatal(err)
 	}
-	var loaded sessionState
-	if err := json.Unmarshal(raw, &loaded); err != nil {
+	var kept db.NodeSession
+	if err := json.Unmarshal(raw, &kept); err != nil {
 		t.Fatal(err)
 	}
+	if raw, err = json.Marshal(map[string]db.NodeSession{id: kept}); err != nil { // state.load
+		t.Fatal(err)
+	}
+	var reloaded map[string]sessionState
+	if err := json.Unmarshal(raw, &reloaded); err != nil {
+		t.Fatal(err)
+	}
+	loaded := reloaded[id]
+	if loaded.RecoveryPending != st.RecoveryPending || loaded.RecoveryHookPending != st.RecoveryHookPending {
+		t.Fatalf("hub copy lost the checkpoint: %q/%v, want %q/%v", loaded.RecoveryPending, loaded.RecoveryHookPending, st.RecoveryPending, st.RecoveryHookPending)
+	}
 	n.state = newState()
-	n.state.put(id, loaded)
-	answer := contextAnswer{RecoveryID: loaded.RecoveryPending, Recovery: `<persona-context checkpoint="test">recovery</persona-context>`}
+	n.state.merge(reloaded)
+	// A manager on the previous format still sends an opaque block with the same recovery ID.
+	answer := contextAnswer{RecoveryID: loaded.RecoveryPending, Recovery: `<persona-context kind="context" title="Compaction recovery" checkpoint="` + loaded.RecoveryPending + `">Recovery records</persona-context>`}
 	first, _ := n.turnContext(id, answer) // failed delivery: no commit
 	second, commit := n.turnContext(id, answer)
-	if first != second || !strings.Contains(second, "recovery") {
+	if first != second || !strings.Contains(second, answer.Recovery) {
 		t.Fatal("failed delivery consumed recovery")
 	}
 	commit()
@@ -40,7 +57,7 @@ func TestCompactRecoveryDeliveryRetryAndRestart(t *testing.T) {
 	if st.RecoveryPending != "" {
 		t.Fatal("confirmed delivery did not consume recovery")
 	}
-	if duplicate, _ := n.turnContext(id, answer); strings.Contains(duplicate, "recovery") {
+	if duplicate, _ := n.turnContext(id, answer); strings.Contains(duplicate, answer.Recovery) {
 		t.Fatal("consumed checkpoint was delivered twice")
 	}
 	n.contextCompacted(id)
@@ -71,6 +88,31 @@ func TestCompactRecoverySummaryInstructionsReachRuntimes(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(args[1], "compact_prompt=")), &decoded); err != nil || decoded != instructions {
 		t.Fatalf("Codex compact prompt: %v %q", err, decoded)
+	}
+
+	// External runtimes (e.g. Antigravity) also receive the aligned compact instructions.
+	rn, hub := runtimeNode(t)
+	assistantHub(hub)
+	rtID := agyAgent + "-" + id
+	cwd := filepath.Join(rn.home, ".persona", "assistant")
+	rn.state.put(rtID, sessionState{Launcher: agyAgent, Cwd: cwd, CompactInstructions: instructions})
+	host := dialAgyCompanionForStoppedTest(t, rn, rtID, time.Now().Add(-time.Minute))
+	var gotText string
+	setRuntimeAnswer(host, func(method string, raw json.RawMessage) (any, error) {
+		if method == "session.send" {
+			var p struct {
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal(raw, &p)
+			gotText = p.Text
+		}
+		return map[string]any{"ok": true}, nil
+	})
+	if err := rn.assistantCompactRuntime(context.Background(), rtID, false); err != nil {
+		t.Fatalf("assistantCompactRuntime: %v", err)
+	}
+	if gotText != "/compact "+instructions {
+		t.Fatalf("runtime compact text = %q, want %q", gotText, "/compact "+instructions)
 	}
 }
 

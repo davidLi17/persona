@@ -22,7 +22,7 @@ import { homedir } from 'node:os'
 import { basename, resolve } from 'node:path'
 import { createRuntime, interactionId, light, page, RpcError, snippet } from '../../runtime-sdk/index.js'
 import { isAssistantDir } from '../../runtime-sdk/lib/identity.js'
-import { contextTokens, fromRow, imageOf, lastText, liveText, loadBlobImage, messageItems, permissionCard, promptWithContext, visibleUserText } from './map.js'
+import { contextTokens, fromRow, hydrateSessionParts, imageOf, lastText, liveText, loadBlobImage, messageItems, permissionCard, promptWithContext, visibleUserText } from './map.js'
 import { createMcpProxy, extractShellGates, matchShellGate } from './mcp.js'
 import { isMemoryWritePath } from './memory-write.js'
 import { buildLauncher, normalizeModels, PERSONA_EFFORTS, resolveModel } from './models.js'
@@ -74,6 +74,7 @@ export function createOpencodeHost(deps, options = {}) {
   const assistants = new Map() // session id -> { cwd, mode, memoryDir }
   const closedAssistantSessions = new Set() // native rows may outlive a closed MCP binding
   const mcpWiredDirs = new Map() // directory -> route
+  const mcpWiringDirs = new Map() // directory -> in-flight registration promise
   const locations = new Set() // { ctx, directory, abort? } of every registered location, in registration order
   const roots = new Map() // session id -> { root, directory } (a child session answers for its root)
   const windows = new Map() // "provider\0model", "provider/model", and "model" -> context window
@@ -122,6 +123,7 @@ export function createOpencodeHost(deps, options = {}) {
 
   const rt = createRuntime({
     listSessions,
+    listHistory,
     items,
     cursor: async (id) => {
       const v = await view(id)
@@ -223,6 +225,22 @@ export function createOpencodeHost(deps, options = {}) {
     return busyCol
   }
 
+  /**
+   * True when opencode.db has the OpenCode 2.4+ `session_part` table. Cached once detected for the opened DB;
+   * re-checked on demand when absent so a live upgrade is picked up without restart.
+   */
+  let partsFor
+  let partsPresent = false
+  async function hasSessionPartTable() {
+    const d = await database()
+    if (!d) return false
+    if (partsFor === d && partsPresent) return true
+    const found = await rows("select 1 as ok from sqlite_master where type = 'table' and name = 'session_part'")
+    partsPresent = found.length > 0
+    if (partsPresent) partsFor = d
+    return partsPresent
+  }
+
   /** Rows of a query; [] when the database is not there or the query failed (logged). */
   async function rows(sql, ...params) {
     const d = await database()
@@ -231,7 +249,11 @@ export function createOpencodeHost(deps, options = {}) {
       return d.all(sql, ...params)
     } catch (err) {
       log(`persona: opencode query: ${err.message}`)
-      if (/not an? (database|open)|closed/i.test(String(err.message))) db = undefined
+      if (/not an? (database|open)|closed/i.test(String(err.message))) {
+        db = undefined
+        partsFor = undefined
+        partsPresent = false
+      }
       return []
     }
   }
@@ -287,8 +309,13 @@ export function createOpencodeHost(deps, options = {}) {
   async function derive(id, rev) {
     const c = derived.get(id)
     if (c && c.rev === rev) return c
-    const recent = await rows("select seq, type, data from session_message where session_id = ? and type in ('assistant', 'user') order by seq desc limit 8", id)
-    const msgs = recent.map((r) => ({ ...fromRow(r), seq: r.seq })).reverse()
+    const recent = await rows("select id, seq, type, data from session_message where session_id = ? and type in ('assistant', 'user') order by seq desc limit 8", id)
+    const msgs = await hydrateSessionParts(
+      rows,
+      id,
+      recent.map((r) => ({ ...fromRow(r), seq: r.seq })).reverse(),
+      hasSessionPartTable,
+    )
     const lastAssistant = [...msgs].reverse().find((m) => m.type === 'assistant')
     const out = {
       rev,
@@ -398,7 +425,7 @@ export function createOpencodeHost(deps, options = {}) {
     const extra = []
     for (const [id] of sessions) {
       if (!ids.has(id) && isPinned(id)) {
-        const [r] = await rows(`select id, title, directory, time_updated, time_idle, ${await busyColumn()} model from session_v2 where id = ? and parent_id is null`, id)
+        const [r] = await rows(`select id, title, directory, time_updated, time_idle, ${await busyColumn()} model from session_v2 where id = ? and parent_id is null and time_archived is null`, id)
         if (r) {
           ids.add(id)
           extra.push(r)
@@ -408,6 +435,11 @@ export function createOpencodeHost(deps, options = {}) {
     // Include newly started sessions not yet flushed into opencode.db.
     for (const [id, c] of createdSessions) {
       if (ids.has(id)) continue
+      const [dbRow] = await rows('select time_archived from session_v2 where id = ?', id)
+      if (dbRow?.time_archived != null) {
+        createdSessions.delete(id)
+        continue
+      }
       ids.add(id)
       extra.push({
         id: c.id,
@@ -422,6 +454,77 @@ export function createOpencodeHost(deps, options = {}) {
     const out = []
     for (const r of picked) out.push(await sessionRow(r))
     return out
+  }
+
+  // #24036 wave 2: windowed history over the full session_v2 catalog, including archived roots and without the
+  // live list's ROOTS / 7-day / 80-session bounds. The plugin host speaks the v2 schema only (the standalone
+  // companion covers 1.x session/message/part). rt.history applies since/until/cursor/limit; persisted epoch times
+  // are preserved. A database read failure degrades to the cached recent roots with complete:false.
+  function historyRowFromRoot(r) {
+    const directory = typeof r.directory === 'string' ? r.directory : ''
+    const updatedMs = Number.isFinite(Number(r.time_updated)) && Number(r.time_updated) > 0
+      ? Number(r.time_updated)
+      : (Number.isFinite(Number(r.time_created)) && Number(r.time_created) > 0 ? Number(r.time_created) : 0)
+    const createdMs = Number.isFinite(Number(r.time_created)) && Number(r.time_created) > 0 ? Number(r.time_created) : 0
+    const row = {
+      session_id: r.id,
+      title: (typeof r.title === 'string' && r.title.trim()) || basename(directory) || 'opencode',
+      cwd: directory,
+      status: 'offline',
+      rev: 0,
+      space_id: directory,
+      space_name: basename(directory),
+      space_kind: 'opencode',
+    }
+    if (updatedMs) row.updated_at = new Date(updatedMs).toISOString()
+    if (createdMs) row.started_at = new Date(createdMs).toISOString()
+    if (Number.isFinite(Number(r.time_archived)) && Number(r.time_archived) > 0) row.archived = true
+    const model = modelOf(r.model)
+    if (model) row.model = model
+    return row
+  }
+
+  async function listHistory(params) {
+    // The accumulator is named `out`: this host's read-only query helper is itself called rows(sql, ...), and a
+    // local `rows` would shadow it and make the catalog query call an array (wave-2 gate caught this).
+    const out = []
+    const seenIds = new Set()
+    let complete = true
+    try {
+      const d = await database()
+      if (!d) throw new Error('opencode database unavailable')
+      const catalog = d.all(
+        'select id, title, directory, model, time_created, time_updated, time_archived from session_v2 where parent_id is null order by time_updated desc',
+      )
+      for (const r of catalog) {
+        if (!r?.id || seenIds.has(r.id)) continue
+        seenIds.add(r.id)
+        out.push(historyRowFromRoot(r))
+      }
+    } catch (err) {
+      log(`persona: opencode list history: ${err.message}`)
+      if (/not an? (database|open)|closed/i.test(String(err?.message))) {
+        db = undefined
+        partsFor = undefined
+        partsPresent = false
+      }
+      complete = false
+      for (const r of listCache.rows) {
+        if (!r?.id || seenIds.has(r.id)) continue
+        seenIds.add(r.id)
+        out.push(historyRowFromRoot(r))
+      }
+    }
+    // Newly started sessions not yet flushed into opencode.db are history-visible too.
+    for (const [id, c] of createdSessions) {
+      if (seenIds.has(id)) continue
+      seenIds.add(id)
+      out.push(historyRowFromRoot({
+        id, title: c.title || null, directory: c.directory, model: c.model ? JSON.stringify({ id: c.model }) : null,
+        time_created: c.time_updated, time_updated: c.time_updated, time_archived: null,
+      }))
+    }
+    return rt.history(out, params, { complete })
   }
 
   // ---- the conversation ----
@@ -495,7 +598,8 @@ export function createOpencodeHost(deps, options = {}) {
       list = (await q('and seq < ? order by seq desc limit ?', before, TAIL)).reverse()
       windowFull = list.length === TAIL
     }
-    const all = list.flatMap((r) => messageItems(fromRow(r), r.seq))
+    const msgs = await hydrateSessionParts(rows, id, list.map(fromRow), hasSessionPartTable)
+    const all = list.flatMap((r, i) => messageItems(msgs[i], r.seq))
     const pg = page(all, params, { history: v.history, toSeq: v.toSeq })
     if (windowFull && pg.has_more === false) pg.has_more = true
     if (afterFull && !pg.more_after) {
@@ -515,7 +619,9 @@ export function createOpencodeHost(deps, options = {}) {
 
   async function messageAt(id, seq) {
     const [r] = await rows('select id, seq, type, data from session_message where session_id = ? and seq = ?', id, seq)
-    return r ? fromRow(r) : undefined
+    if (!r) return undefined
+    const [msg] = await hydrateSessionParts(rows, id, [fromRow(r)], hasSessionPartTable)
+    return msg
   }
 
   async function item(params) {
@@ -549,8 +655,13 @@ export function createOpencodeHost(deps, options = {}) {
       if (list.length === 0) return
       const toSeq = list.at(-1).seq
       const [r] = await rows('select revert from session_v2 where id = ?', id)
-      if (sessions.get(id) !== s) return // deleted meanwhile (forget): nothing more of it goes out
-      const fresh = rt.watching(id) ? list.flatMap((m) => messageItems(fromRow(m), m.seq)).map(light) : [] // cut as pages are
+      if (stopped || sessions.get(id) !== s) return // deleted meanwhile (forget): nothing more of it goes out
+      let fresh = []
+      if (rt.watching(id)) {
+        const msgs = await hydrateSessionParts(rows, id, list.map(fromRow), hasSessionPartTable)
+        if (stopped || sessions.get(id) !== s) return
+        fresh = msgs.flatMap((m, i) => messageItems(m, list[i].seq)).map(light) // cut as pages are
+      }
       rt.append(id, { items: fresh, fromSeq: s.lastSeq, toSeq, history: historyOf(id, r?.revert) })
       s.lastSeq = toSeq
       s.updatedAt = now()
@@ -619,25 +730,47 @@ export function createOpencodeHost(deps, options = {}) {
 
   /** Register our loopback HTTP MCP server for an assistant directory when the plugin context supports MCP registration. */
   async function ensureAssistantMcp(ctx, directory, sessionId) {
-    if (!assistantEnabled || !directory) return
+    if (stopped || !assistantEnabled || !directory) return
     if (!sessionId || closedAssistantSessions.has(sessionId)) return
     if (mcpWiredDirs.has(directory)) return
+    const pending = mcpWiringDirs.get(directory)
+    if (pending) {
+      await pending
+      if (stopped || closedAssistantSessions.has(sessionId) || mcpWiredDirs.has(directory)) return
+      return ensureAssistantMcp(ctx, directory, sessionId)
+    }
     const registerFn = typeof deps.registerMcp === 'function'
       ? (config) => deps.registerMcp(ctx, { directory, name: 'persona', config, sessionId })
       : typeof ctx?.mcp?.add === 'function'
         ? (config) => ctx.mcp.add({ name: 'persona', config, directory })
         : null
     if (!registerFn) return
-    try {
-      // OpenCode registers MCP per directory, not per session. Freeze the first
-      // owner and check ambiguity on every execution; never retarget a token.
-      const route = await mcpProxy.allocate({ assistant: true, directory, sessionId })
-      await registerFn(route.remoteConfig)
-      route.ownerSession = sessionId
-      mcpWiredDirs.set(directory, route)
-    } catch (err) {
-      log(`persona: opencode mcp add (${directory}): ${err?.message ?? err}`)
-    }
+    const task = (async () => {
+      let route
+      try {
+        // OpenCode registers MCP per directory, not per session. Freeze the first
+        // owner and check ambiguity on every execution; never retarget a token.
+        route = await mcpProxy.allocate({ assistant: true, directory, sessionId })
+        if (stopped || closedAssistantSessions.has(sessionId)) {
+          route.release?.()
+          return
+        }
+        await registerFn(route.remoteConfig)
+        if (stopped || closedAssistantSessions.has(sessionId) || mcpWiredDirs.has(directory)) {
+          route.release?.()
+          return
+        }
+        route.ownerSession = sessionId
+        mcpWiredDirs.set(directory, route)
+      } catch (err) {
+        route?.release?.()
+        log(`persona: opencode mcp add (${directory}): ${err?.message ?? err}`)
+      } finally {
+        if (mcpWiringDirs.get(directory) === task) mcpWiringDirs.delete(directory)
+      }
+    })()
+    mcpWiringDirs.set(directory, task)
+    await task
   }
 
   function content(params) {
@@ -1323,6 +1456,7 @@ export function createOpencodeHost(deps, options = {}) {
     }
     for (const route of mcpWiredDirs.values()) route.release?.()
     mcpWiredDirs.clear()
+    mcpWiringDirs.clear()
     mcpProxy.stop()
     rt.stop()
     try {

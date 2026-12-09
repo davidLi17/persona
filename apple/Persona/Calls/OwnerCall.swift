@@ -2,13 +2,15 @@
 import AVFoundation
 import Foundation
 import Intents
+import PersonaWire
 import UIKit
 
 // Placing a call (#9290; any conversation since #9887 one button): the call page in "Calling…" at once, then what can
 // refuse it (an urgent call, a recording, no hub, no voice extension, the microphone), the conversation (the phone icon's,
 // or the main conversation as CarPlay finds it but on the selected hub) and its voice extension, the system's Start, and
 // the voice once the system started the call. A redial from the Phone app's Recents comes here as an `INStartCallIntent`
-// (or `INStartAudioCallIntent`) user activity, and always calls the main conversation.
+// (or `INStartAudioCallIntent`) user activity, and always calls the main conversation. Refused for want of a voice
+// service the hub offers (#23926), it opens the hub's speech setup steps instead of the alert.
 
 extension PersonaCalls {
     /// Calls Persona on the main conversation of `group`'s hub (nil: the selected hub): Recents' redial, Siri and
@@ -104,9 +106,12 @@ extension PersonaCalls {
         guard call.phase.isLive else { return }
         let availability = model.session(key).map { VoiceSupport.shared.availability(for: $0, group: group) }
             ?? VoiceSupport.shared.extensionAvailability(group: group)
-        guard case .available(let extensionID) = availability else {
-            return refuse(call, note: VoiceUnavailableNote.make(availability, extensionID: VoiceSupport.shared.voiceExtensionID(group: group))
-                          ?? Self.unreachableNote)
+        guard case .available(let extensionID, let manager) = availability else {
+            let note = VoiceSupport.shared.unavailableNote(availability, group: group) ?? Self.unreachableNote
+            // No voice service, and the hub offers one (#23926): its steps, as the composer's phone icon opens them, then
+            // the owner calls again. Without an offer (an older hub), the alert as before.
+            let setup = VoiceSupport.shared.callsSetupOffer(availability, group: group).map { CallSpeechSetup(group: group, offer: $0) }
+            return refuse(call, note: note, setup: setup)
         }
         // The microphone asked for here, in the app: a locked phone mid-call cannot show the prompt.
         if let micPermission {
@@ -130,11 +135,11 @@ extension PersonaCalls {
         await prepareAudio(call)
         let recent = VoiceLine.recent(model.chat(key).items)
         let ownerDeps = ownerDeps
-        let engine = OwnerCallEngine(key: key, extensionID: extensionID, recent: recent, audio: ownerAudio(), calls: voiceCalls,
-                                     deps: { audio, events in ownerDeps(key.group, audio, events) })
+        let engine = OwnerCallEngine(key: key, extensionID: extensionID, manager: manager, recent: recent, audio: ownerAudio(),
+                                     calls: voiceCalls, deps: { audio, events in ownerDeps(key.group, audio, events) })
         attach(engine, to: call)
         await place(call, origin: origin) { [weak self] why in
-            self?.chatInstead(key, extensionID: extensionID, recent: recent, why: why)
+            self?.chatInstead(key, extensionID: extensionID, manager: manager, recent: recent, why: why)
         }
     }
 
@@ -187,7 +192,7 @@ extension PersonaCalls {
 
     /// The system would not place the call: the voice chat in the app on the same conversation, its page open. It goes
     /// on away from its page, in the background and locked, as the call would have (`VoiceCalls`).
-    private func chatInstead(_ key: SessionKey, extensionID: String, recent: [VoiceLine], why: CallSystemError) {
+    private func chatInstead(_ key: SessionKey, extensionID: String, manager: String?, recent: [VoiceLine], why: CallSystemError) {
         let model = AppModel.shared
         model.toast = Toast(Self.insteadLine(why))
         presented = false
@@ -197,7 +202,7 @@ extension PersonaCalls {
         #if DEBUG
         if SilentVoiceAudio.isRequested { deps.audio = { SilentVoiceAudio() } }
         #endif
-        Task { await calls.start(key, extensionID: extensionID, surface: .phone, recent: recent, deps: deps) }
+        Task { await calls.start(key, extensionID: extensionID, manager: manager, surface: .phone, recent: recent, deps: deps) }
     }
 
     nonisolated static func insteadLine(_ why: CallSystemError) -> String {
@@ -298,6 +303,14 @@ extension PersonaCalls {
         VoiceUnavailableNote(title: String(localized: "Microphone access is needed"),
                              message: String(localized: "Allow Persona to use the microphone in Settings, then call again."), settings: .system)
     }
+}
+
+/// The hub's speech setup steps for calls (#23926): what a call to Persona refused for want of a voice service opens in
+/// the call's window, with the offer as the voice probe read it on that hub (`VoiceSupport.callsSetupOffer`).
+struct CallSpeechSetup: Identifiable, Equatable {
+    let group: String
+    let offer: SpeechSetupOffer
+    let id = UUID()
 }
 
 extension VoiceCalls {

@@ -71,7 +71,7 @@ func TestSystemEventLaunchDelivery(t *testing.T) {
 }
 
 func TestSystemEventPayloadBoundary(t *testing.T) {
-	s := &Service{}
+	s := withKnowledge(&Service{})
 	for _, budget := range []int{eventFYIBytes, eventExternalBytes, eventRelayBytes, eventA2ABytes, eventSupervisionBytes, eventActionBytes} {
 		exact := " " + strings.Repeat("x", budget-2) + "\n"
 		got, err := s.budgetSystemEvent(t.Context(), "server", "conv1", systemEvent{budget: budget, payload: exact})
@@ -92,7 +92,7 @@ func TestExpandEventRoundTripAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(d.Close)
-	before := &Service{logf: t.Logf}
+	before := withKnowledge(&Service{logf: t.Logf})
 	before.setStore(func() Store { return d })
 	const link = "https://example.com/pull/42"
 	body := "Leading excerpt\n" + strings.Repeat("文", eventPageBytes) + "\nfull ending\n"
@@ -134,6 +134,7 @@ func TestExpandEventRoundTripAfterRestart(t *testing.T) {
 	devices.add("box", "Box")
 	devices.setSessions("server", []proto.Session{{SessionID: "conv1", Assistant: true, Status: proto.StatusIdle}})
 	s, _ := newQuietServiceWithOpts(t, reopened, shortSuperviseTimings, Options{Devices: devices})
+	setSettings(t, s, func(v *Settings) { v.ToolFolding = ptr(false) }) // legacy expand_event fixture (#23568)
 	for _, tc := range []struct {
 		assistant bool
 		toolSet   string

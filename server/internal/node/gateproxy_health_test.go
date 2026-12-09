@@ -480,7 +480,8 @@ func fakeCodexHome(t *testing.T, thread string) (addrFile string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	home := t.TempDir()
+	// Short: HOME holds the runner's socket mirror when a test's data directory is too long for its sockets.
+	home := shortTempDir(t)
 	bin := filepath.Join(home, "bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
@@ -566,7 +567,7 @@ func TestFakeCodexAppServer(t *testing.T) {
 			}
 			reply := map[string]any{"thread": map[string]any{"id": thread, "path": path}}
 			if sandbox := os.Getenv("PERSONA_FAKE_CODEX_SANDBOX"); sandbox != "" {
-				reply["approvalPolicy"], reply["sandbox"] = "untrusted", map[string]any{"type": sandbox}
+				reply["approvalPolicy"], reply["sandbox"] = firstNonEmpty(os.Getenv("PERSONA_FAKE_CODEX_APPROVAL"), "untrusted"), map[string]any{"type": sandbox}
 			}
 			result = reply
 		}

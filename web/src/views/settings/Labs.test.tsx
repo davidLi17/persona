@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Settings › Labs (#9877) through the generic configuration form: the terminal renderer module's choice kept in this
-// browser (Standard as no key), the old WebGL switch shown as WebGL, a value from another version named and left until a
+// browser (Standard as an explicit opt-out), the old WebGL switch shown as WebGL, a value from another version named and left until a
 // choice replaces it, a browser that won't keep the choice saying the save is unconfirmed, and another tab's change.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -10,6 +10,7 @@ import { forgetModuleSwitches, moduleSwitchedOff } from "../../core/module-switc
 import { t } from "../../i18n";
 import { allTypes } from "../../lib/configuration/fixtures/shared";
 import type { ConfigurationUpdate } from "../../lib/configuration/contract";
+import { TERMINAL_LOCAL_OUTPUT_KEY, terminalLocalOutputEnabled } from "../../lib/labs";
 import { resetTasksKernelStateForTest } from "../../lib/labs-tasks-kernel";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
 import { resetRoster } from "../../lib/managers";
@@ -92,7 +93,7 @@ describe("Settings › Labs", () => {
 
   it("shows the module's default in the footer and its scope, activation and rollback as details", async () => {
     await render();
-    expect(field().textContent).toContain(`${t("settings-configuration.default")} ${t("settings-labs.terminal_renderer_standard")}`);
+    expect(field().textContent).toContain(`${t("settings-configuration.default")} ${t("settings-labs.terminal_renderer_webgl")}`);
     expect([...field().querySelectorAll("dt")].map((d) => d.textContent)).toEqual([t("settings-labs.scope"), t("settings-labs.activation"), t("settings-labs.rollback")]);
     expect([...field().querySelectorAll("dd")].map((d) => d.textContent)).toEqual([
       t("settings-labs.scope_browser"),
@@ -101,23 +102,61 @@ describe("Settings › Labs", () => {
     ]);
   });
 
-  it("offers Standard and WebGL as one named choice, Standard chosen with nothing saved", async () => {
+  it("offers Standard and WebGL as one named choice, WebGL chosen with nothing saved", async () => {
     await render();
     expect(field().querySelector('[role="radiogroup"]')?.getAttribute("aria-label")).toBe(t("settings-labs.terminal_renderer"));
     expect(radios().map((r) => r.textContent)).toEqual([t("settings-labs.terminal_renderer_standard"), t("settings-labs.terminal_renderer_webgl")]);
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
   });
 
-  it("keeps WebGL as the old switch's value, says it is saved, and Reset removes it again", async () => {
+  it("saves Standard as an explicit opt-out and Reset restores the WebGL default", async () => {
     await render();
-    await click(radios()[1]);
-    expect(localStorage.getItem(KEY)).toBe("1");
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
+    await click(radios()[0]);
+    expect(localStorage.getItem(KEY)).toBe("0");
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
     expect(field().textContent).toContain(t("settings-configuration.saved"));
     const reset = [...field().querySelectorAll("button")].find((b) => b.textContent === t("settings-configuration.reset"))!;
     await click(reset);
     expect(localStorage.getItem(KEY)).toBeNull();
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
+  });
+
+  it("offers faster local terminal output as a default-off Desktop trial", async () => {
+    await render();
+    const row = host.querySelector('[data-settings-row="configuration-terminal-local-output-local_output"]')!;
+    const label = t("settings-labs.terminal_local_output_title");
+    const toggle = row.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
+    expect(row.textContent).toContain(t("settings-labs.terminal_local_output_hint"));
+    expect([...row.querySelectorAll("dd")].map((d) => d.textContent)).toEqual([
+      t("settings-labs.terminal_local_output_scope"),
+      t("settings-labs.terminal_local_output_activation"),
+      t("settings-labs.terminal_local_output_rollback"),
+    ]);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(terminalLocalOutputEnabled()).toBe(true);
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
+    await click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(localStorage.getItem(TERMINAL_LOCAL_OUTPUT_KEY)).toBeNull();
+  });
+
+  it("offers the main chat's task disclosure as an opt-in browser setting", async () => {
+    await render();
+    const row = host.querySelector('[data-configuration="sidebar-main-tasks"] [data-configuration-field="main_tasks"]');
+    const toggle = row?.querySelector<HTMLButtonElement>('[role="switch"]');
+    expect(row).not.toBeNull();
+    expect(row!.textContent).toContain(t("settings-labs.sidebar_main_tasks_title"));
+    expect([...row!.querySelectorAll("dd")].map((d) => d.textContent)).toEqual([
+      t("settings-labs.scope_browser"),
+      t("settings-labs.sidebar_main_tasks_activation"),
+      t("settings-labs.sidebar_main_tasks_rollback"),
+    ]);
+    expect(toggle?.getAttribute("aria-checked")).toBe("false");
+    await click(toggle!);
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
+    expect(localStorage.getItem("persona.labs.sidebar_main_tasks")).toBe("1");
   });
 
   it("shows WebGL for the WebGL switch saved before Labs", async () => {
@@ -130,11 +169,11 @@ describe("Settings › Labs", () => {
   it("names a saved value it doesn't recognize, leaves it, and replaces it once a choice is made", async () => {
     localStorage.setItem(KEY, "webgl2");
     await render();
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
     expect(field().textContent).toContain(t("settings-labs.invalid"));
     expect(localStorage.getItem(KEY)).toBe("webgl2");
-    await click(radios()[1]);
-    expect(localStorage.getItem(KEY)).toBe("1");
+    await click(radios()[0]);
+    expect(localStorage.getItem(KEY)).toBe("0");
     expect(field().textContent).not.toContain(t("settings-labs.invalid"));
   });
 
@@ -143,9 +182,9 @@ describe("Settings › Labs", () => {
       throw new DOMException("full", "QuotaExceededError");
     });
     await render();
-    await click(radios()[1]);
+    await click(radios()[0]);
     expect(field().querySelector('[role="alert"]')?.textContent).toBe(t("settings-labs.save_failed"));
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
     expect(field().querySelector("[aria-live]")?.textContent).not.toContain(t("settings-configuration.saved"));
   });
 
@@ -155,15 +194,15 @@ describe("Settings › Labs", () => {
     });
     await render();
     expect(field().textContent).toContain(t("settings-labs.unreadable"));
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
   });
 
   it("follows a choice made in another tab", async () => {
     await render();
-    localStorage.setItem(KEY, "1");
+    localStorage.setItem(KEY, "0");
     act(() => void window.dispatchEvent(new StorageEvent("storage", { key: KEY })));
     await settle();
-    expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
+    expect(chosen()).toBe(t("settings-labs.terminal_renderer_standard"));
   });
 
   it("shows New To-dos & Tasks on by default and saves opt-out and Reset for the chosen manager", async () => {
@@ -211,52 +250,25 @@ describe("Settings › Labs", () => {
     }
   });
 
-  it("shows Unified Integrations & Extensions on by default and saves an opt-out for the chosen manager", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  it.each([false, true])("omits the graduated Integrations card when the old routing flag is %s", async (enabled) => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
       if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
-      if (url.endsWith("/api/v1/assistant")) {
-        if (init?.method === "PUT") {
-          const body = JSON.parse(String(init.body ?? "{}")) as { integrations_v2?: boolean };
-          return new Response(JSON.stringify({ manager: "example", todos_v2: false, integrations_v2: body.integrations_v2 === true }), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          });
-        }
-        return new Response(JSON.stringify({ manager: "example", todos_v2: false, integrations_v2: true }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
+      if (url.endsWith("/api/v1/assistant")) return Response.json({ manager: "example", integrations_v2: enabled, todos_v2: false });
       return new Response("{}", { status: 404 });
     });
     chooseManager("example");
     try {
       await render();
-      const integrationsForm = host.querySelector<HTMLElement>('[data-configuration="assistant-integrations-v2"]');
-      expect(integrationsForm).not.toBeNull();
-      const row = integrationsForm!.querySelector<HTMLElement>('[data-configuration-field="integrations_v2"]')!;
-      expect(row.textContent).toContain(t("settings-labs.integrations_v2_title"));
-      expect(row.textContent).toContain(t("settings-labs.integrations_v2_hint"));
-      expect([...row.querySelectorAll("dt")].map((d) => d.textContent)).toEqual([
-        t("settings-labs.scope"),
-        t("settings-labs.activation"),
-        t("settings-labs.rollback"),
-      ]);
-      const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
-      expect(toggle.getAttribute("aria-checked")).toBe("true");
-      await click(toggle);
-      expect(toggle.getAttribute("aria-checked")).toBe("false");
-      const putCall = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
-      expect(putCall).toBeDefined();
-      expect(new Headers(putCall?.[1]?.headers).get(MANAGER_HEADER)).toBe("example");
-      expect(JSON.parse(String(putCall?.[1]?.body))).toEqual({ integrations_v2: false, expected_integrations_v2: true });
+      expect(host.querySelector('[data-configuration-field="todos_v2"]')).not.toBeNull();
+      expect(host.querySelector('[data-configuration-field="integrations_v2"]')).toBeNull();
+      expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
     } finally {
       act(() => chooseManager(null));
     }
   });
 
-  it("keeps unified integrations and other assistant trials read-only when an older manager omits their flags", async () => {
+  it("keeps assistant trials read-only when an older manager omits their flags", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
@@ -274,8 +286,8 @@ describe("Settings › Labs", () => {
       for (const [field, hint] of [
         ["todos_v2", t("settings-labs.todos_v2_unsupported")],
         ["tasks_kernel", t("settings-labs.tasks_kernel_unsupported")],
-        ["integrations_v2", t("settings-labs.integrations_v2_unsupported")],
         ["timeline_highlights", t("settings-labs.timeline_highlights_unsupported")],
+        ["collaboration_roles", t("settings-labs.collaboration_roles_unsupported")],
         ["agents_highlights", t("settings-labs.agents_highlights_unsupported")],
       ]) {
         const row = host.querySelector<HTMLElement>(`[data-configuration-field="${field}"]`)!;
@@ -289,7 +301,10 @@ describe("Settings › Labs", () => {
     }
   });
 
-  it("mounts the assistant-scoped Chat timeline highlights toggle and persists optimistic updates", async () => {
+  it.each([
+    ["timeline_highlights", "assistant-timeline-highlights"],
+    ["collaboration_roles", "assistant-collaboration-roles"],
+  ])("mounts the assistant-scoped %s toggle and persists compare-and-swap updates", async (field, id) => {
     let enabled = false;
     const writes: unknown[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -297,36 +312,36 @@ describe("Settings › Labs", () => {
       if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (!url.endsWith("/api/v1/assistant")) return new Response("{}", { status: 404 });
       if (init?.method === "PUT") {
-        const body = JSON.parse(String(init.body ?? "{}")) as { timeline_highlights?: boolean };
+        const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
         writes.push(body);
         expect(new Headers(init.headers).get(MANAGER_HEADER)).toBe("example");
-        enabled = body.timeline_highlights === true;
+        enabled = body[field] === true;
       }
-      return Response.json({ manager: "example", todos_v2: false, integrations_v2: true, timeline_highlights: enabled });
+      return Response.json({ manager: "example", todos_v2: false, integrations_v2: true, [field]: enabled });
     });
     chooseManager("example");
     try {
       await render();
-      const form = host.querySelector<HTMLElement>('[data-configuration="assistant-timeline-highlights"]')!;
+      const form = host.querySelector<HTMLElement>(`[data-configuration="${id}"]`)!;
       expect(form).not.toBeNull();
-      const row = form.querySelector<HTMLElement>('[data-configuration-field="timeline_highlights"]')!;
-      expect(row.textContent).toContain(t("settings-labs.timeline_highlights_title"));
-      expect(row.textContent).toContain(t("settings-labs.timeline_highlights_hint"));
+      const row = form.querySelector<HTMLElement>(`[data-configuration-field="${field}"]`)!;
+      expect(row.textContent).toContain(t(`settings-labs.${field}_title`));
+      expect(row.textContent).toContain(t(`settings-labs.${field}_hint`));
       expect([...row.querySelectorAll("dd")].map((d) => d.textContent)).toEqual([
-        t("settings-labs.timeline_highlights_scope"),
-        t("settings-labs.timeline_highlights_activation"),
-        t("settings-labs.timeline_highlights_rollback"),
+        t(`settings-labs.${field}_scope`),
+        t(`settings-labs.${field}_activation`),
+        t(`settings-labs.${field}_rollback`),
       ]);
       const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
       expect(toggle.getAttribute("aria-checked")).toBe("false");
       await click(toggle);
       expect(toggle.getAttribute("aria-checked")).toBe("true");
-      expect(row.textContent).toContain(t("settings-labs.timeline_highlights_saved"));
+      expect(row.textContent).toContain(t(`settings-labs.${field}_saved`));
       await click(toggle);
       expect(toggle.getAttribute("aria-checked")).toBe("false");
       expect(writes).toEqual([
-        { timeline_highlights: true, expected_timeline_highlights: false },
-        { timeline_highlights: false, expected_timeline_highlights: true },
+        { [field]: true, [`expected_${field}`]: false },
+        { [field]: false, [`expected_${field}`]: true },
       ]);
     } finally {
       act(() => chooseManager(null));
@@ -546,8 +561,8 @@ describe("Settings › Labs", () => {
     }
   });
 
-  it("mounts tasks_kernel off by default with subordinate personal-todos greyed out, then updates on toggle without touching todos_v2", async () => {
-    let tasksKernel = false;
+  it("opts out of default-on Task Kernel and restores the module controls with Reset", async () => {
+    let tasksKernel = true;
     const writes: unknown[] = [];
     connectModuleHub(getState, subscribe);
     Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE] });
@@ -572,10 +587,15 @@ describe("Settings › Labs", () => {
       const todosToggle = host.querySelector<HTMLButtonElement>('[data-configuration-field="todos_v2"] [role="switch"]')!;
       expect(todosToggle.getAttribute("aria-checked")).toBe("true");
 
-      // tasks_kernel is off by default and personal-todos sub-switch is greyed out/disabled
       const kernelForm = host.querySelector<HTMLElement>('[data-configuration="assistant-tasks-kernel"]')!;
-      expect(kernelForm).not.toBeNull();
-      const kernelToggle = kernelForm.querySelector<HTMLButtonElement>('[data-configuration-field="tasks_kernel"] [role="switch"]')!;
+      const kernelField = kernelForm.querySelector<HTMLElement>('[data-configuration-field="tasks_kernel"]')!;
+      const kernelToggle = kernelField.querySelector<HTMLButtonElement>('[role="switch"]')!;
+      const resetKernel = () => [...kernelField.querySelectorAll<HTMLButtonElement>("button")]
+        .find((button) => button.textContent === t("settings-configuration.reset"));
+      expect(kernelToggle.getAttribute("aria-checked")).toBe("true");
+      expect(resetKernel()).toBeUndefined();
+
+      await click(kernelToggle);
       expect(kernelToggle.getAttribute("aria-checked")).toBe("false");
 
       const subRow = kernelForm.querySelector<HTMLElement>('[data-tasks-kernel-module="personal-todos"]')!;
@@ -584,10 +604,9 @@ describe("Settings › Labs", () => {
       expect(subSwitch.disabled).toBe(true);
       expect(subRow.textContent).toContain(t("settings-labs.personal_todos_requires_kernel"));
 
-      // Turn tasks_kernel on -> sub-row now explains Manager restart is needed when hub omits module.personal-todos
-      await click(kernelToggle);
+      await click(resetKernel()!);
       expect(kernelToggle.getAttribute("aria-checked")).toBe("true");
-      expect(writes).toEqual([{ tasks_kernel: true }]);
+      expect(writes).toEqual([{ tasks_kernel: false }, { tasks_kernel: true }]);
       expect(subRow.getAttribute("data-subordinate-disabled")).toBeNull();
       expect(subRow.textContent).toContain(t("settings-labs.personal_todos_pending_restart"));
       expect(subSwitch.disabled).toBe(true);

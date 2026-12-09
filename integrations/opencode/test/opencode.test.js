@@ -1179,3 +1179,231 @@ test('plugin assistant shell gates inspect every resource/metadata field, normal
   await askAndExpect('benign_ok', { resources: ['pwd'] }, 'once')
   assert.equal(n.asked.length, 0)
 })
+
+test('OpenCode 2.4+ session_part hydrates derive last_text, items, item, commit, mixed sessions, and live schema upgrades', async (t) => {
+  const d = fakeDb()
+  d.session('ses_v24', { title: 'V24 Session' })
+  // Start on a pre-2.4 schema (no session_part table): legacy inline row + empty aborted assistant row must work cleanly.
+  d.user('ses_v24', 1, 'old question')
+  d.assistant('ses_v24', 2, 'legacy inline reply')
+  d.assistant('ses_v24', 3, '', { finish: 'error', error: { type: 'aborted' } })
+
+  const { n, host } = await setup(t, { db: d })
+  const ctx = fakeCtx()
+  host.register(ctx)
+  await n.ready
+
+  await until('pre-2.4 session listed', () => n.last('runtime.sessions')?.sessions.some((s) => s.session_id === 'ses_v24'))
+  assert.equal(n.last('runtime.sessions').sessions.find((s) => s.session_id === 'ses_v24').last_text, 'legacy inline reply')
+
+  // Simulate an in-place OpenCode 2.4 upgrade adding session_part while the runtime stays connected.
+  d.db.exec(`create table session_part (
+    message_id text not null,
+    session_id text not null,
+    ordinal integer not null,
+    type text not null,
+    call_id text,
+    time_created integer not null,
+    time_updated integer not null,
+    data text not null,
+    primary key (message_id, ordinal)
+  );
+  create index session_part_session_message_idx on session_part (session_id, message_id, ordinal);`)
+  const insertPart = (sessionId, msgSeq, ordinal, part) => {
+    const msgId = `msg_${sessionId}_${msgSeq}`
+    d.db.prepare('insert into session_part (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data) values (?,?,?,?,?,?,?,?)')
+      .run(msgId, sessionId, ordinal, part.type, part.id ?? null, T0 + msgSeq, T0 + msgSeq, JSON.stringify(part))
+  }
+
+  // Establish commit baseline at seq 3, then add a 2.4+ turn whose session_message.data.content is [].
+  await host.commit('ses_v24')
+  await n.peer.call('session.watch', { session_id: 'ses_v24', since_seq: 3 })
+
+  d.user('ses_v24', 4, 'new question')
+  d.assistant('ses_v24', 5, '')
+  insertPart('ses_v24', 5, 0, { type: 'reasoning', text: 'checking status' })
+  insertPart('ses_v24', 5, 1, {
+    type: 'tool',
+    id: 'call_v24_1',
+    name: 'shell',
+    state: { status: 'completed', input: { command: 'echo ok' }, content: [{ type: 'text', text: 'ok\n' }] },
+  })
+  insertPart('ses_v24', 5, 2, { type: 'text', text: 'All systems nominal.' })
+
+  // Incremental commit pushes hydrated items for watched sessions.
+  await host.commit('ses_v24')
+  await until('hydrated commit batch pushed', () => n.all('session.items').some((b) => b.to_seq === 5))
+  const pushed = n.all('session.items').find((b) => b.to_seq === 5)
+  assert.deepEqual(
+    pushed.items.map((it) => [it.id, it.kind, it.text ?? it.tool_name]),
+    [
+      ['4#0', 'text', 'new question'],
+      ['5#0', 'thinking', 'checking status'],
+      ['5#2', 'tool_use', 'Bash'],
+      ['5#3', 'tool_result', 'ok\n'],
+      ['5#4', 'text', 'All systems nominal.'],
+    ],
+  )
+
+  // Full page read preserves mixed inline (seq 2) + aborted (seq 3) + session_part (seq 5) messages.
+  const pageRes = await n.peer.call('session.items', { session_id: 'ses_v24', limit: 20 })
+  assert.deepEqual(
+    pageRes.items.map((it) => [it.id, it.kind, it.text ?? it.tool_name]),
+    [
+      ['1#0', 'text', 'old question'],
+      ['2#0', 'text', 'legacy inline reply'],
+      ['3#0', 'notice', '已中断'],
+      ['4#0', 'text', 'new question'],
+      ['5#0', 'thinking', 'checking status'],
+      ['5#2', 'tool_use', 'Bash'],
+      ['5#3', 'tool_result', 'ok\n'],
+      ['5#4', 'text', 'All systems nominal.'],
+    ],
+  )
+
+  // Single-item lookup (`session.item`) resolves parts stored in session_part.
+  const single = await n.peer.call('session.item', { session_id: 'ses_v24', item_id: '5#4' })
+  assert.equal(single.text, 'All systems nominal.')
+
+  // Session list preview (`derive` -> `last_text`) reflects the session_part assistant text.
+  host.runtime.sessionsChanged(0)
+  await until('session_part last_text pushed', () => n.last('runtime.sessions')?.sessions.find((s) => s.session_id === 'ses_v24')?.last_text === 'All systems nominal.')
+})
+
+test('sessions archived in opencode (time_archived set) are not revived by createdSessions or pinned fallback', async (t) => {
+  const d = fakeDb()
+  let clock = Date.now()
+  const { n, host } = await setup(t, { db: d, now: () => clock })
+  const ctx = fakeCtx()
+  ctx.session.create = async () => {
+    d.session('ses_created_arch')
+    d.user('ses_created_arch', 1, 'hello')
+    d.assistant('ses_created_arch', 2, 'done reply')
+    return { id: 'ses_created_arch', title: 'Created then archived' }
+  }
+  host.register(ctx)
+  await n.ready
+
+  await n.peer.call('session.start', { cwd: '/w/app', prompt: 'hello' })
+  await until('started session listed', () =>
+    n.last('runtime.sessions')?.sessions?.some((s) => s.session_id === 'ses_created_arch'))
+
+  // Also create a second session that is pinned (running) and then archived in opencode.db.
+  d.session('ses_pinned_arch')
+  d.user('ses_pinned_arch', 1, 'work')
+  d.assistant('ses_pinned_arch', 2, 'finished')
+  ctx.emit('session.execution.started', { sessionID: 'ses_pinned_arch' })
+  await until('pinned session listed', () =>
+    n.last('runtime.sessions')?.sessions?.some((s) => s.session_id === 'ses_pinned_arch'))
+
+  // Archive both sessions directly in opencode's database (time_archived != null).
+  const archivedAt = clock
+  d.db.prepare('update session_v2 set time_archived = ? where id in (?, ?)').run(archivedAt, 'ses_created_arch', 'ses_pinned_arch')
+  clock += 5000 // expire LIST_CACHE
+  host.runtime.sessionsChanged(0)
+  await until('archived sessions removed from list', () => {
+    const ids = n.last('runtime.sessions')?.sessions?.map((s) => s.session_id) ?? []
+    return !ids.includes('ses_created_arch') && !ids.includes('ses_pinned_arch')
+  })
+})
+
+test('ensureAssistantMcp releases routes on registration error, coalesces concurrent starts, and cleans up mid-registration deletes', async (t) => {
+  const n = await startFakeNode(t, { tools: [] })
+  const d = fakeDb()
+  const host = createOpencodeHost(
+    { openDb: d.openDb, pid: 4254, home: '/home/u' },
+    { socketPath: n.path, retryMs: 20, pushDelayMs: 5, answerFirst: 'local' },
+  )
+  t.after(() => host.stop())
+
+  const dir1 = '/home/u/.persona/assistant'
+  const dir2 = '/home/u/.persona/assistant-del'
+  const mcpAdded = []
+  let seq = 0
+  let addCount = 0
+  let releaseConcurrentAdd
+  let concurrentAddEntered
+  const concurrentAddReady = new Promise((resolve) => { concurrentAddEntered = resolve })
+  let secondConcurrentCreated
+  const secondConcurrentCreateReady = new Promise((resolve) => { secondConcurrentCreated = resolve })
+  let releaseDeletedAdd
+  let deletedAddEntered
+  const deletedAddReady = new Promise((resolve) => { deletedAddEntered = resolve })
+
+  const ctx1 = fakeCtx(dir1)
+  const ctx2 = fakeCtx(dir2)
+  const makeCreate = () => async () => {
+    const id = `ses_mcp_${++seq}`
+    if (seq === 3) secondConcurrentCreated()
+    return { id, title: '' }
+  }
+  const makeMcpAdd = () => async (args) => {
+    addCount++
+    mcpAdded.push(args)
+    if (args.directory === dir1 && addCount === 1) {
+      throw new Error('synthetic mcp add failure')
+    }
+    if (args.directory === dir1 && addCount === 2) {
+      concurrentAddEntered()
+      await new Promise((resolve) => { releaseConcurrentAdd = resolve })
+      return {}
+    }
+    if (args.directory === dir2 && mcpAdded.filter((a) => a.directory === dir2).length === 1) {
+      deletedAddEntered()
+      await new Promise((resolve) => { releaseDeletedAdd = resolve })
+      return {}
+    }
+    return {}
+  }
+  ctx1.session.create = makeCreate()
+  ctx2.session.create = makeCreate()
+  ctx1.mcp = { add: makeMcpAdd() }
+  ctx2.mcp = { add: makeMcpAdd() }
+  host.register(ctx1)
+  host.register(ctx2)
+  await n.ready
+
+  const pingRoute = (config) => fetch(config.url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...config.headers },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+  })
+
+  // 1. Failed ctx.mcp.add must release its allocated HTTP MCP route instead of leaking it.
+  await n.peer.call('session.start', { cwd: dir1, assistant: true })
+  assert.equal(mcpAdded.length, 1)
+  const failedRes = await pingRoute(mcpAdded[0].config)
+  assert.equal(failedRes.status, 404, 'failed MCP registration must release its allocated route')
+
+  // 2. Two concurrent starts in the same directory must coalesce into a single MCP registration.
+  const firstConcurrent = n.peer.call('session.start', { cwd: dir1, assistant: true })
+  await concurrentAddReady
+  const secondConcurrent = n.peer.call('session.start', { cwd: dir1, assistant: true })
+  await secondConcurrentCreateReady
+  await new Promise((resolve) => setImmediate(resolve))
+  releaseConcurrentAdd()
+  await Promise.all([firstConcurrent, secondConcurrent])
+  const dir1Adds = mcpAdded.filter((a) => a.directory === dir1)
+  assert.equal(dir1Adds.length, 2, 'concurrent starts must not register duplicate routes for the same directory')
+  assert.equal((await pingRoute(dir1Adds[1].config)).status, 200)
+
+  // 3. Deleting the owning session mid-registration must release the route and allow a later session to wire the directory.
+  t.after(() => { releaseConcurrentAdd?.(); releaseDeletedAdd?.() })
+  const doomedStart = n.peer.call('session.start', { cwd: dir2, assistant: true })
+  await deletedAddReady
+  const deletedSessionId = `ses_mcp_${seq}`
+  host.runtime.sessionsChanged(0)
+  await until('doomed session listed', () => n.last('runtime.sessions')?.sessions?.some((s) => s.session_id === deletedSessionId))
+  ctx1.emit('session.deleted', { sessionID: deletedSessionId })
+  await until('session.deleted handled by forget()', () => !n.last('runtime.sessions')?.sessions?.some((s) => s.session_id === deletedSessionId))
+  releaseDeletedAdd()
+  await doomedStart
+  const doomedRoute = mcpAdded.find((a) => a.directory === dir2)
+  assert.equal((await pingRoute(doomedRoute.config)).status, 404, 'route for a session deleted mid-registration must be released')
+
+  // A subsequent live session in dir2 must register a fresh, working MCP route.
+  await n.peer.call('session.start', { cwd: dir2, assistant: true })
+  const dir2Adds = mcpAdded.filter((a) => a.directory === dir2)
+  assert.equal(dir2Adds.length, 2, 'directory must not remain poisoned after mid-registration delete')
+  assert.equal((await pingRoute(dir2Adds[1].config)).status, 200)
+})

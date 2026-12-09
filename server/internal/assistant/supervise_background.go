@@ -1,12 +1,15 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -29,9 +32,6 @@ type backgroundBook struct {
 	mu     sync.Mutex
 	rounds superviseRounds
 }
-
-// purposeSupervise is the model purpose the background supervisor runs under; it inherits the main chat's.
-const purposeSupervise = "assistant.supervise"
 
 // backgroundGrace is how long after its start a legacy background conversation counts as there without its machine
 // listing it yet.
@@ -379,6 +379,77 @@ func (s *Service) backgroundThere(ctx context.Context, cfg Settings, id string) 
 	return !listed
 }
 
+func (s *Service) isPlaceholderBackground(machine string, c proto.Session) bool {
+	if c.LogicalPlaceholder || (c.Status == proto.StatusOffline && s.isLogicalOfflineRow(c)) {
+		return true
+	}
+	if ns, ok := s.nodeSession(machine, c.SessionID); ok && ns.LogicalPlaceholder {
+		return true
+	}
+	return false
+}
+
+func (s *Service) backgroundSessionEligible(cfg Settings, c proto.Session) bool {
+	return c.Assistant && !c.IsDeleted() && !c.Archived && !c.LogicalPlaceholder &&
+		c.ReadOnlyReason == "" && !runtimeSessionLacksSupervisionPolicy(c) && !s.backgroundSignedOut(cfg, c)
+}
+
+// backgroundReviewerAvailable reports whether configured background supervisor id is currently reachable and
+// eligible to review an active internal card for main. Unlike backgroundThere (which keeps legacy supervision
+// queues parked while a machine is temporarily offline), an active card blocks a live turn with a bounded
+// expiry: a missing, deleted, archived, read-only, placeholder, policy-less, signed-out, or offline/switched-
+// machine reviewer is treated as unavailable so internalReviewer can rebuild one via startBackground (or fail
+// closed if starting fails) instead of stranding the card.
+func (s *Service) backgroundReviewerAvailable(ctx context.Context, cfg Settings, id string) bool {
+	if id == "" || id == cfg.Main || s.isArchived(id) {
+		return false
+	}
+	home := s.canonical(cfg.MachineID)
+	bgMachine := s.canonical(cmp.Or(cfg.BackgroundSupervisorMachineID, cfg.MachineID))
+	if bgMachine == "" {
+		return false
+	}
+	onHome := home == "" || bgMachine == home
+	if s.backgroundFresh(cfg, id) && onHome {
+		return true
+	}
+	if d, ok := s.device(ctx, bgMachine); ok {
+		if !d.Online || !d.Reachable {
+			return false
+		}
+	} else if !onHome {
+		return false
+	}
+	var res struct {
+		Session proto.Session `json:"session"`
+		OK      bool          `json:"ok"`
+	}
+	if err := s.call(ctx, bgMachine, DeviceSessionGet, map[string]any{"session_id": id}, &res); err != nil {
+		if errors.Is(err, ErrNoDevice) || !onHome {
+			return false
+		}
+		return true
+	}
+	if res.OK && !s.isPlaceholderBackground(bgMachine, res.Session) {
+		return s.backgroundSessionEligible(cfg, res.Session)
+	}
+	list, err := s.sessions(ctx, bgMachine)
+	if err != nil {
+		return onHome
+	}
+	listed := false // the node listed since this manager started: a real assistant conversation is in its list
+	for _, c := range list {
+		if c.SessionID == id {
+			if s.isPlaceholderBackground(bgMachine, c) {
+				continue
+			}
+			return s.backgroundSessionEligible(cfg, c)
+		}
+		listed = listed || (c.Assistant && !s.isPlaceholderBackground(bgMachine, c))
+	}
+	return onHome && !listed
+}
+
 // backgroundSignedOut: background supervisor c, started before this manager, ended its last turn "Not logged in". It was
 // made in a new private profile with no login, as every conversation the hub started was until #6015, and a conversation
 // cannot move to another profile: it counts as gone, and its queued legacy work moves to main rather than starting a
@@ -403,7 +474,7 @@ func (s *Service) startBackground(ctx context.Context) (string, error) {
 	defer cancel()
 	sctx = context.WithValue(sctx, supervisionStartup{}, supervisionrole.RoleBackground())
 	c, err := s.startConversation(sctx, startParams{Text: prompts.RenderSupervisorStart(prompts.SupervisorStart{Owner: s.owner(ctx)}),
-		Purpose: purposeSupervise, Origin: OriginTask, Source: &proto.MessageSource{Kind: proto.SourceSupervision}})
+		Purpose: models.PurposeSupervise, Origin: OriginTask, Source: &proto.MessageSource{Kind: proto.SourceSupervision}})
 	if err != nil {
 		return "", err
 	}
@@ -457,7 +528,7 @@ func (s *Service) backgroundNeeded(ctx context.Context, cfg Settings, list []sup
 // the purpose cannot be resolved: the conversation then goes on with what it ran last.
 func (s *Service) backgroundModel(ctx context.Context, params map[string]any) {
 	p := maps.Clone(params)
-	if err := preservePermissionMode(p, func() error { return s.applyModel(ctx, purposeSupervise, p) }); err != nil {
+	if err := preservePermissionMode(p, func() error { return s.models().ApplyModel(ctx, models.PurposeSupervise, p) }); err != nil {
 		s.logf("supervise: the background supervisor's model: %v; it keeps what it ran last", err)
 		return
 	}

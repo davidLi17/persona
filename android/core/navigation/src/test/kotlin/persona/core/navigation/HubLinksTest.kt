@@ -49,6 +49,9 @@ class HubLinksTest {
         assertEquals(HubPage.NewConversation, page("$hub/persona/new"))
         assertEquals(HubPage.Screen(TodoDetailRoute("todo_1")), page("$hub/todos/todo_1"))
         assertEquals(HubPage.Screen(TodosRoute), page("$hub/todos"))
+        assertEquals(HubPage.Knowledge("docs"), page("persona://kb/docs"))
+        assertEquals(HubPage.KnowledgeEntry("docs", "notes/plan.md"), page("persona://kb/docs/notes/plan.md"))
+        assertNull(page("persona://kb/unknown"))
         assertEquals(HubPage.Screen(InboxRoute), page("$hub/inbox"))
         assertEquals(HubPage.Screen(InboxItemRoute("mail:1")), page("$hub/inbox/mail:1"))
         assertEquals(HubPage.Screen(AgentsRoute), page("$hub/agents"))
@@ -78,6 +81,11 @@ class HubLinksTest {
 
     @Test fun webSettingsTabLinksResolvePromotedAndGroupedPages() {
         assertEquals(HubPage.Screen(SavedPromptsRoute), page("$hub/settings?tab=prompts"))
+        assertEquals(HubPage.Screen(AssistantRepositoriesRoute), page("$hub/settings?tab=repositories"))
+        assertEquals(HubPage.Screen(AssistantSkillsRoute), page("$hub/settings?tab=skills"))
+        assertEquals(HubPage.Screen(SettingsPageRoute(SettingsPage.Triage)), page("$hub/settings?tab=automation"))
+        assertEquals(HubPage.Screen(SettingsPageRoute(SettingsPage.StandingAuthorizations)), page("$hub/settings?tab=safety"))
+        assertEquals(HubPage.Screen(SettingsPageRoute(SettingsPage.StandingAuthorizations)), page("$hub/settings?tab=permissions"))
         assertEquals(HubPage.Screen(SettingsPageRoute(SettingsPage.General)), page("$hub/settings?tab=general"))
         assertEquals(HubPage.Screen(SettingsPageRoute(SettingsPage.Appearance)), page("$hub/settings?tab=appearance"))
         assertEquals(HubPage.Screen(SettingsPageRoute(SettingsPage.Advanced)), page("$hub/settings?tab=advanced"))
@@ -138,12 +146,14 @@ class HubLinksTest {
         )
     }
 
-    @Test fun savedPromptsParentRestoreRemainsIntact() {
-        val resolved = Router().parse(RouteInput.Internal(SavedPromptsRoute))
-        assertEquals(SavedPromptsRoute, resolved?.key)
-        val stack = mutableListOf<androidx.navigation3.runtime.NavKey>(AssistantRoute, SavedPromptsRoute)
-        restoreSecondaryParents(stack)
-        assertEquals(listOf<androidx.navigation3.runtime.NavKey>(AssistantRoute, SettingsRoute, SavedPromptsRoute), stack)
+    @Test fun savedPromptsRepositoriesAndSkillsParentRestoreRemainIntact() {
+        for (route in listOf<androidx.navigation3.runtime.NavKey>(SavedPromptsRoute, AssistantRepositoriesRoute, AssistantSkillsRoute)) {
+            val resolved = Router().parse(RouteInput.Internal(route))
+            assertEquals(route, resolved?.key)
+            val stack = mutableListOf(AssistantRoute, route)
+            restoreSecondaryParents(stack)
+            assertEquals(listOf(AssistantRoute, SettingsRoute, route), stack)
+        }
     }
 
     @Test fun leavesPagesWithoutAScreenToTheWeb() {

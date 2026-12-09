@@ -156,6 +156,8 @@ func (n *Node) runtimeCloseTarget(id string) (*runtimeConn, bool) {
 	return h, true
 }
 
+type runtimeRetireCloseKey struct{}
+
 // runtimeClose uses the runtime's own close for a live, terminal-less runtime session. The runtime's close is the
 // existing session.close path, including its capability check and gate release; retire reports it as closed only when
 // that call succeeds.
@@ -164,7 +166,7 @@ func (n *Node) runtimeClose(ctx context.Context, h *runtimeConn, id string) (boo
 	if err != nil {
 		return false, err
 	}
-	_, err, handled := n.runtimeHandle(ctx, h, "session.close", params)
+	_, err, handled := n.runtimeHandle(context.WithValue(ctx, runtimeRetireCloseKey{}, true), h, "session.close", params)
 	if !handled {
 		return false, refusal(notRetirable, "this runtime session has no close", nil)
 	}
@@ -243,7 +245,7 @@ func (n *Node) verifyRetireActivityGuardLocked(ctx context.Context, id string, g
 	if guard.ExpectedPane != "" && a.PaneID != guard.ExpectedPane {
 		return false, refusal(notRetirable, "session pane changed", nil)
 	}
-	if head := n.dialogOn(id, a.PaneID); head != "" {
+	if n.retireDialogOpen(ctx, id, a) {
 		return false, refusal(notRetirable, "session has an open dialog", nil)
 	}
 	if head := n.allowDialog(id); head != "" {
@@ -275,6 +277,14 @@ func (n *Node) verifyRetireActivityGuardLocked(ctx context.Context, id string, g
 	return true, nil
 }
 
+// retireDialogOpen checks a reporting pane directly because a terminal-only dialog may be between background reads.
+func (n *Node) retireDialogOpen(ctx context.Context, id string, a host.Agent) bool {
+	if a.OSC7501 != nil && a.OSC7501.Authoritative {
+		return n.dialogShown(ctx, a.PaneID)
+	}
+	return n.dialogOn(id, a.PaneID) != ""
+}
+
 func (n *Node) currentSessionActivity(id string, a host.Agent) (rev int64, updatedAt time.Time, hasTranscript bool) {
 	if p := n.transcriptPath(id); p != "" {
 		if st, err := os.Stat(p); err == nil {
@@ -303,6 +313,10 @@ func (n *Node) closeExited(ctx context.Context, id string) (bool, error) {
 // closeIdleTerminal applies the owner's close-on-end setting without bypassing automatic retirement's guard.
 // The running Agent's Close and an already exited Agent's shell both recheck input at their irreversible boundaries.
 func (n *Node) closeIdleTerminal(ctx context.Context, id string, cause proto.StopCause) (stopped, closed bool, err error) {
+	if !n.terminalReclaimAllowed(ctx, id, agentTerminalGrace()) {
+		stopped, err = n.stopWithGuard(ctx, id, true, cause, true)
+		return stopped, false, err
+	}
 	release := n.recovery.lock(id)
 	defer release()
 	if err := ctx.Err(); err != nil {
@@ -411,7 +425,7 @@ func (n *Node) resolveStopRuntime(ctx context.Context, id string) error {
 	if _, _, held := n.agyOpenIn(id); held || n.agyHasRawPaneAttribution(conversation) {
 		return nil
 	}
-	switch agyPresenceLockProbe(filepath.Join(n.agyDataRoot(), "presence", conversation+".lock")) {
+	switch agyPresenceLockProbe(filepath.Join(n.agyRootFor(conversation), "presence", conversation+".lock")) {
 	case agyLockHeld, agyLockUnknown:
 		return nil
 	}
@@ -623,8 +637,13 @@ func (n *Node) quitAgent(ctx context.Context, id, pane string) (bool, error) {
 }
 
 func (n *Node) quitAgentChecked(ctx context.Context, id, pane string, before func() error) (bool, error) {
+	return n.quitAgentRounds(ctx, id, pane, nil, before)
+}
+
+// quitAgentRounds uses a fresh snapshot of only the named host when one is supplied.
+func (n *Node) quitAgentRounds(ctx context.Context, id, pane string, only host.Host, before func() error) (bool, error) {
 	for range stopRounds {
-		stopped, err := n.quitAgentRound(ctx, id, pane, nil, false, before)
+		stopped, err := n.quitAgentRound(ctx, id, pane, only, only != nil, before)
 		if err != nil {
 			return false, err
 		}
@@ -939,6 +958,11 @@ func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string,
 	if err := os.WriteFile(file, b, 0o600); err != nil {
 		return err
 	}
+	ctx, err = n.prepareHerdrCoreProgram(ctx, launch, localInvocation(n.bin, shellQuote)+" codex-start "+localShellQuote(file), "")
+	if err != nil {
+		return err
+	}
+	defer cleanupHerdrCoreStart(ctx)
 	created, err := n.newTab(ctx, launch, st.Cwd, ws, tabName, id)
 	if err != nil {
 		return err
@@ -951,7 +975,7 @@ func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string,
 		return n.startTabFailed(ctx, launch, created, ws, id, err)
 	}
 	shells := n.startPaneShells(ctx, launch, created)
-	typed, err := n.runAgentCommand(ctx, launch, created, ws, "", n.agentStartCommand(shellQuote(n.bin)+" codex-start "+shellQuote(file), shellQuote, shells...), shells...) // typedstart.go
+	typed, err := n.runAgentCommand(ctx, launch, created, ws, "", n.agentStartCommand(localInvocation(n.bin, shellQuote)+" codex-start "+localShellQuote(file), shellQuote, shells...), shells...) // typedstart.go
 	if err != nil {
 		if adoptedPane(ctx) != nil && prompt != "" && n.codexMessageMayHaveGone(ctx, pane, file) {
 			return unconfirmedStart(err) // a switch's message may be in it (engine_switch.go)

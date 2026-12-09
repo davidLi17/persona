@@ -1,9 +1,8 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,15 +11,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/cardburst"
+	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
+	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
+	"github.com/nwverse/persona/server/internal/shellread"
 )
 
 // Asks go to the supervisor first (docs/assistant/unified-entry.md "Asks go to the supervisor first"). A card a
@@ -83,13 +84,25 @@ type askRoute struct {
 	// reach the user (an escalation) without a supervisor's context, it only goes back on the apps (ringAsks).
 	maybeTold       bool
 	delivered       bool      // this rung has actually received the card, rather than merely queued its signal
+	inTurn          time.Time // held when this rung was shown the card in its turn (cardShownInTurn): heldAsks leaves it out
+	wakeInFlight    bool      // true while an A2A assistant wake carrying this card in-turn is in flight
 	standaloneUntil time.Time // when a permission with no open to-do becomes answerable in the app
 	// A card that runs past its last rung goes back to its task's supervisor (reminded) and stays there (parked) until
 	// someone answers or escalates it, reminding the supervisor each askHoldFor, reminders times so far, at most
 	// askRemindMax. None of it is kept over a restart: a restored route starts again from the supervisor.
 	reminded, parked bool
 	reminders        int
+	// onChain: the card climbs the custody chain of the agent that raised it (card_route.go routeOnChain): ladder is
+	// the chain's conversations (custody.Chain's levels), it parks at the main conversation and is never handed to the
+	// user, and work is the agent's open supervised to-do, if any. The chain itself is not kept: its conversations are
+	// exactly the ones it covers (custody.Chain.Covers), so the ladder answers who may decide the card.
+	onChain bool
+	work    string
+	tasks   []string // onChain: per rung, the A2A task an agent rung is asked on ("" for a conversation)
 }
+
+// shownInTurn says the rung the card waits at was shown it in its turn (cardShownInTurn).
+func (r *askRoute) shownInTurn() bool { return !r.inTurn.IsZero() && r.inTurn.Equal(r.held) }
 
 func (r *askRoute) at() string {
 	if r == nil || r.step >= len(r.ladder) {
@@ -165,40 +178,11 @@ const (
 )
 
 func (s *Service) escalatedFingerprint(ix proto.Interaction) string {
-	if ix.Kind != proto.IxScreen && ix.Kind != proto.IxQuestion {
-		return ""
-	}
 	machine := ix.MachineID
 	if s.devs != nil && machine != "" {
 		machine = s.devs.Canonical(machine)
 	}
-	h := sha256.New()
-	switch ix.Kind {
-	case proto.IxScreen:
-		if ix.Dialog == nil {
-			return ""
-		}
-		h.Write([]byte(strings.TrimSpace(ix.Dialog.Question)))
-		h.Write([]byte{'\n'})
-		h.Write([]byte(strings.TrimSpace(ix.Dialog.Command)))
-		for _, o := range ix.Dialog.Options {
-			h.Write([]byte{'\n'})
-			h.Write([]byte(strings.TrimSpace(o.Label)))
-		}
-	case proto.IxQuestion:
-		if len(ix.Questions) == 0 {
-			return ""
-		}
-		for _, q := range ix.Questions {
-			h.Write([]byte(strings.TrimSpace(q.Question)))
-			h.Write([]byte{'\n'})
-			for _, o := range q.Options {
-				h.Write([]byte(strings.TrimSpace(o.Label)))
-				h.Write([]byte{'\n'})
-			}
-		}
-	}
-	return machine + "|" + ix.SessionID + "|" + ix.Kind + "|" + hex.EncodeToString(h.Sum(nil)[:8])
+	return cardburst.EscalatedFingerprint(machine, ix)
 }
 
 func (s *Service) ensureEscalatedLoaded(ctx context.Context) {
@@ -325,88 +309,14 @@ func terminalQuestion(ix proto.Interaction) bool {
 	return userScreen(ix) == ""
 }
 
-// supervisedScreen is a terminal dialog of an agent its task's supervisor decides on, as it decides on the agent's
-// tool permissions (#13752): a parsed dialog with a question and options to pick, a command approval Claude Code asks
-// on its own screen (a safety check its hooks never see, "Dangerous rmdir operation…") among them. Unparsed screens,
-// typed values, secrets and forms are not: the supervisor could not read them, so they stay with the user.
-func supervisedScreen(ix proto.Interaction) bool {
-	if !safeScreenDialog(ix) {
-		return false
-	}
-	return slices.ContainsFunc(ix.Dialog.Options, func(o screen.Option) bool { return o.Kind == "" && o.Label != "" })
-}
-
-func safeScreenDialog(ix proto.Interaction) bool {
-	return ix.Kind == proto.IxScreen && !ix.Private && !ix.Secret && len(ix.Fields) == 0 &&
-		ix.Dialog != nil && strings.TrimSpace(ix.Dialog.Question) != ""
-}
-
-// userScreen says why supervised terminal dialog ix is the user's to decide, not its supervisor's ("" when the
-// supervisor may pick its option): Claude's startup trust, external imports and Bypass Permissions confirmations,
-// and a command that would send, reply or comment in the user's name, spend money or delete (userApprovalWords).
-// The supervisor hands those to the user with ask_escalate.
-func userScreen(ix proto.Interaction) string {
-	d := ix.Dialog
-	if d == nil {
-		return "is not a dialog a supervisor can read"
-	}
-	for _, o := range d.Options {
-		label := strings.ToLower(strings.TrimSpace(o.Label))
-		trust := label == "yes, i trust this folder" || label == "yes, allow external imports"
-		bypass := label == "yes, i accept" && strings.Contains(d.Detail+" "+d.Question, "Bypass Permissions mode")
-		if trust || bypass {
-			return "authorizes the agent's access, which only the user grants"
-		}
-	}
-	if d.Risk == screen.RiskDelete {
-		return "may delete files (" + clip(oneLine(d.Warning), 80) + ")"
-	}
-	text, allowSourceFilename := screenRiskTextContext(d)
-	var hit []string
-	for _, w := range userApprovalMatchWords {
-		if approvalWordInText(text, w, allowSourceFilename) && !slices.Contains(hit, w) {
-			hit = append(hit, w)
-		}
-	}
-	if len(hit) > 0 {
-		return fmt.Sprintf("would send, reply or comment in the user's name, spend money or delete (%s)", strings.Join(hit, ", "))
-	}
-	return ""
-}
-
-// screenDecisionClass classifies a hub-produced terminal screen card (createScreenInteraction) that
-// stays with the owner — either because a supervisor cannot read or answer it (!supervisedScreen: unparsed
-// raw terminal screens, free-text-only prompts, or private screens) or because userScreen reserves the parsed
-// dialog for the owner — into its trusted DecisionClass. Ordinary parsed dialogs supervisors decide on
-// return "" so they keep their supervisor route; secrets and forms return "" so they keep agent_secret_form.
-func screenDecisionClass(ix proto.Interaction) proto.DecisionClass {
-	if ix.Kind != proto.IxScreen || secretOrForm(ix) {
-		return ""
-	}
-	d := ix.Dialog
-	if d == nil {
-		return proto.DecisionInPerson
-	}
-	for _, o := range d.Options {
-		label := strings.ToLower(strings.TrimSpace(o.Label))
-		trust := label == "yes, i trust this folder" || label == "yes, allow external imports"
-		bypass := label == "yes, i accept" && strings.Contains(d.Detail+" "+d.Question, "Bypass Permissions mode")
-		if trust || bypass {
-			return proto.DecisionInPerson
-		}
-	}
-	if d.Risk == screen.RiskDelete {
-		return proto.DecisionIrreversible
-	}
-	text, allowSourceFilename := screenRiskTextContext(d)
-	if class := approvalWordsDecisionClass(text, allowSourceFilename); class.Valid() {
-		return class
-	}
-	if !supervisedScreen(ix) {
-		return proto.DecisionInPerson
-	}
-	return ""
-}
+// The owner's own cards by what they say (ownercard), and a node's shell card whose command only reads (shellread).
+func userApproval(ix proto.Interaction) string                     { return ownercard.Approval(ix) }
+func permissionClass(ix proto.Interaction) proto.DecisionClass     { return ownercard.PermissionClass(ix) }
+func readOnlyCommand(ix proto.Interaction) bool                    { return shellread.PermissionCard(ix) }
+func userScreen(ix proto.Interaction) string                       { return ownercard.Screen(ix) }
+func screenDecisionClass(ix proto.Interaction) proto.DecisionClass { return ownercard.ScreenClass(ix) }
+func supervisedScreen(ix proto.Interaction) bool                   { return ownercard.SupervisedScreen(ix) }
+func safeScreenDialog(ix proto.Interaction) bool                   { return ownercard.SafeScreenDialog(ix) }
 
 // dedicatedTaskWorkspaceCard resolves the Persona to-do owning the dedicated
 // task workspace that ix came from, even when the emitting session is an
@@ -427,6 +337,21 @@ func (s *Service) dedicatedTaskWorkspaceCard(ctx context.Context, ix proto.Inter
 	return s.dedicatedTaskWorkspaceTodo(ctx, ix.MachineID, cwd)
 }
 
+// cardTask uses the worker's recorded task for a native child. The existing dedicated-workspace fallback still
+// applies to an orphan, but a shared working directory never establishes custody.
+func (s *Service) cardTask(ctx context.Context, ix proto.Interaction) (Todo, bool) {
+	machine := s.canonical(ix.MachineID)
+	if t, ok := s.taskOf(ctx, machine, ix.SessionID); ok {
+		return t, true
+	}
+	if dispatch := s.cardDispatch(ctx, ix); dispatch != "" && dispatch != ix.SessionID {
+		if t, ok := s.taskOf(ctx, machine, dispatch); ok {
+			return t, true
+		}
+	}
+	return s.dedicatedTaskWorkspaceCard(ctx, ix)
+}
+
 // ownerTurnQuestion is an Agent question the owner answers on the spot. They started this turn, and no open Persona
 // task supervises the session (#18627 keeps #17771 for a turn the owner is in). A task-supervised Agent's question
 // stays with its supervisor, and an unlinked orphan session inside a Persona-allocated dedicated task workspace never
@@ -436,7 +361,7 @@ func (s *Service) ownerTurnQuestion(ctx context.Context, ix proto.Interaction) b
 	if !agentQuestionForOwner(ix) {
 		return false
 	}
-	if s.openTaskSupervises(ctx, ix.MachineID, ix.SessionID) {
+	if s.openTaskSupervises(ctx, ix) {
 		return false
 	}
 	if _, ok := s.dedicatedTaskWorkspaceCard(ctx, ix); ok {
@@ -494,14 +419,14 @@ func ownerQuestionScreen(ix proto.Interaction) bool {
 
 // openTaskSupervises reports whether an open Persona task supervises machine/session. A failure to load the tasks
 // counts as supervised, so a question is not taken for the owner when its task cannot be read.
-func (s *Service) openTaskSupervises(ctx context.Context, machine, sessionID string) bool {
-	if machine == "" || sessionID == "" {
+func (s *Service) openTaskSupervises(ctx context.Context, ix proto.Interaction) bool {
+	if ix.MachineID == "" || ix.SessionID == "" {
 		return false
 	}
 	if s.ensureTodosLoaded(ctx) != nil {
 		return true
 	}
-	t, found := s.todoOfSession(ctx, s.canonical(machine), sessionID)
+	t, found := s.todoOfSession(ctx, s.canonical(ix.MachineID), cmp.Or(s.cardDispatch(ctx, ix), ix.SessionID))
 	if !found || t.Supervision == nil {
 		return false
 	}
@@ -511,76 +436,6 @@ func (s *Service) openTaskSupervises(ctx context.Context, machine, sessionID str
 	default:
 		return true
 	}
-}
-
-// questionTexts are the question wordings on ix, lower-cased, for telling two cards of one ask apart.
-func questionTexts(ix proto.Interaction) []string {
-	var out []string
-	seen := map[string]bool{}
-	add := func(t string) {
-		t = strings.ToLower(strings.TrimSpace(t))
-		if t == "" || seen[t] {
-			return
-		}
-		seen[t] = true
-		out = append(out, t)
-	}
-	for _, q := range ix.Questions {
-		add(q.Question)
-		add(q.Header)
-	}
-	if ix.Dialog != nil {
-		add(ix.Dialog.Question)
-	}
-	return out
-}
-
-// questionTextsOverlap reports whether two cards ask the same thing. A short fragment does not count: a header of a
-// few letters would match an unrelated question.
-func questionTextsOverlap(a, b []string) bool {
-	for _, x := range a {
-		for _, y := range b {
-			if x == y {
-				return true
-			}
-			short, long := x, y
-			if len(long) < len(short) {
-				short, long = long, short
-			}
-			if utf8.RuneCountInString(short) >= 8 && strings.Contains(long, short) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// approvalWordsDecisionClass maps the owner-decision risk words shared by userScreen and userApproval
-// to their trusted DecisionClass (money, irreversible, or outward), or "" when none match. English words
-// match at ASCII word boundaries (approvalWordInText), so identifiers such as sender, commentary and
-// deletegate never stamp a trusted class; inflected forms map to their base word's class. The caller passes
-// the same source-filename and compound-word policy used by its owner-only gate so routing and the trusted
-// class never diverge.
-func approvalWordsDecisionClass(text string, allowSourceFilename bool) proto.DecisionClass {
-	for _, w := range []string{"购买", "付费", "续费", "充值"} { // i18n-ignore: matched against the card
-		if approvalWordInText(text, w, allowSourceFilename) {
-			return proto.DecisionMoney
-		}
-	}
-	for _, w := range []string{"删除", "delete", "deleted", "deletes", "deleting"} { // i18n-ignore: matched against the card
-		if approvalWordInText(text, w, allowSourceFilename) {
-			return proto.DecisionIrreversible
-		}
-	}
-	for _, w := range []string{
-		"发消息", "回复", "评论", "comment", "commented", "comments", "commenting", // i18n-ignore: matched against the card
-		"send", "sends", "sending", "sendmail", "resend", "resends", "resending", "发送", // i18n-ignore: matched against the card
-	} {
-		if approvalWordInText(text, w, allowSourceFilename) {
-			return proto.DecisionOutward
-		}
-	}
-	return ""
 }
 
 // terminalQuestionText is the question and its choice labels, as plain text in the
@@ -634,17 +489,17 @@ func (v Settings) supervisorConversation(session string) bool {
 	return session != "" && (session == v.Main || session == v.BackgroundSupervisor || slices.Contains(v.Leaders, session))
 }
 
-// noLeaderAskRoutable reports whether ix should route through askLadder when assistant.leaders is empty (#16291).
-// Parsed terminal dialogs keep their existing route, and non-six-class agent permissions and questions on open
-// supervised tasks take the active supervision route (sigAsk + askTick) instead of falling through to
-// handNonOwnerCard's passive keepRelayLater queue. Six-class owner cards (secrets/forms, outward writes,
-// userApproval matches, manager/confirm_outbound cards) and plans stay out of askLadder when no leader is configured.
+// noLeaderAskRoutable reports whether ix routes through askLadder when assistant.leaders is empty (#16291): parsed
+// terminal dialogs, and an agent's permissions, questions and plans that are not six-class, take the active supervision
+// route (sigAsk + askTick) instead of handNonOwnerCard's passive keepRelayLater queue. Six-class owner cards
+// (secrets/forms, outward writes, userApproval matches, manager/confirm_outbound cards) stay out.
 func (s *Service) noLeaderAskRoutable(ix proto.Interaction) bool {
 	switch ix.Kind {
 	case proto.IxScreen:
 		return true
-	case proto.IxPermission:
-		return s.inputCardSource(ix, false) == cardAgentPermission && !secretOrForm(ix) && userApproval(ix) == ""
+	case proto.IxPermission, proto.IxPlan:
+		src := s.inputCardSource(ix, false)
+		return (src == cardAgentPermission || src == cardAgentPlan) && !secretOrForm(ix) && userApproval(ix) == ""
 	case proto.IxQuestion:
 		return s.inputCardSource(ix, false) == cardAgentQuestion && !secretOrForm(ix)
 	default:
@@ -656,13 +511,12 @@ func (s *Service) noLeaderAskRoutable(ix proto.Interaction) bool {
 // task, and the machine those conversations are on (the assistant's: its leaders, live side conversations, and its
 // main conversation). None when the agent is no supervised task's, the task already waits for the user, or the agent
 // is a supervising conversation (supervisorConversation). Without configured leaders, parsed terminal dialogs and
-// non-six-class agent permissions and questions still route to the task's supervisor (noLeaderAskRoutable), while
-// six-class owner cards and plans stay with the user.
+// non-six-class agent permissions, plans and questions still route to the task's supervisor (noLeaderAskRoutable).
 //
 // A task no leader or eligible side conversation supervises has one rung: the task's own supervisor (ownSupervisor,
 // supervise_background.go — the main conversation).
 func (s *Service) askLadder(ctx context.Context, ix proto.Interaction) (ladder []string, todo, home string, ok bool) {
-	machine, sid := ix.MachineID, ix.SessionID
+	sid := ix.SessionID
 	cfg := s.settings(ctx)
 	if cfg.Main == "" || sid == "" || ix.Private {
 		return nil, "", "", false
@@ -694,13 +548,12 @@ func (s *Service) askLadder(ctx context.Context, ix proto.Interaction) (ladder [
 	if len(cfg.Leaders) == 0 && !s.noLeaderAskRoutable(ix) {
 		return nil, "", "", false
 	}
-	if s.devs != nil {
-		machine = s.devs.Canonical(machine) // as the task's agents are kept
+	if s.ownersOwnCard(ctx, ix) {
+		if dispatch := s.cardDispatch(ctx, ix); dispatch != "" && dispatch != sid {
+			return nil, "", "", false
+		}
 	}
-	t, found := s.taskOf(ctx, machine, sid)
-	if !found {
-		t, found = s.dedicatedTaskWorkspaceCard(ctx, ix)
-	}
+	t, found := s.cardTask(ctx, ix)
 	if !found || t.Supervision == nil {
 		return nil, "", "", false
 	}
@@ -714,7 +567,7 @@ func (s *Service) askLadder(ctx context.Context, ix proto.Interaction) (ladder [
 	homeFor := func(id string) string {
 		m := s.directionMachine(ctx, cfg, id)
 		if s.devs != nil {
-			m = s.devs.Canonical(m) // as the session lists the apps see are (busyLocked reads stateSince)
+			m = s.devs.Canonical(m) // as the session lists the apps see are (busyLocked reads published marks)
 		}
 		return m
 	}
@@ -747,14 +600,15 @@ func (s *Service) askLadder(ctx context.Context, ix proto.Interaction) (ladder [
 		if t.Supervision.assigned() {
 			return []string{lead}, t.ID, homeFor(lead), true // only owner-decision escalations go to main
 		}
-		return []string{lead, cfg.Main}, t.ID, homeFor(lead), true
+		return []string{lead, s.spaceLeadAbove(ctx, lead), cfg.Main}, t.ID, homeFor(lead), true // a space's own supervisor first
 	}
 	own := s.ownSupervisor(cfg)
 	return []string{own}, t.ID, homeFor(own), true
 }
 
 // sideAskSupervisor reports whether lead is a side conversation that can supervise non-screen interaction cards
-// (permission, question, plan) for task t. Archived, deleted, missing, inbox, guest, reporting, non-main-space,
+// (permission, question, plan) for task t. A conversation in a space supervises its own tasks as any other does
+// (custody: the dispatching session is the first rung). Archived, deleted, missing, inbox, guest, reporting,
 // outside-direction, former-main, or supervision-policy-incapable conversations return false so askLadder falls back
 // cleanly to ownSupervisor (main) instead of silently dropping cards. For an assigned side supervisor, a transient
 // home-machine disconnect or incomplete runtime inventory preserves lead instead of prematurely misrouting to main;
@@ -781,7 +635,7 @@ func (s *Service) sideAskSupervisor(ctx context.Context, cfg Settings, t Todo, l
 		return false
 	}
 	if c, ok := s.session(ctx, machine, lead); ok {
-		return c.Assistant && !c.IsDeleted() && !c.Archived && c.Space == "" && !runtimeSessionLacksSupervisionPolicy(c)
+		return c.Assistant && !c.IsDeleted() && !c.Archived && !runtimeSessionLacksSupervisionPolicy(c)
 	}
 	if !t.Supervision.assigned() {
 		return false
@@ -795,7 +649,7 @@ func (s *Service) sideAskSupervisor(ctx context.Context, cfg Settings, t Todo, l
 	}
 	for _, c := range list {
 		if c.SessionID == lead {
-			return c.Assistant && !c.IsDeleted() && !c.Archived && c.Space == "" && !runtimeSessionLacksSupervisionPolicy(c)
+			return c.Assistant && !c.IsDeleted() && !c.Archived && !runtimeSessionLacksSupervisionPolicy(c)
 		}
 	}
 	if _, deleted, err := s.deletedConversation(ctx, machine, lead); err == nil && deleted {
@@ -891,12 +745,28 @@ func (s *Service) routeAsk(ix proto.Interaction) bool {
 	shown.Delegating = true
 	s.show(shown)
 	s.workEvent(ix.MachineID, ix.SessionID, "ask_routed", map[string]any{"to": ladder[0], "kind": ix.Kind, "todo": todo, "id": ix.ID})
-	s.signalAsk(todo, ladder[0], ix, 0)
+	if v, suppressed := s.cardBurstTracker().ShouldSuppressNotification(ix.ID); suppressed {
+		s.noteCardBurstCoalesced(ix, v, "supervisor_route")
+	} else {
+		s.signalAsk(todo, ladder[0], ix, 0)
+	}
 	return true
 }
 
-// signalAsk tells conversation to that task todo's card ix (step: the rung it reached) waits for it.
+// signalAsk tells conversation to that task todo's card ix (step: the rung it reached) waits for it: in its turn at its
+// next tool call (a2aAttachInTurn), as a chain card is (relayChainCard), or else in a supervision entry once idle.
 func (s *Service) signalAsk(todo, to string, ix proto.Interaction, step int) {
+	held := time.Time{}
+	s.fleet.mu.Lock()
+	if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil && p.route.at() == to {
+		held = p.route.held
+	}
+	s.fleet.mu.Unlock()
+	if !held.IsZero() {
+		ctx := context.Background()
+		text := routedCardRelay(ix, s.inputCardSource(ix, false), held, prompts.RoutedCard{Language: string(s.lang(ctx)), Supervisory: true}).Text
+		s.a2aInTurn.Hold(to, "card:"+ix.ID, time.Now(), inTurnNote{card: ix.ID, at: held, text: text})
+	}
 	if s.askAlreadyQueued(todo, to) {
 		return
 	}
@@ -927,7 +797,7 @@ func (s *Service) heldAsks(todo, to string) []prompts.SuperviseAsk {
 	var list []held
 	s.fleet.mu.Lock()
 	for _, p := range s.fleet.interactions {
-		if r := p.route; r != nil && !p.claimed && r.todo == todo && r.at() == to {
+		if r := p.route; r != nil && !p.claimed && r.todo == todo && r.at() == to && !r.shownInTurn() {
 			list = append(list, held{p.ix, r.step, r.reminded})
 		}
 	}
@@ -935,10 +805,27 @@ func (s *Service) heldAsks(todo, to string) []prompts.SuperviseAsk {
 	sort.Slice(list, func(i, j int) bool { return list[i].ix.CreatedAt.Before(list[j].ix.CreatedAt) })
 	out := make([]prompts.SuperviseAsk, 0, len(list))
 	for _, h := range list {
-		out = append(out, prompts.SuperviseAsk{ID: h.ix.ID, Kind: h.ix.Kind, Machine: s.machineName(h.ix.MachineID),
-			Session: short(h.ix.SessionID), Text: noticeAsk(h.ix), Raised: h.step > 0, Reminded: h.reminded})
+		machine, session := s.machineName(h.ix.MachineID), short(h.ix.SessionID)
+		if h.ix.Agent == "codex" { // Native UUIDs may share a short prefix with their parent.
+			machine, session = h.ix.MachineID, h.ix.SessionID
+		}
+		out = append(out, prompts.SuperviseAsk{ID: h.ix.ID, Kind: h.ix.Kind, Machine: machine,
+			Session: session, Text: noticeAsk(h.ix), Raised: h.step > 0, Reminded: h.reminded})
 	}
 	return out
+}
+
+// hasInFlightWakeAsk reports whether task todo has a pending card at rung to currently carried by an in-flight A2A
+// assistant wake, so supervision digest rechecks defer instead of dropping sigAsk as moot before the wake resolves.
+func (s *Service) hasInFlightWakeAsk(todo, to string) bool {
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	for _, p := range s.fleet.interactions {
+		if r := p.route; r != nil && !p.claimed && !p.told && r.todo == todo && r.at() == to && r.wakeInFlight {
+			return true
+		}
+	}
+	return false
 }
 
 // routedSessions are the agents with a card on its way up: their needs_you is the card's entry already.
@@ -986,7 +873,18 @@ func (s *Service) routedTo(id, self string, main bool) (string, bool) {
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
 	p := s.fleet.interactions[id]
-	if p == nil || p.route == nil || p.claimed || self == p.ix.SessionID || p.route.step >= len(p.route.ladder) || !main && !slices.Contains(p.route.ladder[p.route.step:], self) {
+	if p == nil || p.route == nil || p.claimed || self == p.ix.SessionID || p.route.step >= len(p.route.ladder) {
+		return "", false
+	}
+	if r := p.route; r.onChain {
+		// Custody decides who answers: the conversation that dispatched the agent, the lead of its space and main (the
+		// chain's levels, which are what custody.Chain.Covers covers), whichever rung the card waits at, and no one else.
+		if main || slices.Contains(r.ladder, self) {
+			return cmp.Or(r.todo, r.work), true
+		}
+		return "", false
+	}
+	if !main && !slices.Contains(p.route.ladder[p.route.step:], self) {
 		return "", false
 	}
 	return p.route.todo, true
@@ -1010,6 +908,7 @@ func (s *Service) askTick(now time.Time) {
 		reason   string
 	}
 	var ups, reminds []up
+	var chained []chainUp
 	var standalone, rehand []proto.Interaction
 	toUser := map[string][]string{}
 	s.fleet.mu.Lock()
@@ -1039,13 +938,23 @@ func (s *Service) askTick(now time.Time) {
 		ownerOnly := p.ix.Kind == proto.IxPermission || p.ix.Kind == proto.IxPlan
 		release := ownerOnly && !r.parked && r.step+1 < len(r.ladder) && r.needsYouLocked(s)
 		if !release {
-			if r.busyLocked(s) && now.Sub(r.held) < askBusyMax {
-				r.since = now // its conversation is on a turn: the hold starts again once the turn ends
+			// A rung holds a card from when it was shown there: a chain card's in its turn or after it (chainCardDelivered,
+			// cardShownInTurn); a to-do's card in its turn (cardShownInTurn), or else once its turn ends.
+			if (r.onChain && !r.delivered || !r.onChain && !r.shownInTurn() && r.busyLocked(s)) && now.Sub(r.held) < askBusyMax {
+				r.since = now
 				continue
 			}
 			if now.Sub(r.since) < askHoldFor {
 				continue
 			}
+		}
+		if r.onChain {
+			// A chain card climbs one conversation; at the main conversation it waits there. Never the user.
+			from := r.at()
+			if to, machine, step := s.climbChainCardLocked(r, now); to != "" {
+				chained = append(chained, chainUp{ix: p.ix, from: from, to: to, machine: machine, step: step, held: r.held})
+			}
+			continue
 		}
 		if r.parked {
 			r.since, r.held = now, now
@@ -1056,7 +965,7 @@ func (s *Service) askTick(now time.Time) {
 			continue
 		}
 		r.step++
-		r.since, r.held = now, now
+		r.since, r.held, r.delivered, r.wakeInFlight = now, now, false, false
 		if to := r.at(); to != "" {
 			reason := fmt.Sprintf("not handled in %v", askHoldFor)
 			if release {
@@ -1077,6 +986,7 @@ func (s *Service) askTick(now time.Time) {
 	for _, u := range reminds {
 		s.quietRemind(u.todo, u.to, u.ix, u.step)
 	}
+	s.climbChainCards(chained)
 	for todo, ids := range toUser {
 		s.logf("asks %v of task %s: no supervisor holds them, to the user", ids, todo)
 		s.ringAsks(todo, ids, nil, escalation{})
@@ -1091,7 +1001,8 @@ func (s *Service) askTick(now time.Time) {
 	}
 }
 
-// needsYouLocked: the conversation holding the card needs the user itself, so it cannot handle an owner-only card.
+// needsYouLocked: the published state says the conversation holding the card needs the user itself, so it cannot
+// handle an owner-only card.
 // s.fleet.mu is held.
 func (r *askRoute) needsYouLocked(s *Service) bool {
 	to := r.at()
@@ -1099,8 +1010,8 @@ func (r *askRoute) needsYouLocked(s *Service) bool {
 	if to == "" || machine == "" {
 		return false
 	}
-	mk, ok := s.fleet.stateSince[[2]string{machine, to}]
-	return ok && mk.state == proto.StateNeedsYou
+	mk, ok := s.fleet.stateMarks.Get(machine, to)
+	return ok && mk.State() == proto.StateNeedsYou
 }
 
 // busyLocked: the conversation the card waits with is on a turn now, as the state the apps show it says: it is working
@@ -1111,8 +1022,8 @@ func (r *askRoute) busyLocked(s *Service) bool {
 	if to == "" || machine == "" {
 		return false
 	}
-	mk, ok := s.fleet.stateSince[[2]string{machine, to}]
-	return ok && mk.state == proto.StateWorking
+	mk, ok := s.fleet.stateMarks.Get(machine, to)
+	return ok && mk.State() == proto.StateWorking
 }
 
 // ringAsks tells the user of task todo's cards ids, still pending and not told yet, as one: the apps get each card
@@ -1269,6 +1180,7 @@ type askEscalateArgs struct {
 	RawTodoID             string
 	TodoID, InteractionID string
 	Reason, Recommend     string
+	Links                 []visualLink
 	WhyOwner              string
 	P0                    bool
 }
@@ -1277,12 +1189,14 @@ type askEscalateArgs struct {
 // why_owner and a reason. The notify judgment evaluation reads the model's calls with it too.
 func parseAskEscalateArgs(args json.RawMessage) (askEscalateArgs, error) {
 	var a struct {
-		TodoID        string `json:"todo_id"`
-		InteractionID string `json:"interaction_id"`
-		Reason        string `json:"reason"`
-		Recommend     string `json:"recommend"`
-		WhyOwner      string `json:"why_owner"`
-		P0            bool   `json:"p0"`
+		Link          string       `json:"link"`
+		Links         []visualLink `json:"links"`
+		TodoID        string       `json:"todo_id"`
+		InteractionID string       `json:"interaction_id"`
+		Reason        string       `json:"reason"`
+		Recommend     string       `json:"recommend"`
+		WhyOwner      string       `json:"why_owner"`
+		P0            bool         `json:"p0"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return askEscalateArgs{}, fmt.Errorf("arguments: %w", err)
@@ -1300,7 +1214,7 @@ func parseAskEscalateArgs(args json.RawMessage) (askEscalateArgs, error) {
 	if reason == "" {
 		return askEscalateArgs{}, errors.New("reason is required: in a sentence, what the user is to decide")
 	}
-	return askEscalateArgs{RawTodoID: a.TodoID, TodoID: todoID, InteractionID: interactionID, Reason: reason, Recommend: recommend, WhyOwner: a.WhyOwner, P0: a.P0}, nil
+	return askEscalateArgs{RawTodoID: a.TodoID, TodoID: todoID, InteractionID: interactionID, Reason: reason, Recommend: recommend, Links: normalizedCardLinks(a.Link, a.Links), WhyOwner: a.WhyOwner, P0: a.P0}, nil
 }
 
 // toolAskEscalate hands the user a task's waiting cards or one taskless card held by the caller.
@@ -1311,11 +1225,11 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 	}
 	todoID, interactionID, reason, recommend := p.TodoID, p.InteractionID, p.Reason, p.Recommend
 	a := p
-	d := proto.Delegate{Reason: reason, Recommend: recommend}
+	d := proto.Delegate{Reason: reason, Recommend: recommend, Links: p.Links}
 	esc := escalation{level: escalateLevel(a.WhyOwner, a.P0), whyOwner: a.WhyOwner}
 	esc.held = esc.level != assistantwire.LevelP0 && s.quietModeOn(ctx)
-	if interactionID != "" {
-		return s.escalateStandaloneAsk(ctx, self, interactionID, d, esc)
+	if _, card := s.pendingIx(todoID); card || interactionID != "" { // a card's id passed as todo_id escalates that card
+		return s.escalateStandaloneAsk(ctx, self, interactionID+todoID, d, esc) // parseAskEscalateArgs keeps one of the two
 	}
 	if s.ensureTodosLoaded(ctx) != nil {
 		return "", errTodosUnavailable
@@ -1337,6 +1251,9 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 	if len(ids) == 0 {
 		return "", fmt.Errorf("task %s has no card waiting that the user has not been told of", t.ID)
 	}
+	if !main && !terminalOnly && a.WhyOwner == "" && s.conversationSpaces(ctx, []string{self})[self].space != "" {
+		return s.climbTaskAsks(ctx, t.ID, self, ids, d) // M4: a space's conversation hands them up its chain, not to the owner
+	}
 	rung := s.ringAsks(t.ID, ids, &d, esc)
 	if len(rung) == 0 {
 		return "", fmt.Errorf("task %s has no card waiting any more", t.ID)
@@ -1351,6 +1268,12 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 	}
 	for _, ix := range rung {
 		s.recordAskEscalation(ix, self, t.ID, recommend, esc)
+	}
+	if err := s.promoteSupervision(self); err != nil {
+		s.logf("ask_escalate: promote supervision hold for %s failed: %v; releasing hold fail-open", short(self), err)
+		if relErr := s.releasePushes(ctx, self); relErr != nil {
+			s.logf("ask_escalate: fail-open release hold for %s also failed: %v", short(self), relErr)
+		}
 	}
 	if !main {
 		// The main conversation knows the user was asked, and what this leader recommends: it does not ask again.
@@ -1381,6 +1304,9 @@ func (s *Service) escalateStandaloneAsk(ctx context.Context, self, id string, d 
 		s.fleet.mu.Unlock()
 		return "", fmt.Errorf("interaction %s belongs to a task; escalate with todo_id %s", id, todo)
 	}
+	if text, handled, err := s.escalateChainAskLocked(ctx, p, self, esc); handled {
+		return text, err // a chain card climbs its custody chain; it stops at the main conversation (card_route.go)
+	}
 	route := *p.route
 	ix := p.ix
 	ix.Delegating, ix.Delegate, ix.PushLevel = false, &d, esc.level
@@ -1407,6 +1333,12 @@ func (s *Service) escalateStandaloneAsk(ctx context.Context, self, id string, d 
 	s.retireRoutedCardWakes(ctx, self, id, route)
 	s.tellRungAsks([]proto.Interaction{ix}, true, nil, esc)
 	s.recordAskEscalation(ix, self, "", d.Recommend, esc)
+	if err := s.promoteSupervision(self); err != nil {
+		s.logf("ask_escalate: promote supervision hold for %s failed: %v; releasing hold fail-open", short(self), err)
+		if relErr := s.releasePushes(ctx, self); relErr != nil {
+			s.logf("ask_escalate: fail-open release hold for %s also failed: %v", short(self), relErr)
+		}
+	}
 	if esc.held {
 		return "The card is in the user's Needs you list and briefing without a push, with your reason and recommendation.", nil
 	}
@@ -1443,13 +1375,14 @@ func (s *Service) askAnswered(ctx context.Context, todo, self string, ix proto.I
 		return
 	}
 	at := decisionNow()
+	insertCtx := s.cardThreadCtx(ctx, todo, ix)
 	wrote := false
 	for i, q := range ix.Questions {
 		c := decisionText(answers[q.Question])
 		if c == "" {
 			continue
 		}
-		ok, err := s.insertDecision(ctx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo,
+		ok, err := s.insertDecision(insertCtx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo,
 			Question: decisionText(q.Question), Choice: c, Reason: decisionText(reason), Source: db.DecisionAgent,
 			SourceSession: self, SourceMessage: ix.ID, CreatedAt: at.Add(time.Duration(i) * time.Microsecond)})
 		if err != nil {
@@ -1463,347 +1396,27 @@ func (s *Service) askAnswered(ctx context.Context, todo, self string, ix proto.I
 	}
 }
 
-// userApprovalWords are the riskyWords (agents_work_turns.go) that make an approval the user's own rather than its
-// supervisor's: what goes out in their name (a message, a reply, a comment), spending money, and deleting. Pushing,
-// merging and deploying are not among them: those are the supervisor's within the task the user asked for.
-var userApprovalWords = []string{"发消息", "回复", "评论", "comment", "send", "发送", "删除", "delete", "购买", "付费", "续费", "充值"} // i18n-ignore: matched against the card
-
-// userApprovalInflectedWords are explicit English forms and compounds of the risk words above. Whole-identifier
-// boundaries must not lose sending/commenting/deleting, which the old substring match covered; resend and sendmail
-// are genuine outward actions even though their "send" prefix is not itself at an identifier boundary. Single-case
-// words such as sender and commentary stay non-matches everywhere, while underscore/camelCase identifiers such as
-// comment_id, send_to, sending_status and delete_after stay non-matches in read-only file tools and command-free
-// dialogs.
-var userApprovalInflectedWords = []string{
-	"sending", "sends", "resend", "resends", "resending", "sendmail",
-	"commenting", "comments", "commented", "deleting", "deletes", "deleted",
-} // i18n-ignore: matched against the card
-
-// userApprovalMatchWords is the text matched at identifier boundaries (approvalWordInText): the shared risk words
-// plus their inflected forms. Structural tool actions are classified before this text fallback (userApproval).
-var userApprovalMatchWords = slices.Concat(userApprovalWords, userApprovalInflectedWords)
-
-// readonlyFileReferenceTools are the only tools whose text may treat a risk word plus a source-file suffix as a
-// filename. They only inspect or reference files. Bash, other command-execution tools and unknown tools never get
-// this exemption, so "python3 delete.py --all" and "node send.js" remain owner-only actions rather than filenames.
-var readonlyFileReferenceTools = map[string]bool{"Read": true, "Grep": true, "Glob": true, "LS": true}
-
-// nonASCIIOnly returns s with ASCII bytes replaced by spaces, or "" when s is pure ASCII. This lets non-ASCII risk
-// words in a tool name keep matching the text fallback without re-exposing ASCII tool identifiers (such as
-// list_comments or get_comments) to English inflected-word matching.
-func nonASCIIOnly(s string) string {
-	hasNonASCII := false
-	for i := 0; i < len(s); i++ {
-		if s[i] >= utf8.RuneSelf {
-			hasNonASCII = true
-			break
-		}
-	}
-	if !hasNonASCII {
-		return ""
-	}
-	b := []byte(s)
-	for i, c := range b {
-		if c < utf8.RuneSelf {
-			b[i] = ' '
-		}
-	}
-	return string(b)
-}
-
-// permissionRiskTextContext is shared verbatim by userApproval and permissionDecisionClass so routing and the
-// trusted DecisionClass cannot disagree about either the matched text or its boundary policy. Text preserves
-// original casing so command-execution contexts (!allowSourceFilename) can detect camelCase action boundaries
-// (such as deleteMany or sendMessage). ASCII tool names are classified structurally by toolApprovalAction rather
-// than fed into English inflected-word matching, keeping plural read-only tools such as list_comments and
-// get_comments with the supervisor while preserving non-ASCII tool-name matching.
-func permissionRiskTextContext(ix proto.Interaction) (text string, allowSourceFilename bool) {
-	parts := []string{ix.ToolTitle, ix.Summary, ix.Reason, ix.Plan, ix.EditableText, string(ix.ToolInput)}
-	if nonASCII := nonASCIIOnly(ix.ToolName); nonASCII != "" {
-		parts = append([]string{nonASCII}, parts...)
-	}
-	return strings.Join(parts, "\n"), readonlyFileReferenceTools[ix.ToolName]
-}
-
-// screenRiskTextContext is shared verbatim by userScreen and screenDecisionClass. A dialog carrying a command is a
-// command-execution context even if its question also names a source file; only a command-free question may exempt
-// filenames such as send.go and snake_case/camelCase identifiers. Text preserves original casing for camelCase
-// boundary detection when d.Command != "".
-func screenRiskTextContext(d *screen.Dialog) (text string, allowSourceFilename bool) {
-	return strings.Join([]string{d.Question, d.Command, d.Description}, "\n"), d.Command == ""
-}
-
-func asciiLowerByte(b byte) bool { return b >= 'a' && b <= 'z' }
-func asciiUpperByte(b byte) bool { return b >= 'A' && b <= 'Z' }
-func asciiDigitByte(b byte) bool { return b >= '0' && b <= '9' }
-
-// asciiAlphaNumByte reports whether b is an ASCII letter or digit.
-func asciiAlphaNumByte(b byte) bool {
-	return asciiLowerByte(b) || asciiUpperByte(b) || asciiDigitByte(b)
-}
-
-// asciiWordByte reports whether b continues an ASCII identifier: a letter, a digit or an underscore.
-func asciiWordByte(b byte) bool {
-	return asciiAlphaNumByte(b) || b == '_'
-}
-
-// asciiLower folds ASCII uppercase letters to lowercase while preserving exact byte offsets for all UTF-8 text.
-func asciiLower(s string) string {
-	hasUpper := false
-	for i := 0; i < len(s); i++ {
-		if asciiUpperByte(s[i]) {
-			hasUpper = true
-			break
-		}
-	}
-	if !hasUpper {
-		return s
-	}
-	b := []byte(s)
-	for i, c := range b {
-		if asciiUpperByte(c) {
-			b[i] = c + ('a' - 'A')
-		}
-	}
-	return string(b)
-}
-
-// approvalWordBoundary reports whether text[at:end] stands at a valid word boundary in original-case text.
-// In read-only / command-free contexts (!splitCompound), letters, digits and underscores continue an identifier,
-// so comment_id, send_to, sending_status, delete_after and sendMessage stay non-matches. In command-execution
-// contexts (splitCompound), underscores and camelCase transitions (such as delete_users, send_email,
-// send_newsletter, deleteMany and sendMessage) also act as word boundaries, while single-case words such as
-// commentary, deletegate and sender remain non-matches.
-func approvalWordBoundary(text string, at, end int, splitCompound bool) bool {
-	if !splitCompound {
-		beforeWord := at > 0 && asciiWordByte(text[at-1])
-		afterWord := end < len(text) && asciiWordByte(text[end])
-		return !beforeWord && !afterWord
-	}
-	leftOK := at == 0 || !asciiAlphaNumByte(text[at-1]) ||
-		(asciiLowerByte(text[at-1]) || asciiDigitByte(text[at-1])) && asciiUpperByte(text[at]) ||
-		asciiUpperByte(text[at-1]) && asciiUpperByte(text[at]) && at+1 < end && asciiLowerByte(text[at+1])
-	if !leftOK {
+// sendCardAttribution steers an allow/approve/answer attribution into the session; true means sent, not model-read.
+func (s *Service) sendCardAttribution(ctx context.Context, ix proto.Interaction, msg string) bool {
+	if strings.TrimSpace(msg) == "" {
 		return false
 	}
-	return end == len(text) || !asciiAlphaNumByte(text[end]) ||
-		asciiLowerByte(text[end-1]) && asciiUpperByte(text[end]) ||
-		asciiUpperByte(text[end-1]) && asciiUpperByte(text[end]) && end+1 < len(text) && asciiLowerByte(text[end+1])
-}
-
-// sourceFilenameSuffix reports whether the text after a matched action word makes it a source-code filename,
-// such as send.go or delete.go. Punctuation elsewhere still separates action words normally.
-func sourceFilenameSuffix(text string) bool {
-	for _, ext := range []string{".go", ".py", ".js", ".jsx", ".ts", ".tsx", ".rs", ".swift", ".kt", ".java",
-		".c", ".cc", ".cpp", ".h", ".hpp", ".rb", ".php", ".cs", ".m", ".mm", ".sh"} {
-		if strings.HasPrefix(text, ext) && (len(text) == len(ext) || !asciiWordByte(text[len(ext)])) {
-			return true
-		}
-	}
-	return false
-}
-
-// approvalWordInText matches an English risk word at ASCII word boundaries on original-case text. When
-// allowSourceFilename is true (read-only file tools and command-free dialogs), underscores continue an identifier
-// and a word immediately followed by a source-file suffix names a file (send.go). When allowSourceFilename is false
-// (command-execution contexts such as Bash, unknown tools and command-bearing dialogs), source suffixes are not
-// exempted and both underscore and camelCase boundaries separate action words, catching commands such as
-// delete_users, deleteMany, sendMessage, send_email and send_newsletter.sh while keeping single-case identifiers
-// such as commentary and deletegate quiet. Non-ASCII risk words retain substring matching.
-func approvalWordInText(text, word string, allowSourceFilename bool) bool {
-	if word == "" {
+	params := sendParams(ix.SessionID, msg, false)
+	params["steer"] = true
+	if err := s.call(context.WithoutCancel(ctx), ix.MachineID, DeviceSessionSend, params, nil); err != nil {
+		s.logf("card %s: attribution session send failed: %v", ix.ID, err)
 		return false
 	}
-	for _, r := range word {
-		if r > 127 {
-			return strings.Contains(text, word)
-		}
-	}
-	lowerText := asciiLower(text)
-	lowerWord := asciiLower(word)
-	for rest := lowerText; ; {
-		i := strings.Index(rest, lowerWord)
-		if i < 0 {
-			return false
-		}
-		at := len(lowerText) - len(rest) + i
-		end := at + len(lowerWord)
-		if approvalWordBoundary(text, at, end, !allowSourceFilename) &&
-			!(allowSourceFilename && sourceFilenameSuffix(lowerText[end:])) {
-			return true
-		}
-		rest = rest[i+1:]
-	}
+	return true
 }
 
-// userApprovalActionVerbs are tool-name verbs that delete or spend even when the payload has no risk word.
-// Outward verbs use the connector gate's existing list (outboundVerbs in card_layers.go).
-var userApprovalActionVerbs = []string{"delete", "remove", "destroy", "erase", "purge", "trash", "buy", "purchase", "pay", "charge"}
-
-// toolNameWords splits a tool name into lowercase segments at underscores, dots, hyphens, spaces, other non-letter/
-// non-digit separators, and camelCase transitions (including acronym-to-word transitions such as HTTPPostSend).
-func toolNameWords(name string) []string {
-	var words []string
-	var cur []rune
-	flush := func() {
-		if len(cur) > 0 {
-			words = append(words, strings.ToLower(string(cur)))
-			cur = cur[:0]
-		}
-	}
-	rs := []rune(name)
-	for i, r := range rs {
-		switch {
-		case !unicode.IsLetter(r) && !unicode.IsDigit(r):
-			flush()
-		case unicode.IsUpper(r) && len(cur) > 0 && (unicode.IsLower(cur[len(cur)-1]) ||
-			unicode.IsDigit(cur[len(cur)-1]) ||
-			i+1 < len(rs) && unicode.IsLower(rs[i+1]) && unicode.IsUpper(cur[len(cur)-1])):
-			flush()
-			cur = append(cur, r)
-		default:
-			cur = append(cur, r)
-		}
-	}
-	flush()
-	return words
-}
-
-// toolApprovalActionVerbClass maps a normalized tool-name segment to its trusted owner DecisionClass.
-func toolApprovalActionVerbClass(word string) proto.DecisionClass {
-	switch word {
-	case "resend", "sendmail":
-		return proto.DecisionOutward
-	}
-	if slices.Contains(outboundVerbs, word) || slices.Contains(userApprovalActionVerbs, word) {
-		return proto.ConnectorVerbDecisionClass(word)
-	}
-	return ""
-}
-
-// toolApprovalAction classifies a tool name into an owner-only action verb and its trusted DecisionClass. It is
-// shared verbatim by userApproval and permissionDecisionClass so routing and producer-side classification never
-// diverge. Scanning every tool-name segment catches multi-verb names such as add_comment, create_comment and
-// add_delete (where connector.WriteVerb returns only the first write verb) as well as resend/sendmail segments
-// (mcp__mail__resend, messages_resend, smtp__sendmail, messagesResend). Plural/read-only query names such as
-// list_comments, get_comments and list_sent_items do not match; a read-only prefix never suppresses a later
-// imperative risk verb (for example get_and_delete or get_comment), matching connector.WriteVerb's fail-closed rule.
-func toolApprovalAction(toolName string) (string, proto.DecisionClass) {
-	var bestVerb string
-	var bestClass proto.DecisionClass
-	consider := func(word string) {
-		class := toolApprovalActionVerbClass(word)
-		if !class.Valid() {
-			return
-		}
-		if !bestClass.Valid() || proto.HigherDecisionClass(bestClass, class) != bestClass {
-			bestVerb = word
-			bestClass = class
-		}
-	}
-	if verb := connector.WriteVerb(toolName); verb != "" {
-		consider(verb)
-	}
-	for _, w := range toolNameWords(toolName) {
-		consider(w)
-	}
-	return bestVerb, bestClass
-}
-
-// localFileEditPermission reports whether ix's payload is local file data. Antigravity's ACP permission
-// callback passes the display title to mapToolCall, so a local write arrives as "File <path>" with the
-// original raw input instead of map.js's canonical Write/Edit name. Recognize that display shape only
-// with a known string write/edit field; a path-like title alone never suppresses action classification.
-func localFileEditPermission(ix proto.Interaction) bool {
-	switch ix.ToolName {
-	case "Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch":
-		return true
-	}
-	path, ok := strings.CutPrefix(ix.ToolName, "File ")
-	if !ok || strings.TrimSpace(path) == "" {
-		return false
-	}
-	var input map[string]json.RawMessage
-	if json.Unmarshal(ix.ToolInput, &input) != nil {
-		return false
-	}
-	for _, key := range [...]string{
-		"CodeContent", "Content", "content",
-		"TargetContent", "Target", "old_string",
-		"ReplacementContent", "Replacement", "new_string",
-	} {
-		raw, exists := input[key]
-		if !exists {
-			continue
-		}
-		var content string
-		if json.Unmarshal(raw, &content) == nil {
-			return true
-		}
-	}
-	return false
-}
-
-// userApproval says why permission or plan card ix is the user's to allow, not its supervisor's ("" when the
-// supervisor may allow it; either may always deny it): it asks for a form or a secret, it is an owner-action proposal
-// or a secret hand-off, or its actual action goes out in the user's name, spends money or deletes. A local file edit's
-// payload is data, not an outward or destructive action; known tool actions are classified structurally before the
-// remaining text falls back to whole-word matching at identifier boundaries (userApprovalMatchWords).
-func userApproval(ix proto.Interaction) string {
-	switch {
-	case len(ix.Fields) > 0, ix.Secret, ix.Elicitation != nil:
-		return "asks for a form or a secret, which only the user fills in"
-	case ix.OwnerProposal, ix.ApprovalBatchID != "", ix.ToolName == proto.SecretHandoffTool:
-		return "is an owner action"
-	}
-	if ix.Kind == proto.IxPermission && (ix.ToolName == "Skill" || localFileEditPermission(ix)) {
-		// Skill only loads instructions; later tool calls are classified on their own.
-		return ""
-	}
-	if verb, _ := toolApprovalAction(ix.ToolName); verb != "" {
-		return fmt.Sprintf("would send, reply or comment in the user's name, spend money or delete (tool action %s)", verb)
-	}
-	text, allowSourceFilename := permissionRiskTextContext(ix)
-	var hit []string
-	for _, w := range userApprovalMatchWords {
-		if approvalWordInText(text, w, allowSourceFilename) && !slices.Contains(hit, w) {
-			hit = append(hit, w)
-		}
-	}
-	if len(hit) > 0 {
-		return fmt.Sprintf("would send, reply or comment in the user's name, spend money or delete (%s)", strings.Join(hit, ", "))
-	}
-	return ""
-}
-
-// permissionDecisionClass classifies a node- or Codex-originated permission card that userApproval
-// reserves for the owner (by tool action verb or owner-decision risk word) into its trusted six-class
-// DecisionClass. Ordinary execution permissions, local file edits, Skill loads, secrets/forms, and
-// already-marked OutwardWrite/OwnerProposal cards return "" so routing and existing sources stay unchanged.
-func permissionDecisionClass(ix proto.Interaction) proto.DecisionClass {
-	if ix.Kind != proto.IxPermission || secretOrForm(ix) || ix.OutwardWrite ||
-		ix.OwnerProposal || ix.ApprovalBatchID != "" || ix.ToolName == proto.SecretHandoffTool {
-		return ""
-	}
-	if ix.Elicitation != nil {
-		return proto.DecisionInPerson
-	}
-	if ix.ToolName == "Skill" || localFileEditPermission(ix) {
-		return ""
-	}
-	if _, class := toolApprovalAction(ix.ToolName); class.Valid() {
-		return class
-	}
-	text, allowSourceFilename := permissionRiskTextContext(ix)
-	return approvalWordsDecisionClass(text, allowSourceFilename)
-}
-
-// answeredApproval allows (or denies) permission or plan card ix of task todo for its supervisor, conversation self,
-// and keeps that as the task's decision: the supervisor's call, made by self, never the user's. The agent gets it
-// marked as the assistant's answer (AnsweredBy), with reason.
-func (s *Service) answeredApproval(ctx context.Context, todo, self string, ix proto.Interaction, allow bool, reason string) error {
-	r := proto.Resolution{AnsweredBy: proto.AnsweredByAssistant, Reason: reason}
+// answeredApproval records a supervisor decision; its result reports whether the attribution reached the runtime.
+func (s *Service) answeredApproval(ctx context.Context, todo, self string, ix proto.Interaction, allow bool, reason string) (bool, error) {
+	actor := s.cardAnswerActor(ctx, ix, self)
+	r := proto.Resolution{AnsweredBy: proto.AnsweredByAssistant, Reason: autonomy.SanitizeSupervisorApprovalReason(reason)}
+	kind := cardreceipt.KindPermission
 	if ix.Kind == proto.IxPlan {
+		kind = cardreceipt.KindPlan
 		r.Approve = &allow
 		if allow {
 			r.Mode = "default"
@@ -1816,30 +1429,41 @@ func (s *Service) answeredApproval(ctx context.Context, todo, self string, ix pr
 			r.Message = reason
 		}
 	}
-	if err := s.resolveRemembered(ix.ID, r, false); err != nil {
-		return err
+	if allow {
+		cardreceipt.StampAttribution(s.lang(ctx), kind, actor, &r)
+	} else {
+		r.ReceiptMessage = cardreceipt.Deny(s.lang(ctx), kind, actor, reason)
+	}
+	expected := &interactionExpectation{occurrence: &ix, supervisorDecision: true}
+	if err := s.resolveAnswerAt(context.Background(), ix.ID, r, false, nil, nil, expected); err != nil {
+		return false, err
+	}
+	sent := !allow && r.ReceiptMessage != "" // denials already carry it as the native tool-error message
+	if allow {
+		sent = s.sendCardAttribution(ctx, ix, r.ReceiptMessage)
 	}
 	s.workEvent(ix.MachineID, ix.SessionID, "ask_supervisor_answered", map[string]any{"by": self, "todo": todo, "card": ix.ID, "kind": ix.Kind, "allow": allow})
 	st := s.todoDB()
 	if st == nil || todo == "" {
-		return nil
+		return sent, nil
 	}
 	l := s.lang(ctx)
 	q, c := decisionText(interactionQuestion(l, ix)), decisionText(resolutionText(l, ix, r))
 	if q == "" || c == "" {
-		return nil
+		return sent, nil
 	}
 	at := decisionNow()
-	wrote, err := s.insertDecision(ctx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo, Question: q, Choice: c,
+	insertCtx := s.cardThreadCtx(ctx, todo, ix)
+	wrote, err := s.insertDecision(insertCtx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo, Question: q, Choice: c,
 		Reason: decisionText(reason), Source: db.DecisionAgent, SourceSession: self, SourceMessage: ix.ID, CreatedAt: at})
 	if err != nil {
 		s.logf("decisions: todo %s, card %s: %v", todo, ix.ID, err)
-		return nil
+		return sent, nil
 	}
 	if wrote {
 		s.decisionsChanged(ctx, todo, at)
 	}
-	return nil
+	return sent, nil
 }
 
 // answeredScreen picks option o of terminal dialog ix of task todo for its supervisor, conversation self, as
@@ -1862,7 +1486,8 @@ func (s *Service) answeredScreen(ctx context.Context, todo, self string, ix prot
 		return nil
 	}
 	at := decisionNow()
-	wrote, err := s.insertDecision(ctx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo, Question: q, Choice: c,
+	insertCtx := s.cardThreadCtx(ctx, todo, ix)
+	wrote, err := s.insertDecision(insertCtx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo, Question: q, Choice: c,
 		Reason: decisionText(reason), Source: db.DecisionAgent, SourceSession: self, SourceMessage: ix.ID, CreatedAt: at})
 	if err != nil {
 		s.logf("decisions: todo %s, card %s: %v", todo, ix.ID, err)
@@ -1914,7 +1539,8 @@ func (s *Service) escalatedResolved(ctx context.Context, ix proto.Interaction, r
 		return
 	}
 	at := decisionNow()
-	wrote, err := s.insertDecision(ctx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo, Question: q, Choice: c,
+	insertCtx := s.cardThreadCtx(ctx, todo, ix)
+	wrote, err := s.insertDecision(insertCtx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: todo, Question: q, Choice: c,
 		Source: db.DecisionCard, SourceMachine: ix.MachineID, SourceSession: ix.SessionID, SourceMessage: ix.ID, CreatedAt: at})
 	if err != nil {
 		s.logf("decisions: todo %s, card %s: %v", todo, ix.ID, err)

@@ -10,7 +10,10 @@
   "missing_other": "{count}件は読み込めませんでした",
   "scripts": "スクリプト",
   "network": "ネットワーク",
+  "publish": "公開",
   "reload": "再読み込み",
   "loading_local_one": "同じフォルダのファイルを読み込み中・{count}件",
-  "loading_local_other": "同じフォルダのファイルを読み込み中・{count}件"
+  "loading_local_other": "同じフォルダのファイルを読み込み中・{count}件",
+  "scripts_blocked_hint": "このページにはスクリプトが含まれており、安全プレビューでは既定で無効になっています。",
+  "enable_scripts": "スクリプトを有効にする"
 }

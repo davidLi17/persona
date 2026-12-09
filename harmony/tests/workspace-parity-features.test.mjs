@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { resolveArkTSImport } from './support/arkts-import.mjs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { testFixture } from './support/test-resources.mjs';
 
@@ -18,7 +19,7 @@ registerHooks({
     if (specifier === '@kit.ArkTS') return { url: 'wp:arkts', shortCircuit: true };
     if (specifier === '../core/DemoRichMediaFixtures') return { url: new URL('../core/DemoRichMediaFixtures.ts', context.parentURL).href, shortCircuit: true };
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {
-      return { url: new URL(specifier.endsWith('.ets') ? specifier : specifier + '.ets', context.parentURL).href, shortCircuit: true };
+      return resolveArkTSImport(specifier, context.parentURL);
     }
     return next(specifier, context);
   },

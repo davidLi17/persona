@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_conversation
+
 package assistant
 
 import (
@@ -14,7 +16,7 @@ import (
 // countedHistoryStore counts the stored-history reads (ConversationHistory), the last of the reads a sweep made for a
 // conversation with nothing new (#21969).
 type countedHistoryStore struct {
-	*db.DB
+	DB    *db.DB
 	reads atomic.Int32
 }
 
@@ -41,7 +43,7 @@ func TestDurableHistorySettledConversationIsNotReadAgain(t *testing.T) {
 		rt.mu.Lock()
 		rt0 := rt.reads
 		rt.mu.Unlock()
-		if err := s.historySync(ctx, st, "server", c); err != nil {
+		if err := s.historySync(ctx, overrideDB(st.DB, st), "server", c); err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
 		rt.mu.Lock()

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -40,6 +42,12 @@ func stoppedTransientLine(l i18n.Lang, c proto.Session, errText string) string {
 			return workT(l, "rate_limit_switch_launcher")
 		}
 		return workT(l, "rate_limit_stopped")
+	}
+	if capacityUnavailableTurn(c) {
+		if !c.Assistant {
+			return workT(l, "capacity_queued_switch_launcher")
+		}
+		return workT(l, "capacity_queued_stopped")
 	}
 	if sessionTurnErrorCode(c) == proto.TurnErrorUpstreamUnavailable || c.TurnErrorCode == proto.TurnErrorUpstreamUnavailable ||
 		modelretry.GatewayOrUpstreamFailure(c.TurnError) {
@@ -75,7 +83,7 @@ func (s *Service) stopTransientRetry(ctx context.Context, machine string, c prot
 	case e.Retries >= maxRetries:
 		reason = fmt.Sprintf("transient retry budget exhausted (sent %d, budget %d)", e.Retries, maxRetries)
 	case c.Launcher != "":
-		if h, unusable := s.launcherUnusable(ctx, machine, c.Launcher); unusable {
+		if h, unusable := s.models().LauncherUnusable(ctx, machine, c.Launcher); unusable {
 			reason = fmt.Sprintf("launcher %s unusable (%s)", c.Launcher, cmp.Or(h.Kind, h.State))
 		}
 	}
@@ -154,9 +162,17 @@ func (s *Service) actOn(ctx context.Context, v *workView, machine string, c prot
 		if stopped, backup := s.stopTransientRetry(ctx, machine, c, e, cfg); stopped {
 			return backup
 		}
-		after := modelretry.Delay(time.Duration(min(cmp0(cfg.RetryBaseSeconds, 15), 1800))*time.Second, e.Retries, rateLimitError(c.TurnError) || transientRateLimited(c))
+		capacityQueued := capacityUnavailableTurn(c)
+		defaultBase := 15
+		if capacityQueued {
+			defaultBase = int(models.AgyCapacityCooldownInitial / time.Second)
+		}
+		after := modelretry.Delay(time.Duration(min(cmp0(cfg.RetryBaseSeconds, defaultBase), 1800))*time.Second, e.Retries, rateLimitError(c.TurnError) || transientRateLimited(c))
 		at := now.Add(after).UTC()
 		e.WakeAt, w.WakeAt = &at, at
+		if capacityQueued {
+			w.Line = workT(l, "capacity_queued_until", i18n.Args{"time": limitClock(at, now, s.location(ctx))})
+		}
 		s.logf("work %s/%s: auto-continue: transient model error, attempt %d in %s: %s", e.MachineID, short(e.SessionID),
 			e.Retries+1, after, clip(w.Wait, 120))
 		return
@@ -297,7 +313,7 @@ func linkQuestion(w *proto.WorkState, loc *time.Location, l i18n.Lang) string {
 func workCard(machine string, c proto.Session, w proto.WorkState, id string) proto.Interaction {
 	ix := proto.Interaction{
 		ID: id, MachineID: machine, SessionID: c.SessionID, SessionTitle: agentLabel(c), Cwd: c.Cwd,
-		Kind: proto.IxQuestion, ToolName: workCardTool, Summary: w.Line, Questions: w.Questions, CanCancel: true,
+		Kind: proto.IxQuestion, ToolName: workCardTool, Summary: w.Line, Questions: w.Questions, CanCancel: true, NoHandBack: true,
 		CreatedAt: time.Now().UTC(), ExpiresAt: w.TurnAt.Add(workCardTTL).UTC(),
 	}
 	if c.Agent != "" && c.Agent != "claude" {
@@ -725,7 +741,7 @@ func sessionNotFound(err error) bool {
 
 // sendToSession sends text to sid as the manager (the next working is its doing, not the user's).
 func (s *Service) sendToSession(ctx context.Context, machine, sid, text string) error {
-	return s.sendWorkText(ctx, machine, sid, text, false)
+	return s.sendWorkText(ctx, machine, sid, text, false, "")
 }
 
 // autoContinueSource distinguishes a hub-generated recovery message from the
@@ -750,21 +766,21 @@ func (s *Service) workSendWait(machine, sid string) time.Duration {
 }
 
 // sendWorkText resolves a model only for a quota continuation; ordinary manager messages retain their send path.
-func (s *Service) sendWorkText(ctx context.Context, machine, sid, text string, quotaContinuation bool) error {
+func (s *Service) sendWorkText(ctx context.Context, machine, sid, text string, quotaContinuation bool, id string) error {
 	s.work.mu.Lock()
 	s.work.init()
 	s.work.sent[[2]string{machine, sid}] = time.Now()
 	s.work.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, s.workSendWait(machine, sid))
 	defer cancel()
-	params := map[string]any{"session_id": sid, "text": text}
+	method, params := agentdelivery.Request(DeviceSessionSend, DeviceSessionSendOnce, id, sid, text)
 	if quotaContinuation {
 		params["message_source"] = autoContinueSource()
 		if err := s.protectedContinuationModel(ctx, machine, sid, params); err != nil {
 			return err
 		}
 	}
-	return s.call(ctx, machine, DeviceSessionSend, params, nil)
+	return s.call(ctx, machine, method, params, nil)
 }
 
 // sendModelRetry ties uncertain delivery retries to one message, rather than
@@ -776,9 +792,7 @@ func (s *Service) sendModelRetry(ctx context.Context, e db.SessionWork, text str
 	s.work.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, s.workSendWait(e.MachineID, e.SessionID))
 	defer cancel()
-	// PostgreSQL timestamps retain microseconds. Use that same precision before
-	// and after loading a due row so a crash cannot change its once-only send ID.
-	id := fmt.Sprintf("model-retry:%s:%d:%d", e.SessionID, e.TurnAt.Truncate(time.Microsecond).UnixNano(), e.Retries)
+	id := agentdelivery.WakeID(e, "continued")
 	params := map[string]any{"session_id": e.SessionID, "text": text, "client_msg_id": id, "message_source": autoContinueSource()}
 	if err := s.protectedContinuationModel(ctx, e.MachineID, e.SessionID, params); err != nil {
 		return err

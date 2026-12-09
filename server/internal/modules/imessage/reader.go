@@ -22,7 +22,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
@@ -46,73 +45,25 @@ type Reader struct {
 	loaded   time.Time
 }
 
-// Status is whether this Mac's messages can be read, and if not, how to fix it.
-type Status struct {
-	State string   `json:"status"` // ok | not_configured | no_permission | error
-	Error string   `json:"error,omitempty"`
-	Guide []string `json:"guide,omitempty"` // steps on this Mac, when State is no_permission
-	Via   string   `json:"via,omitempty"`
-}
-
-// Person is someone in a conversation: their number or address, and their name in this Mac's contacts.
-type Person struct {
-	Handle string `json:"handle"`
-	Name   string `json:"name,omitempty"`
-}
-
-// Chat is a conversation as the list shows it.
-type Chat struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Group    bool      `json:"group,omitempty"`
-	Members  []Person  `json:"members"` // the others; for a one-to-one chat, the one
-	Services []string  `json:"services"`
-	Last     time.Time `json:"last"`
-	Preview  string    `json:"preview,omitempty"`
-	FromMe   bool      `json:"from_me,omitempty"` // the last message is the user's
-	Unread   int       `json:"unread,omitempty"`
-}
-
-// Message is one message, or a line about the group (Kind event).
-type Message struct {
-	ID          string       `json:"id"`
-	At          time.Time    `json:"at"`
-	Kind        string       `json:"kind"` // message | event
-	FromMe      bool         `json:"from_me,omitempty"`
-	Sender      *Person      `json:"sender,omitempty"` // who wrote it, when not the user
-	Text        string       `json:"text,omitempty"`
-	Service     string       `json:"service,omitempty"`
-	Attachments []Attachment `json:"attachments,omitempty"`
-	ReplyTo     string       `json:"reply_to,omitempty"` // the start of the message it answers
-	Edited      bool         `json:"edited,omitempty"`
-	Unsent      bool         `json:"unsent,omitempty"`
-	Unread      bool         `json:"unread,omitempty"`
-	// Undecoded: the text is archived in a form this reader does not understand; the app says so.
-	Undecoded bool `json:"undecoded,omitempty"`
-}
-
-// Attachment is described, not copied: its file stays on the Mac.
-type Attachment struct {
-	Kind string `json:"kind"` // image | video | audio | file
-	Name string `json:"name,omitempty"`
-	Mime string `json:"mime,omitempty"`
-	Size int64  `json:"size,omitempty"`
-}
-
-// ChatsPage is a page of conversations, newest first; Before asks for the next one.
-type ChatsPage struct {
-	Chats  []Chat `json:"chats"`
-	More   bool   `json:"more,omitempty"`
-	Before string `json:"before,omitempty"`
-}
-
-// MessagesPage is a page of one conversation's messages, oldest first; Before asks for the older ones.
-type MessagesPage struct {
-	Chat     Chat      `json:"chat"`
-	Messages []Message `json:"messages"`
-	More     bool      `json:"more,omitempty"`
-	Before   string    `json:"before,omitempty"`
-}
+// The reader's page and status shapes are the pure contract imessagewire (docs/architecture/core-and-modules.md
+// "Provider seams"); these aliases keep the module's code and tests on the old names. The tags are the contract's, so
+// the JSON the Mac's reader answers is byte-identical.
+type (
+	// Status is whether this Mac's messages can be read, and if not, how to fix it.
+	Status = imessagewire.ReaderStatus
+	// Person is someone in a conversation: their number or address, and their name in this Mac's contacts.
+	Person = imessagewire.Person
+	// Chat is a conversation as the list shows it.
+	Chat = imessagewire.Chat
+	// Message is one message, or a line about the group (Kind event).
+	Message = imessagewire.Message
+	// Attachment is described, not copied: its file stays on the Mac.
+	Attachment = imessagewire.Attachment
+	// ChatsPage is a page of conversations, newest first; Before asks for the next one.
+	ChatsPage = imessagewire.ChatsPage
+	// MessagesPage is a page of one conversation's messages, oldest first; Before asks for the older ones.
+	MessagesPage = imessagewire.MessagesPage
+)
 
 // Why a read failed (errors.Is); defined in the contract package imessagewire, so the manager names them too.
 var (
@@ -133,12 +84,12 @@ func (r *Reader) sqlite() string {
 
 // Status checks that chat.db is there and readable.
 func (r *Reader) Status(ctx context.Context) Status {
-	st := Status{State: connectorwire.StateOK, Via: r.Via}
+	st := Status{State: imessagewire.ReaderStateOK, Via: r.Via}
 	if _, err := os.Stat(r.chatDB()); err != nil {
 		if errors.Is(err, fs.ErrPermission) {
 			return r.denied(st)
 		}
-		st.State, st.Error = connectorwire.StateNotConfigured, "这台电脑上没有「信息」的数据"
+		st.State, st.Error = imessagewire.ReaderStateNotConfigured, imessagewire.ReaderError("这台电脑上没有「信息」的数据")
 		return st
 	}
 	var rows []struct{ N int }
@@ -146,14 +97,15 @@ func (r *Reader) Status(ctx context.Context) Status {
 		if errors.Is(err, ErrNoPermission) {
 			return r.denied(st)
 		}
-		st.State, st.Error = connectorwire.StateError, "读不了「信息」的数据："+err.Error()
+		st.State, st.Error = imessagewire.ReaderStateError,
+			imessagewire.ReaderError("读不了「信息」的数据："+err.Error())
 	}
 	return st
 }
 
 func (r *Reader) denied(st Status) Status {
-	st.State = connectorwire.StateNoPermission
-	st.Error = "macOS 不让 Persona 读这台 Mac 上的「信息」：要给它「完全磁盘访问权限」"
+	st.State = imessagewire.ReaderStateNoPermission
+	st.Error = imessagewire.ReaderError("macOS 不让 Persona 读这台 Mac 上的「信息」：要给它「完全磁盘访问权限」")
 	if r.Via == "launchd" {
 		exe := r.Executable
 		if exe == "" {
@@ -185,13 +137,17 @@ func (r *Reader) query(ctx context.Context, db, sql string, out any) error {
 	cmd.Stderr = &stderr
 	raw, err := cmd.Output()
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if errors.Is(ctxErr, context.DeadlineExceeded) {
+				return fmt.Errorf("sqlite3 took too long: %w", ctxErr)
+			}
+			return ctxErr
+		}
 		msg := strings.ToLower(stderr.String())
 		switch {
 		case strings.Contains(msg, "authorization denied"), strings.Contains(msg, "not permitted"),
 			strings.Contains(msg, "unable to open database"):
 			return ErrNoPermission
-		case ctx.Err() != nil:
-			return fmt.Errorf("sqlite3 took too long")
 		}
 		// The error names the database's path at most, never a row.
 		return fmt.Errorf("sqlite3: %s", firstLine(stderr.String(), err))
@@ -247,17 +203,24 @@ func ints(ids []int64) string {
 	return strings.Join(parts, ",")
 }
 
+func isContextErr(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
 // names are this Mac's contacts, read again every few minutes.
-func (r *Reader) names(ctx context.Context) *contacts {
+func (r *Reader) names(ctx context.Context) (*contacts, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.contacts != nil && time.Since(r.loaded) < 5*time.Minute {
-		return r.contacts
+		return r.contacts, nil
 	}
 	c, err := r.loadContacts(ctx)
 	if err != nil {
+		if isContextErr(ctx, err) {
+			return nil, err
+		}
 		c = &contacts{} // no names: numbers are shown instead
 	}
 	r.contacts, r.loaded = c, time.Now()
-	return c
+	return c, nil
 }

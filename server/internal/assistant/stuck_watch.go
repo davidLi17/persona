@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -202,10 +203,10 @@ func stuckOf(t Todo, agents []proto.Session, starting bool, progressAt, now time
 	}
 	working := false
 	for _, c := range agents {
-		if c.State == proto.StateNeedsYou || c.PendingInteractions > 0 || aliveBackgroundWork(c, now) {
+		if c.State == proto.StateNeedsYou || c.PendingInteractions > 0 || taskprojection.AliveBackgroundWork(c, now) {
 			return stuckCase{}, false // waits for an answer (needs_you), or has live background work
 		}
-		clock = stuckLater(clock, stalledSessionMoved(c))
+		clock = stuckLater(clock, taskprojection.LastSessionProgress(c))
 		working = working || c.State == proto.StateWorking
 	}
 	if now.Sub(clock) < stuckAfter {
@@ -263,7 +264,7 @@ func (s *Service) stuckStartQueued(ctx context.Context, t Todo) bool {
 	if len(t.Agents) > 0 {
 		return s.taskStartOnWay(t.ID)
 	}
-	_, waiting := s.stuckStart(ctx, t, s.planExecutionHistory)
+	_, waiting := s.stuckStart(ctx, t, nil)
 	return waiting
 }
 
@@ -507,7 +508,7 @@ func (s *Service) stuckSignalHolds(ctx context.Context, g superviseSignal) bool 
 	if len(t.Agents) != 0 {
 		return cause == stuckOverdue && !s.stuckStartQueued(ctx, t)
 	}
-	at, waiting := s.stuckStart(ctx, t, s.planExecutionHistory)
+	at, waiting := s.stuckStart(ctx, t, nil)
 	if cause == stuckOverdue {
 		return !waiting && !s.stuckParentWaiting(t, at)
 	}

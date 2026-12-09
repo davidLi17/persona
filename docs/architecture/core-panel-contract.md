@@ -122,7 +122,7 @@ the owner is persisted and broadcast as `task_plan`, but nothing has started unt
 
 | Operation | HTTP route | Data and state contract | Source evidence |
 | --- | --- | --- | --- |
-| Read a conversation feed | `GET /api/v1/assistant/conversations/{id}/feed` | Returns `items`, `plans`, `task_cards`, `views`, `view_actions`, and `view_blocks`; main-chat reads can add `pending_plan_ids`. `paginate=1` adds an opaque `next_cursor`; later pages use `cursor` without `since`. Invalid or cross-conversation cursors are rejected. | `server/internal/assistant/tasks.go` |
+| Read a conversation feed | `GET /api/v1/assistant/conversations/{id}/feed` | Returns `items`, `plans`, `task_cards`, `views`, `view_actions`, and `view_blocks`; main-chat reads can add `pending_plan_ids`. `paginate=1` adds an opaque `next_cursor`; later pages use `cursor` without `since`. Invalid or cross-conversation cursors are rejected. A read without `since`, `cursor` or `before_clear=1` from a client that does not declare `feed_full` in `X-Persona-Features` covers the last 24 hours plus the older cards that are still open (`docs/assistant/agent-work.md`, "Feed windows"). | `server/internal/assistant/tasks.go` |
 | Read a plan | `GET /api/v1/task-plans/{id}` | Returns `{plan:TaskPlan}`. | `server/internal/assistant/tasks.go` |
 | Start a plan | `POST /api/v1/task-plans/{id}/start` | Full role only. Optional `tasks`, `remember`, and `schedule_grant` start the already authored plan. Card edits cover execution settings, not `goal`, `out_of_bounds`, or `scope_revision`. Only one compare-and-set from `open` can win; another start returns 409. Starting binds or creates to-dos before Agents start asynchronously. | `server/internal/assistant/tasks.go`, `server/internal/assistant/tasks_start.go`, `server/internal/assistant/tasks_plan.go` |
 | Dismiss or withdraw a plan | `POST /api/v1/task-plans/{id}/dismiss` | Full role only. Only an `open` plan changes state; repeating after start, dismissal, or withdrawal returns 200 with the current plan. | `server/internal/assistant/tasks.go` |
@@ -199,7 +199,7 @@ carries a top-level `manager`; the built-in assistant's broadcasts omit it (`ser
 | Create | `POST /api/v1/todos` | Accepts title, notes, images, project, kind, acceptance requirement, repository bindings, responsible party, scheduling, priority, audience, and direction fields. Returns `{todo}`. With images, `X-Persona-Op-Id` deduplicates creation; image-less create has no idempotency receipt and can duplicate on retry. | `server/internal/assistant/todos.go`, `server/internal/hub/todo_receipts.go` |
 | Edit | `PATCH /api/v1/todos/{id}` | Pointer and optional fields change only when supplied, including title, notes, `done`, dependencies, acceptance, responsibility, scheduling, audience, and direction. Ordinary PATCH has no expected-revision precondition; supplied text fields replace values rather than three-way merge. | `server/internal/assistant/todos.go`, `server/internal/db/todos.go` |
 | Delete | `DELETE /api/v1/todos/{id}` | Full role only. Deletes the to-do and links, not Agent sessions. Repeated deletion of an absent row returns 404 rather than an idempotent 200. | `server/internal/assistant/todos.go` |
-| Link an Agent | `PUT /api/v1/todos/{id}/agents/{mid}/{sid}` | Links an existing Agent and returns `{ok:true}`; a completed to-do refuses with 409. | `server/internal/assistant/todos.go` |
+| Link an Agent | `PUT /api/v1/todos/{id}/agents/{mid}/{sid}` | Links an existing Agent and returns `{ok:true}`; a completed to-do refuses with 409, and an Agent its computer is on and the live node confirms missing with 409 `agent_not_listed` and `Retry-After` (#27110, #27139). | `server/internal/assistant/todos.go` |
 | Unlink an Agent | `DELETE /api/v1/todos/{id}/agents/{mid}/{sid}` | Soft-releases the link with release or dismissal metadata and returns `{ok:true}`. | `server/internal/assistant/todos.go` |
 | Link a space | `PUT /api/v1/todos/{id}/spaces/{mid}/{space...}` | Links the whole space, returns `{ok:true,linked:N}`, and refuses completed rows with 409. | `server/internal/assistant/todos.go` |
 | Unlink a space | `DELETE /api/v1/todos/{id}/spaces/{mid}/{space...}` | Removes the space link and returns `{ok:true}`. | `server/internal/assistant/todos.go` |
@@ -229,9 +229,9 @@ Pages are never merged across managers. The caller selects one with `X-Persona-M
 exactly one installed manager exists. Otherwise the hub returns `400 todos_pagination_manager_required`; an older
 manager returns `501 todos_pagination_unsupported` (`server/internal/hub/ownership_lists.go`).
 For the main `/todos` list, the default web still reads a merged, non-paginated list in
-`web/src/lib/store.ts` with `closed_limit:"50"` (all open to-dos plus a bounded closed window, without `limit` or
+`web/src/lib/store.ts` with `closed_limit:"20"` (all open to-dos plus up to 20 closed to-dos per manager, without `limit` or
 `cursor`), and `web/src/features/todos/list/useTodoList.ts` does not wire that main list to the page cursor. The
-only keyset consumer is the closed-history browser added for #15683: `web/src/features/todos/closed-history.ts`
+only keyset consumer is the closed-history browser added for #15683: `web/src/features/tasks/closed-history.ts`
 pages older closed rows with `limit:"50"` and per-manager cursors in `closedCursors` (`web/src/lib/store.ts`),
 loaded from `useTodoList.ts` through `loadOlderClosed`.
 
@@ -372,7 +372,7 @@ and the application `ping` / `pong` below are different mechanisms.
 | Core to panel | `todo_send_state` | Advisory delivery state for a to-do answer or route, distinct from the to-do's own work and acceptance state. | `server/internal/proto/message_send.go` |
 | Core to panel | `conversation_deleted` | `{machine_id,session_id}` is a permanent deletion tombstone; the panel drops cached transcript and outgoing state and refuses further replay. | `server/internal/hub/bus_broadcast.go` |
 | Core to panel | `todos` | A revision-aware invalidation after a to-do, link, or seen-state change. The manager coalesces writes for 100 milliseconds; the frame is not the complete to-do list, so the panel refreshes with its current revision. | `server/internal/hub/bus_broadcast.go`, `web/src/lib/todo-pushes.ts` |
-| Core to panel | `task_plan` | Carries the complete `plan` when a plan is handed out, started, dismissed or withdrawn, or a task start fails. The panel upserts it by plan ID. | `server/internal/hub/bus_broadcast.go`, `server/internal/assistant/tasks_start.go` |
+| Core to panel | `task_plan` | Carries the complete `plan` when a plan is handed out, started, dismissed or withdrawn, or a started task edit changes the stored task. The panel upserts it by plan ID. | `server/internal/hub/bus_broadcast.go`, `server/internal/assistant/tasks.go`, `server/internal/assistant/tasks_start.go` |
 | Core to panel | `assistant_feed` | Carries `conversation` and one feed `item` for plans, task cards, views, receipts, and related assistant-feed changes. The panel merges by item ID. | `server/internal/hub/bus_broadcast.go`, `server/internal/assistant/tasks.go` |
 | Core to panel | `directions` | A direction-tree invalidation without a replacement tree; the panel re-reads the task direction hierarchy. | `server/internal/hub/bus_broadcast.go`, `web/src/lib/store.ts` |
 
@@ -426,12 +426,12 @@ Recordings are the current concrete implementation of this boundary:
 
 | Data | HTTP route | Module-off contract | Source evidence |
 | --- | --- | --- | --- |
-| Recording list | `GET /api/v1/kb/{kind}` | With `kind=recordings`, Core lists every stored recording as before. This is the registered generic route, not a separate literal `/kb/recordings` registration. | `server/internal/assistant/kb_routes.go` |
-| Recording detail | `GET /api/v1/kb/{kind}/{id}` | With `kind=recordings`, Core returns the stored transcript, minutes, recap, and other detail bytes as before. | `server/internal/assistant/kb_routes.go` |
-| Knowledge search | `GET /api/v1/kb-search` | Stored recording text remains searchable and indexed; `kind=recordings` selects that kind. | `server/internal/assistant/kb_routes.go` |
-| Stored photo | `GET /api/v1/recordings/{id}/photos/{n}` | Core serves the stored bytes with their content type and private, no-store headers; adding and deleting photos belong to the module. | `server/internal/assistant/kb_recording_media.go` |
-| Generic metadata edit | `PUT /api/v1/kb/{kind}/{id}` | Core's generic tags, pinned facts, and project metadata edit remains available unless the separate knowledge-base read-only mode applies. Module-off alone does not disable it. | `server/internal/assistant/kb_routes.go` |
-| Explicit delete | `DELETE /api/v1/kb/recordings/{id}` | Core performs the user's explicit deletion. Turning the module off never performs this action by itself. | `server/internal/assistant/kb_recording_routes.go` |
+| Recording list | `GET /api/v1/kb/{kind}` | With `kind=recordings`, Core lists every stored recording as before. This is the registered generic route, not a separate literal `/kb/recordings` registration. | `server/internal/assistant/knowledge/kb_routes.go` |
+| Recording detail | `GET /api/v1/kb/{kind}/{id}` | With `kind=recordings`, Core returns the stored transcript, minutes, recap, and other detail bytes as before. | `server/internal/assistant/knowledge/kb_routes.go` |
+| Knowledge search | `GET /api/v1/kb-search` | Stored recording text remains searchable and indexed; `kind=recordings` selects that kind. | `server/internal/assistant/knowledge/kb_routes.go` |
+| Stored photo | `GET /api/v1/recordings/{id}/photos/{n}` | Core serves the stored bytes with their content type and private, no-store headers; adding and deleting photos belong to the module. | `server/internal/assistant/knowledge/kb_recording_media.go` |
+| Generic metadata edit | `PUT /api/v1/kb/{kind}/{id}` | Core's generic tags, pinned facts, and project metadata edit remains available unless the separate knowledge-base read-only mode applies. Module-off alone does not disable it. | `server/internal/assistant/knowledge/kb_routes.go` |
+| Explicit delete | `DELETE /api/v1/kb/recordings/{id}` | Core performs the user's explicit deletion. Turning the module off never performs this action by itself. | `server/internal/assistant/knowledge/kb_recording_routes.go` |
 
 With no recording provider, `recordingwire.NoProvider` makes the minutes, title, recap, summary, and audio-provider
 calls no-ops. An interrupted upload or pending generated content stays as stored; a read derives

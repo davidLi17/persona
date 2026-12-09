@@ -70,6 +70,8 @@ data class Hello(
     @SerialName("message_send_state") val messageSendState: Int? = null,
     /** The pictures a message may carry; older hubs use the same documented defaults, not a four-picture cap. */
     @SerialName("image_limits") val imageLimits: ImageLimitsTable? = null,
+    /** True when the authenticated socket session is read-only (`wsHello.read_only`). */
+    @SerialName("read_only") val readOnly: Boolean = false,
 ) : ServerEvent {
     fun imageLimitsFor(agent: String? = null): ImageLimits =
         (imageLimits ?: ImageLimitsTable.Standard).forAgent(agent)
@@ -105,6 +107,10 @@ data class ItemsEvent(
     @SerialName("has_more") val hasMore: Boolean? = null,
     @SerialName("more_after") val moreAfter: Boolean = false,
     @SerialName("tail_branches") val tailBranches: List<TailBranch>? = null,
+    /** True when the hub pushed a degraded fallback snapshot rather than an authoritative page. */
+    val fallback: Boolean = false,
+    /** Stable persisted watermark when a live synthetic projection inflated [toSeq] past durable history. */
+    @SerialName("committed_to_seq") val committedToSeq: Int? = null,
 ) : ServerEvent
 
 @KeepGeneratedSerializer
@@ -245,6 +251,7 @@ data class NotifyEvent(
     val quiet: Boolean = false,
     /** An extension's page and declared notification buttons; absent on older hubs and ordinary alerts. */
     @SerialName("extension_notification") val extensionNotification: ExtensionNotification? = null,
+    @SerialName("delivery_id") val deliveryId: String? = null,
 ) : ServerEvent
 
 /**
@@ -328,6 +335,12 @@ data object DirectionsEvent : ServerEvent
  * says `assistant_pages`; the clients read the extension places list (`GET /api/v1/extensions/-/ui`) again.
  */
 data object AssistantPagesEvent : ServerEvent
+
+@Serializable
+data class AssistantSettingsChangedEvent(val manager: String? = null) : ServerEvent
+
+@Serializable
+data class ModelProfileChangedEvent(val manager: String? = null) : ServerEvent
 
 /**
  * The hub's navigation record changed (`PUT /api/v1/navigation`, docs/protocol/protocol.md "Navigation"):
@@ -479,6 +492,8 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             }
             "directions" -> DirectionsEvent
             "assistant_pages" -> AssistantPagesEvent
+            "assistant_settings" -> input.json.decodeFromJsonElement<AssistantSettingsChangedEvent>(obj)
+            "model_profile" -> input.json.decodeFromJsonElement<ModelProfileChangedEvent>(obj)
             "navigation" -> decodeNavigationEvent(obj)
             "workspace_board" -> decodeWorkspaceBoardEvent(obj)
             "workspace_board_settings" -> decodeWorkspaceBoardSettingsEvent(obj)
@@ -487,6 +502,9 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             "assistant_view_action" -> input.json.decodeFromJsonElement<AssistantViewActionEvent>(obj)
             "assistant_view_block" -> input.json.decodeFromJsonElement<AssistantViewBlockEvent>(obj).also {
                 require(it.conversation.isNotEmpty() && it.key.isNotEmpty()) { "A block names its conversation and key" }
+            }
+            "assistant_surface_stream" -> input.json.decodeFromJsonElement<AssistantSurfaceStreamEvent>(obj).also {
+                require(it.conversation.isNotEmpty() && it.surfaceId.isNotEmpty()) { "A surface stream names its conversation and surface_id" }
             }
             "personas" -> input.json.decodeFromJsonElement<PersonasEvent>(obj)
             "look" -> input.json.decodeFromJsonElement<LookEvent>(obj).let {
@@ -552,10 +570,13 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             is WorkspaceBoardSettingsEvent -> "workspace_board_settings" to output.json.encodeToJsonElement(value)
             DirectionsEvent -> "directions" to JsonObject(emptyMap())
             AssistantPagesEvent -> "assistant_pages" to JsonObject(emptyMap())
+            is AssistantSettingsChangedEvent -> "assistant_settings" to output.json.encodeToJsonElement(value)
+            is ModelProfileChangedEvent -> "model_profile" to output.json.encodeToJsonElement(value)
             is TaskPlanEvent -> "task_plan" to output.json.encodeToJsonElement(value)
             is AssistantViewEvent -> "assistant_view" to output.json.encodeToJsonElement(value)
             is AssistantViewActionEvent -> "assistant_view_action" to output.json.encodeToJsonElement(value)
             is AssistantViewBlockEvent -> "assistant_view_block" to output.json.encodeToJsonElement(value)
+            is AssistantSurfaceStreamEvent -> "assistant_surface_stream" to output.json.encodeToJsonElement(value)
             is PersonasEvent -> "personas" to output.json.encodeToJsonElement(value)
             is LookEvent -> "look" to output.json.encodeToJsonElement(value)
             is DesktopsEvent -> "desktops" to output.json.encodeToJsonElement(value)

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_cards_views
+
 package assistant
 
 import (
@@ -18,52 +20,69 @@ import (
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
-// TestAllAssistantPushesTagCardSource guards every non-test push/deliver call site in internal/assistant
-// so no new untagged owner push can quietly slip into card ledger category 0.
+// TestAllAssistantPushesTagCardSource guards every non-test push/deliver call site in internal/assistant and in the
+// models, views and schedule components (internal/assistant/models, internal/assistant/views and
+// internal/assistant/schedule, which push through their Host, #23574, #23800, #23799) so no new untagged owner push
+// can quietly slip into card ledger category 0.
 func TestAllAssistantPushesTagCardSource(t *testing.T) {
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
 	fset := token.NewFileSet()
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, filepath.Join(".", name), nil, 0)
+	for _, dir := range []string{".", "models", "views", "schedule"} {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
+			t.Fatal(err)
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".go") && !strings.HasSuffix(entry.Name(), "_test.go") {
+				checkPushesTagCardSource(t, fset, filepath.Join(dir, entry.Name()))
 			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			pos := fset.Position(call.Pos())
-			switch sel.Sel.Name {
-			case "push", "pushResult":
-				// Service.push(ctx, n) / pushResult(ctx, n) always take 2 arguments (excluding
-				// Service.push itself in service.go and unrelated 1-arg helpers like r.push(kind)).
-				if name == "service.go" || len(call.Args) != 2 {
-					return true
-				}
-				if !isWithCardExpr(call.Args[0]) {
-					t.Errorf("%s:%d: %s call must tag its ledger source with withCard(ctx, ...)", name, pos.Line, sel.Sel.Name)
-				}
-			case "deliver":
-				// Service.deliver is allowed only for NotifyDone (which deliverCard maps to agent_done).
-				if len(call.Args) == 0 || !isNotifyDoneExpr(call.Args[0]) {
-					t.Errorf("%s:%d: deliver call must use deliverCard(source, ...) unless Notification.Kind is assistantwire.NotifyDone", name, pos.Line)
-				}
-			}
-			return true
-		})
+		}
 	}
+}
+
+// checkPushesTagCardSource is TestAllAssistantPushesTagCardSource on one file.
+func checkPushesTagCardSource(t *testing.T, fset *token.FileSet, name string) {
+	t.Helper()
+	f, err := parser.ParseFile(fset, name, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", name, err)
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		pos := fset.Position(call.Pos())
+		switch sel.Sel.Name {
+		case "push", "pushResult", "Push":
+			// Service.push(ctx, n) / pushResult(ctx, n) and a component's c.host.Push(ctx, n) always take 2
+			// arguments (excluding Service.push itself in service.go, the platform.Base forwarder Push in
+			// platform_host.go that hands on its caller's ctx, unrelated 1-arg helpers like r.push(kind), and a
+			// Push that is no Host's, heap.Push).
+			if name == "service.go" || name == "platform_host.go" || len(call.Args) != 2 ||
+				sel.Sel.Name == "Push" && !isHostExpr(sel.X) {
+				return true
+			}
+			if !isWithCardExpr(call.Args[0]) {
+				t.Errorf("%s:%d: %s call must tag its ledger source with withCard(ctx, ...)", name, pos.Line, sel.Sel.Name)
+			}
+		case "deliver":
+			// Service.deliver is allowed only for NotifyDone (which deliverCard maps to agent_done).
+			if len(call.Args) == 0 || !isNotifyDoneExpr(call.Args[0]) {
+				t.Errorf("%s:%d: deliver call must use deliverCard(source, ...) unless Notification.Kind is assistantwire.NotifyDone", name, pos.Line)
+			}
+		}
+		return true
+	})
+}
+
+// isHostExpr says whether expr is a component's Host: c.host.
+func isHostExpr(expr ast.Expr) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "host"
 }
 
 func isWithCardExpr(expr ast.Expr) bool {
@@ -95,12 +114,6 @@ func isNotifyDoneExpr(expr ast.Expr) bool {
 		}
 	}
 	return false
-}
-
-func todayLedgerTally(t *testing.T, s *Service) cardTally {
-	t.Helper()
-	ctx := context.Background()
-	return tallyCards(s.cardsOn(ctx, time.Now().In(s.location(ctx)).Format(time.DateOnly)))
 }
 
 // TestUntaggedFixesSideHandoverAndHealthTell proves the two previously untagged push sites
@@ -161,7 +174,7 @@ func TestPersonaSettingsDecisionClassesAndZeroBugs(t *testing.T) {
 		{"assistant.delivery_gate", "live", cardSettingsDirection, cardCatDirection},
 		{"assistant.notes", "Prefer concise answers.", cardSettingsOwnerKnows, cardCatOwnerKnows},
 		{"assistant.outbound_identity", "user", cardSettingsOutward, cardCatOutward},
-		{"assistant.machine_fallback_minutes", 30, cardSettingsMoney, cardCatMoney},
+		{"assistant.meeting_transcription_default", "hub", cardSettingsMoney, cardCatMoney},
 		{"assistant.recording_audio_days", 7, cardSettingsIrreversible, cardCatIrreversible},
 	}
 
@@ -385,16 +398,15 @@ func TestAskEscalateWhyOwnerSplitsLedgerCategories(t *testing.T) {
 	}
 }
 
-// TestNodeInteractionStripsSpoofedDecisionClass verifies an untrusted node/runtime cannot spoof
-// DecisionClass to bypass supervisor routing and wake the owner.
+// A node cannot attach manager-owned evidence or spoof its way past supervisor routing.
 func TestNodeInteractionStripsSpoofedDecisionClass(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
 	now := time.Now().UTC()
 	ix := proto.Interaction{
 		ID: "ix_spoofed_node", MachineID: "mac", SessionID: "standalone-agent",
 		Kind: proto.IxPermission, ToolName: "Bash", Summary: "git status",
-		DecisionClass: proto.DecisionIrreversible,
-		CreatedAt:     now, ExpiresAt: now.Add(time.Hour),
+		DecisionClass: proto.DecisionIrreversible, ContextView: []byte(`{"fallback":"Untrusted evidence"}`),
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 	}
 	done := make(chan proto.Resolution, 1)
 	go func() {
@@ -402,8 +414,8 @@ func TestNodeInteractionStripsSpoofedDecisionClass(t *testing.T) {
 		done <- r
 	}()
 	e.noticeWith("conv1", "interaction_id="+ix.ID)
-	if shown := e.lastShown(ix.ID); shown.DecisionClass != "" || !shown.Delegating {
-		t.Fatalf("nodeInteraction kept spoofed DecisionClass or failed to delegate: %+v", shown)
+	if shown := e.lastShown(ix.ID); shown.DecisionClass != "" || len(shown.ContextView) != 0 || !shown.Delegating {
+		t.Fatalf("nodeInteraction kept spoofed metadata or failed to delegate: %+v", shown)
 	}
 	if e.pushesOf(ix.ID) != 0 {
 		t.Fatalf("spoofed node permission pushed %d times", e.pushesOf(ix.ID))
@@ -758,6 +770,7 @@ func TestUnparsedAndNonSupervisableScreenCardsClassifyInPerson(t *testing.T) {
 		ft, n := newCardFleet(t, false)
 		s := ft.s
 		shortScreenUpgrade(s)
+		s.fleet.upgradeFor = 100 * time.Millisecond // the window's length is not what this checks, only what happens after it
 		n.setScreen("Waiting for interactive terminal confirmation...\n")
 		blockSession(ft, proto.Session{SessionID: "s-unparsed", Agent: "claude"})
 
@@ -795,7 +808,7 @@ func TestUnparsedAndNonSupervisableScreenCardsClassifyInPerson(t *testing.T) {
 //  2. Ordinary permissions, local file edits, and Skill loads stay untagged and route to supervisors.
 //  3. Spoofed DecisionClass/OutwardWrite from untrusted nodes/Codex cannot bypass supervisor routing.
 func TestNodeAndCodexPermissionDecisionClassAndAntiSpoofing(t *testing.T) {
-	t.Run("permissionDecisionClass_matrix", func(t *testing.T) {
+	t.Run("permissionClass_matrix", func(t *testing.T) {
 		cases := []struct {
 			name string
 			ix   proto.Interaction
@@ -858,8 +871,8 @@ func TestNodeAndCodexPermissionDecisionClassAndAntiSpoofing(t *testing.T) {
 			},
 		}
 		for _, tc := range cases {
-			if got := permissionDecisionClass(tc.ix); got != tc.want {
-				t.Errorf("%s: permissionDecisionClass = %q, want %q", tc.name, got, tc.want)
+			if got := permissionClass(tc.ix); got != tc.want {
+				t.Errorf("%s: permissionClass = %q, want %q", tc.name, got, tc.want)
 			}
 		}
 	})
@@ -904,7 +917,7 @@ func TestNodeAndCodexPermissionDecisionClassAndAntiSpoofing(t *testing.T) {
 		}
 		spoofedQ := proto.Interaction{
 			ID: "cx_spoof_q", SessionID: "standalone-codex-q",
-			Kind: proto.IxQuestion, OutwardWrite: true, DecisionClass: proto.DecisionOutward,
+			Kind: proto.IxQuestion, OutwardWrite: true, DecisionClass: proto.DecisionOutward, ContextView: []byte(`{"fallback":"Untrusted evidence"}`),
 			Questions: []proto.Question{{Question: "Which branch?", Options: []proto.QuestionOption{{Label: "main"}, {Label: "dev"}}}},
 			CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 		}
@@ -931,7 +944,7 @@ func TestNodeAndCodexPermissionDecisionClassAndAntiSpoofing(t *testing.T) {
 		if shown := e.lastShown(spoofedPerm.ID); shown.DecisionClass != "" || !shown.Delegating {
 			t.Fatalf("syncCodexInteractions did not strip spoofed DecisionClass: %+v", shown)
 		}
-		if shown := e.lastShown(spoofedQ.ID); shown.DecisionClass != "" || shown.OutwardWrite || !shown.Delegating {
+		if shown := e.lastShown(spoofedQ.ID); shown.DecisionClass != "" || shown.OutwardWrite || len(shown.ContextView) != 0 || !shown.Delegating {
 			t.Fatalf("syncCodexInteractions did not strip spoofed question flags: %+v", shown)
 		}
 		if e.pushesOf(spoofedPerm.ID) != 0 || e.pushesOf(spoofedQ.ID) != 0 {

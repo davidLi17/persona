@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -19,76 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
-
-// selfCheckTestStore implements confirmationStore, northStarStore, modelUsageStore, and selfCheckSentAsUserArchiveStore
-// in memory for deterministic self-check unit tests without requiring Postgres.
-type selfCheckTestStore struct {
-	*memStore
-	confirmCounts  []db.ConfirmationCount
-	confirmErr     error
-	nsCards        []db.NorthStarCard
-	nsErr          error
-	modelUsage     map[string]db.ModelUsage
-	sentAsUser     []db.SentAsUser
-	cardSettingErr error
-}
-
-func (s *selfCheckTestStore) Setting(ctx context.Context, key string, dst any) (bool, error) {
-	if s.cardSettingErr != nil && (key == cardLedgerKey || key == cardLedgerToldKey) {
-		return false, s.cardSettingErr
-	}
-	return s.memStore.Setting(ctx, key, dst)
-}
-
-func (s *selfCheckTestStore) MarkConfirmationNotified(context.Context, string, time.Time, time.Time, string) error {
-	return nil
-}
-
-func (s *selfCheckTestStore) MarkConfirmationAutoAuthorized(context.Context, string, time.Time, time.Time, string, string) error {
-	return nil
-}
-
-func (s *selfCheckTestStore) ConfirmationCounts(context.Context, time.Time, time.Time) ([]db.ConfirmationCount, error) {
-	if s.confirmErr != nil {
-		return nil, s.confirmErr
-	}
-	return s.confirmCounts, nil
-}
-
-func (s *selfCheckTestStore) NorthStarCards(_ context.Context, since, until time.Time) ([]db.NorthStarCard, error) {
-	if s.nsErr != nil {
-		return nil, s.nsErr
-	}
-	// Mimic Postgres inclusive <= $2 filter on user_notified_at / auto_authorized_at so half-open tests verify the -1µs clamp.
-	var out []db.NorthStarCard
-	in := func(t *time.Time) bool { return t != nil && !t.Before(since) && !t.After(until) }
-	for _, c := range s.nsCards {
-		if in(c.UserNotifiedAt) || in(c.AutoAuthorizedAt) {
-			out = append(out, c)
-		}
-	}
-	return out, nil
-}
-
-func (s *selfCheckTestStore) WorkEventsBetween(context.Context, time.Time, time.Time, []string) ([]db.WorkEvent, error) {
-	return nil, nil
-}
-
-func (s *selfCheckTestStore) AddModelCall(context.Context, time.Time, db.ModelCall) error { return nil }
-
-func (s *selfCheckTestStore) ModelUsageByPurpose(context.Context, time.Time, int) (map[string]db.ModelUsage, error) {
-	return s.modelUsage, nil
-}
-
-func (s *selfCheckTestStore) SentAsUsersForArchive(_ context.Context, connector string, since, until time.Time) ([]db.SentAsUser, error) {
-	var out []db.SentAsUser
-	for _, row := range s.sentAsUser {
-		if (connector == "" || row.Connector == connector) && !row.At.Before(since) && row.At.Before(until) {
-			out = append(out, row)
-		}
-	}
-	return out, nil
-}
 
 // selfCheckConfirmOnlyStore implements confirmationStore only (no northStarStore) to test the fallback path.
 type selfCheckConfirmOnlyStore struct {
@@ -272,17 +205,17 @@ func TestSelfCheckSummaryAnswersAllThreeQuestionsAndLocales(t *testing.T) {
 		},
 	}, nil)
 	s := newServiceOn(t, f, st)
-	s.purposeHealth.now = func() time.Time { return now }
+	s.models().PurposeHealthState().Now = func() time.Time { return now }
 
 	// Trip kb.project circuit breaker (5/20 = 25%) with active fallback.
-	kbKey := purposeHealthKey{Purpose: "kb.project", Provider: "launcher.flaky", Model: "weak-model"}
+	kbKey := models.PurposeHealthKey{Purpose: "kb.project", Provider: "launcher.flaky", Model: "weak-model"}
 	for range 15 {
-		s.purposeHealth.record(kbKey, nil, false, 0, false, nil)
+		s.models().PurposeHealthState().Record(kbKey, nil, false, 0, false, nil)
 	}
 	for range 5 {
-		s.purposeHealth.record(kbKey, context.DeadlineExceeded, false, 0, false, nil)
+		s.models().PurposeHealthState().Record(kbKey, context.DeadlineExceeded, false, 0, false, nil)
 	}
-	s.purposeHealth.noteFallbackRouted(kbKey, "launcher.stable/good-model", nil)
+	s.models().PurposeHealthState().NoteFallbackRouted(kbKey, "launcher.stable/good-model", nil)
 
 	// Record card ledger entries for today.
 	s.countCard(ctx, now, cardCount{Source: cardAgentPermission, Category: cardCatNone, Owner: "lead-1", N: 3})
@@ -618,18 +551,18 @@ func TestSelfCheckPurposeAttributionAndCardLedgerReadError(t *testing.T) {
 		},
 	}
 	s := newServiceOn(t, newFakeHub().withMachine(), st)
-	s.purposeHealth.now = func() time.Time { return now }
+	s.models().PurposeHealthState().Now = func() time.Time { return now }
 
 	// kb.project switched to healthy new provider and completed 10/10 successes.
-	kbNew := purposeHealthKey{Purpose: "kb.project", Provider: "launcher.new-good", Model: "m-good"}
+	kbNew := models.PurposeHealthKey{Purpose: "kb.project", Provider: "launcher.new-good", Model: "m-good"}
 	for range 10 {
-		s.purposeHealth.record(kbNew, nil, false, 0, false, nil)
+		s.models().PurposeHealthState().Record(kbNew, nil, false, 0, false, nil)
 	}
 	// agent.title has a small closed window (1/3) on launcher.new-title while DB has larger historical totals.
-	titleNew := purposeHealthKey{Purpose: "agent.title", Provider: "launcher.new-title", Model: "m-title"}
-	s.purposeHealth.record(titleNew, nil, false, 0, false, nil)
-	s.purposeHealth.record(titleNew, nil, false, 0, false, nil)
-	s.purposeHealth.record(titleNew, errors.New("transient"), false, 0, false, nil)
+	titleNew := models.PurposeHealthKey{Purpose: "agent.title", Provider: "launcher.new-title", Model: "m-title"}
+	s.models().PurposeHealthState().Record(titleNew, nil, false, 0, false, nil)
+	s.models().PurposeHealthState().Record(titleNew, nil, false, 0, false, nil)
+	s.models().PurposeHealthState().Record(titleNew, errors.New("transient"), false, 0, false, nil)
 
 	rep := s.selfCheckAt(ctx, now, time.UTC, i18n.En, 24)
 	if !rep.Interventions.CardsUnknown {
@@ -767,12 +700,12 @@ func TestSelfCheckHTTPRouteBriefingAndCardLedgerIntegration(t *testing.T) {
 		Supervision: &Supervision{State: reviewParked, UpdatedAt: now.Add(-3 * time.Hour)},
 	}
 	s.todos.mu.Unlock()
-	kbKey := purposeHealthKey{Purpose: "kb.project", Provider: "launcher.p1", Model: "m1"}
+	kbKey := models.PurposeHealthKey{Purpose: "kb.project", Provider: "launcher.p1", Model: "m1"}
 	for range 7 {
-		s.purposeHealth.record(kbKey, nil, false, 0, false, nil)
+		s.models().PurposeHealthState().Record(kbKey, nil, false, 0, false, nil)
 	}
 	for range 3 {
-		s.purposeHealth.record(kbKey, context.DeadlineExceeded, false, 0, false, nil)
+		s.models().PurposeHealthState().Record(kbKey, context.DeadlineExceeded, false, 0, false, nil)
 	}
 
 	// 1. HTTP route: full role gets 200 JSON in requested locale; invalid hours gets 400; guest gets 403.

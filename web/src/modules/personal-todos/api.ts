@@ -1,11 +1,12 @@
 // API client and pure helpers for the Personal To-dos module (/api/v1/modules/personal-todos/*).
 // Kept inside src/modules/personal-todos so zero bytes load on the first screen when the module is off.
 import { api, enc } from "../../lib/api";
+import type { TodoBoardDue } from "../../lib/todo-board-wire";
 import { contextBody } from "../../lib/context-body";
 import { uuid } from "../../lib/format";
 import type { InboxHandoffOffers } from "../../lib/inbox-offers-wire";
 import type { ContextRef } from "../../lib/links";
-import { currentHeaders, shownManager } from "../../lib/manager-choice";
+import { currentHeaders, ownerHeaders, shownManager } from "../../lib/manager-choice";
 import { parse, type Route } from "../../lib/router";
 import { parseCoreTaskPhase } from "../../lib/task-core-wire";
 import { addDays, dayKey, startOfDay, startOfWeek, weekStartDay } from "../../lib/todo-calendar";
@@ -132,62 +133,73 @@ export interface ReminderImportResult {
 export const PERSONAL_TODO_CHECKLIST_MAX = 50;
 export const PERSONAL_TODO_SECTION_MAX = 64;
 
-export async function listPersonalTodos(signal?: AbortSignal): Promise<PersonalTodo[]> {
-  const res = await api<{ items?: PersonalTodo[] }>(`${PREFIX}/items`, { headers: currentHeaders(), signal });
-  return Array.isArray(res.items) ? res.items : [];
+const headersFor = (manager?: string) => manager ? ownerHeaders(manager) : currentHeaders();
+
+export async function listPersonalTodos(signal?: AbortSignal, manager?: string): Promise<PersonalTodo[]> {
+  return (await listPersonalTodosPage(signal, manager)).items;
 }
 
-export async function getPersonalTodo(id: string, signal?: AbortSignal): Promise<PersonalTodo> {
-  const res = await api<{ item: PersonalTodo }>(`${PREFIX}/items/${enc(id)}`, { headers: currentHeaders(), signal });
+/** The list and, from a module that sends it (#25804), its active items by when they are due: the To-dos board's due
+ *  buckets in the same shape, worked out by the module in the owner's time zone. */
+export async function listPersonalTodosPage(
+  signal?: AbortSignal,
+  manager?: string,
+): Promise<{ items: PersonalTodo[]; due?: TodoBoardDue }> {
+  const res = await api<{ items?: PersonalTodo[]; due?: TodoBoardDue }>(`${PREFIX}/items`, { headers: headersFor(manager), signal });
+  return { items: Array.isArray(res.items) ? res.items : [], ...(res.due && Array.isArray(res.due.groups) ? { due: res.due } : {}) };
+}
+
+export async function getPersonalTodo(id: string, signal?: AbortSignal, manager?: string): Promise<PersonalTodo> {
+  const res = await api<{ item: PersonalTodo }>(`${PREFIX}/items/${enc(id)}`, { headers: headersFor(manager), signal });
   return res.item;
 }
 
-export async function createPersonalTodo(input: CreatePersonalTodoInput): Promise<PersonalTodo> {
+export async function createPersonalTodo(input: CreatePersonalTodoInput, manager?: string): Promise<PersonalTodo> {
   const res = await api<{ item: PersonalTodo }>(`${PREFIX}/items`, {
     method: "POST",
-    headers: currentHeaders(),
+    headers: headersFor(manager),
     json: input,
   });
   return res.item;
 }
 
-export async function editPersonalTodo(id: string, input: EditPersonalTodoInput): Promise<PersonalTodo> {
+export async function editPersonalTodo(id: string, input: EditPersonalTodoInput, manager?: string): Promise<PersonalTodo> {
   const res = await api<{ item: PersonalTodo }>(`${PREFIX}/items/${enc(id)}`, {
     method: "PATCH",
-    headers: currentHeaders(),
+    headers: headersFor(manager),
     json: input,
   });
   return res.item;
 }
 
-export async function deletePersonalTodo(id: string): Promise<void> {
+export async function deletePersonalTodo(id: string, manager?: string): Promise<void> {
   await api<void>(`${PREFIX}/items/${enc(id)}`, {
     method: "DELETE",
-    headers: currentHeaders(),
+    headers: headersFor(manager),
   });
 }
 
-export async function markPersonalTodoSomeday(id: string, until?: string): Promise<PersonalTodo> {
+export async function markPersonalTodoSomeday(id: string, until?: string, manager?: string): Promise<PersonalTodo> {
   const res = await api<{ item: PersonalTodo }>(`${PREFIX}/items/${enc(id)}/someday`, {
     method: "PUT",
-    headers: currentHeaders(),
+    headers: headersFor(manager),
     ...(until ? { json: { until } } : {}),
   });
   return res.item;
 }
 
-export async function clearPersonalTodoSomeday(id: string): Promise<PersonalTodo> {
+export async function clearPersonalTodoSomeday(id: string, manager?: string): Promise<PersonalTodo> {
   const res = await api<{ item: PersonalTodo }>(`${PREFIX}/items/${enc(id)}/someday`, {
     method: "DELETE",
-    headers: currentHeaders(),
+    headers: headersFor(manager),
   });
   return res.item;
 }
 
-export async function restorePersonalTodo(id: string): Promise<PersonalTodo> {
+export async function restorePersonalTodo(id: string, manager?: string): Promise<PersonalTodo> {
   const res = await api<{ item: PersonalTodo }>(`${PREFIX}/items/${enc(id)}/restored`, {
     method: "PUT",
-    headers: currentHeaders(),
+    headers: headersFor(manager),
   });
   return res.item;
 }
@@ -196,10 +208,11 @@ export async function getPersonalTodoHandoffOffers(
   id: string,
   allConversations = false,
   signal?: AbortSignal,
+  manager?: string,
 ): Promise<PersonalTodoHandoffOffers> {
   const query = allConversations ? "?handoff_conversations=all" : "";
   return api<PersonalTodoHandoffOffers>(`${PREFIX}/items/${enc(id)}/handoff${query}`, {
-    headers: currentHeaders(),
+    headers: headersFor(manager),
     signal,
   });
 }
@@ -208,6 +221,7 @@ export async function handoffPersonalTodoToMain(
   id: string,
   text: string,
   clientId: string,
+  manager?: string,
 ): Promise<PersonalTodoHandoffResult> {
   const payload: PersonalTodoHandoffRequest = {
     text,
@@ -215,7 +229,7 @@ export async function handoffPersonalTodoToMain(
   };
   return api<PersonalTodoHandoffResult>(`${PREFIX}/items/${enc(id)}/handoff`, {
     method: "POST",
-    headers: currentHeaders(),
+    headers: headersFor(manager),
     json: payload,
   });
 }
@@ -226,6 +240,7 @@ export async function recordPersonalTodoHandoff(
   kind: "conversation" | "agent",
   title: string,
   clientId: string,
+  manager?: string,
 ): Promise<PersonalTodoHandoffResult> {
   const payload: PersonalTodoHandoffRequest = {
     session: { machine_id: session.machine_id, session_id: session.session_id },
@@ -235,7 +250,7 @@ export async function recordPersonalTodoHandoff(
   };
   return api<PersonalTodoHandoffResult>(`${PREFIX}/items/${enc(id)}/handoff`, {
     method: "POST",
-    headers: currentHeaders(),
+    headers: headersFor(manager),
     json: payload,
   });
 }
@@ -245,11 +260,12 @@ export async function fetchPersonalCalendar(
   to: string,
   showDone: boolean,
   signal?: AbortSignal,
+  manager?: string,
 ): Promise<PersonalCalendarResponse> {
   const q = new URLSearchParams({ from, to });
   if (showDone) q.set("show_done", "true");
   const res = await api<PersonalCalendarResponse>(`${PREFIX}/calendar?${q.toString()}`, {
-    headers: currentHeaders(),
+    headers: headersFor(manager),
     signal,
   });
   return {
@@ -258,10 +274,10 @@ export async function fetchPersonalCalendar(
   };
 }
 
-export async function importAppleReminders(items: ImportedReminderInput[]): Promise<ReminderImportResult> {
+export async function importAppleReminders(items: ImportedReminderInput[], manager?: string): Promise<ReminderImportResult> {
   return api<ReminderImportResult>(`${PREFIX}/import/reminders`, {
     method: "POST",
-    headers: currentHeaders(),
+    headers: headersFor(manager),
     json: { items },
   });
 }

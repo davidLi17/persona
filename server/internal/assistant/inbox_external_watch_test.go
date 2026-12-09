@@ -1,8 +1,11 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -10,38 +13,14 @@ import (
 
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func addExternalWatch(t *testing.T, f externalRoutingFixture, id w.ExternalWatchID, input w.ExternalWatchInput) w.ExternalWatch {
-	t.Helper()
-	got, err := f.store.CreateExternalWatch(t.Context(), id, input, time.Now().UTC())
-	if err != nil {
-		t.Fatalf("CreateExternalWatch(%s): %v", id, err)
-	}
-	return got
-}
-
-func registerWatchSession(f externalRoutingFixture, session string) {
-	f.hub.mu.Lock()
-	defer f.hub.mu.Unlock()
-	if f.hub.known == nil {
-		f.hub.known = map[string]bool{}
-	}
-	f.hub.known[session] = true
-	f.hub.sessions["server"] = append(f.hub.sessions["server"], proto.Session{
-		SessionID: session,
-		Assistant: true,
-		Status:    proto.StatusIdle,
-	})
-}
 
 func TestExternalWatchDirectPushMatchesDeterministicallyWithZeroModelCalls(t *testing.T) {
 	f := newExternalRoutingFixture(t)
 	ctx := t.Context()
 	setSettings(t, f.Service, func(cfg *Settings) { cfg.Main = "main" })
 
-	f.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
+	f.Service.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
 		t.Fatal("watch routing must never call the external triage model")
 		return nil, nil
 	}
@@ -119,7 +98,7 @@ func TestExternalWatchDirectPushMatchesDeterministicallyWithZeroModelCalls(t *te
 			Preview: "All systems healthy", Sender: "Status", At: time.Now(),
 		}}},
 	)
-	if err := f.InboxCollected(ctx, w.InboxRound{Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{{
+	if err := f.Service.InboxCollected(ctx, w.InboxRound{Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{{
 		ID: "work", Email: "owner@example.com",
 		Messages: []w.InboxMailSummary{{
 			UID: 101, Mailbox: "INBOX", MessageID: "<bob1@example.com>",
@@ -143,17 +122,17 @@ func TestExternalWatchDirectPushMatchesDeterministicallyWithZeroModelCalls(t *te
 	}
 
 	// Watch-only mail source must not hijack ExternalRouteOf on unrelated items.
-	f.inbox.mu.Lock()
-	for _, it := range f.inbox.items {
+	f.Service.inbox.mu.Lock()
+	for _, it := range f.Service.inbox.items {
 		if it.Mail != nil && it.Mail.MessageID == "<bob1@example.com>" && it.ExternalRouteOf != "" {
-			f.inbox.mu.Unlock()
+			f.Service.inbox.mu.Unlock()
 			t.Fatalf("watch-only rule hijacked ExternalRouteOf on unrelated mail item: %q", it.ExternalRouteOf)
 		}
 	}
-	f.inbox.mu.Unlock()
+	f.Service.inbox.mu.Unlock()
 
 	// Matching events across all four providers: 4 direct pushes, zero model calls, zero wakes.
-	if err := f.InboxCollected(ctx, w.InboxRound{Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{{
+	if err := f.Service.InboxCollected(ctx, w.InboxRound{Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{{
 		ID: "work", Email: "owner@example.com",
 		Messages: []w.InboxMailSummary{{
 			UID: 102, Mailbox: "INBOX", MessageID: "<alice1@example.com>",
@@ -218,14 +197,14 @@ func TestExternalWatchDirectPushMatchesDeterministicallyWithZeroModelCalls(t *te
 	if c := cardsToday(t, f.Service)[cardExternalWatch]; c.Category != cardCatSubscribed || c.N != 4 {
 		t.Fatalf("card ledger for %s = %+v, want category=%d n=4", cardExternalWatch, c, cardCatSubscribed)
 	}
-	f.notifs.mu.Lock()
+	f.Service.notifs.mu.Lock()
 	var watchNotifs int
-	for _, rec := range f.notifs.items {
+	for _, rec := range f.Service.notifs.items {
 		if rec.Source == cardExternalWatch {
 			watchNotifs++
 		}
 	}
-	f.notifs.mu.Unlock()
+	f.Service.notifs.mu.Unlock()
 	if watchNotifs != 4 {
 		t.Fatalf("recorded %d watch notifications in assistant.notifications, want 4", watchNotifs)
 	}
@@ -265,7 +244,7 @@ func TestExternalWatchWakeDeliversToOriginatingOrNewConversation(t *testing.T) {
 		t.Fatalf("new_conversation watch not saved: %+v", gotNew)
 	}
 
-	if err := f.InboxCollected(ctx, w.InboxRound{Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{{
+	if err := f.Service.InboxCollected(ctx, w.InboxRound{Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{{
 		ID: "work", Email: "owner@example.com",
 		Messages: []w.InboxMailSummary{{
 			UID: 201, Mailbox: "INBOX", MessageID: "<trip1@example.com>",
@@ -282,7 +261,7 @@ func TestExternalWatchWakeDeliversToOriginatingOrNewConversation(t *testing.T) {
 	f.sweep(t, now)
 
 	f.hub.mu.Lock()
-	sends := slices.Clone(f.hub.sends)
+	sends, newWakeSession := slices.Clone(f.hub.sends), fmt.Sprintf("s%d", f.hub.made) // a start send names no session: its id is the node's answer, here the fake's last
 	f.hub.mu.Unlock()
 
 	var wokeOrigin, wokeNew bool
@@ -302,13 +281,17 @@ func TestExternalWatchWakeDeliversToOriginatingOrNewConversation(t *testing.T) {
 	if !wokeNew {
 		t.Fatalf("expected wake delivery into a new conversation, got sends: %+v", sends)
 	}
+	origins, _ := f.Service.conversationOrigins() // the conversation the wake started is the watch's
+	if mark, live := f.Service.activeExternalWatchWake("server", newWakeSession, now); !live || mark.watchID != gotNew.ID || mark.machine != "server" || origins[newWakeSession].ref != string(gotNew.ID) {
+		t.Fatalf("new conversation %s (origin %+v) wake = %+v/live=%v, want %q/live=true on server", newWakeSession, origins[newWakeSession], mark, live, gotNew.ID)
+	}
 
 	// When the originating conversation is gone, wake falls back to starting a new conversation.
 	f.hub.mu.Lock()
 	delete(f.hub.known, "side_trip")
 	beforeFallback := len(f.hub.sends)
 	f.hub.mu.Unlock()
-	if err := f.InboxCollected(ctx, w.InboxRound{Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{{
+	if err := f.Service.InboxCollected(ctx, w.InboxRound{Mail: &w.InboxMailRead{Accounts: []w.InboxMailAccount{{
 		ID: "work", Email: "owner@example.com",
 		Messages: []w.InboxMailSummary{{
 			UID: 202, Mailbox: "INBOX", MessageID: "<trip2@example.com>",
@@ -483,14 +466,14 @@ func TestExternalWatchCoexistsWithDirectionRoutingWithoutCallingTriage(t *testin
 		SessionID:   "main",
 	})
 
-	f.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
+	f.Service.inbox.externalTriage = func(context.Context, externalTriageInput) ([]externalVerdict, error) {
 		t.Fatal("watch coexisting with a single direction binding must not invoke triage")
 		return nil, nil
 	}
 
-	now := f.collect(t, w.InboxSource{ID: "push", Things: []connector.InboxThing{
-		externalPush("alerts", "c1", "Critical database alert"),
-	}})
+	alert := externalPush("alerts", "c1", "Critical database alert")
+	alert.Tier = connector.TierAction
+	now := f.collect(t, w.InboxSource{ID: "push", Things: []connector.InboxThing{alert}})
 	// Watch fires immediately even while direction digest waits 60m.
 	f.sweep(t, now)
 	f.hub.mu.Lock()
@@ -509,5 +492,49 @@ func TestExternalWatchCoexistsWithDirectionRoutingWithoutCallingTriage(t *testin
 	}
 	if len(f.feed(t, externalTarget{ID: "dir_source", Kind: w.ExternalTargetDirection})) != 1 {
 		t.Fatal("direction binding lost its delivery when coexisting with a watch")
+	}
+}
+
+// The event of a connector's newest message carries its last_text as Body (none without it, so watch rules match the
+// preview), and the item no longer holds the text once that event is built.
+func TestInboxConnectorEventCarriesTheNewestMessageFullTextOnce(t *testing.T) {
+	long := strings.Repeat("status update, nothing to do yet. ", 8) + "Please review https://git.example.com/group/repo/-/merge_requests/1"
+	for _, lastText := range []string{long, ""} {
+		h := newInboxHub(t)
+		h.Service.inbox.externalCapture = true
+		thing := connector.InboxThing{Thread: "oc_example", Kind: KindGroup, Title: "Ops chat", Preview: clipRunesTo(long, 200),
+			LastText: lastText, Last: "om_1", At: time.Now(), Tags: []connector.Tag{{Key: connector.TagChat, Value: "oc_example"}}}
+		h.Service.inbox.mu.Lock()
+		h.Service.inbox.applyConnector("larkx", "LarkX", []connector.InboxThing{thing}, time.Now())
+		it := h.Service.inbox.items[connectorInboxItemID("larkx", thing.Thread, thing.Last)]
+		h.Service.inbox.mu.Unlock()
+		if it == nil || len(it.externalMoves) != 1 || it.externalMoves[0].Body != lastText || it.externalMoves[0].Summary != thing.Preview {
+			t.Fatalf("item %+v; want one event with body %q and the preview as summary", it, lastText)
+		}
+		if it.lastText != "" || it.lastTextOf != "" {
+			t.Fatal("the item still holds the full text after its message's event was built")
+		}
+	}
+}
+
+// Kept full text never goes with another message's event or outlives a thing without last_text, for connector and
+// migrated things; it is folded to one line before it is cut, so blank lines do not push its words out.
+func TestInboxExternalUpdateSendsFullTextOnlyForItsOwnMessage(t *testing.T) {
+	fills := map[string]func(*InboxItem, connector.InboxThing){"connector": fillConnectorItem, "migrated": fillMigrated}
+	for name, fill := range fills {
+		it, extra := &InboxItem{ID: "larkx:oc_example:om_1", Source: "larkx"}, &connector.ThingExtra{}
+		fill(it, connector.InboxThing{Thread: "oc_example", Kind: KindGroup, Last: "om_2", Extra: extra,
+			LastText: strings.Repeat("\n", inboxLastTextMax) + "Please review it"})
+		if body := inboxExternalUpdate(it).Body; body != "Please review it" {
+			t.Fatalf("%s: event body %q, want the newest message's full text", name, body)
+		}
+		it.Last = "om_1"
+		if body := inboxExternalUpdate(it).Body; body != "" {
+			t.Fatalf("%s: an event of the earlier message carried the newer message's text %q", name, body)
+		}
+		fill(it, connector.InboxThing{Thread: "oc_example", Kind: KindGroup, Last: "om_3", Extra: extra})
+		if body := inboxExternalUpdate(it).Body; it.lastText != "" || body != "" {
+			t.Fatalf("%s: a thing without last_text kept %q and sent %q", name, it.lastText, body)
+		}
 	}
 }

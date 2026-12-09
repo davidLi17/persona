@@ -2,7 +2,7 @@ import { memo, useContext, useId, useLayoutEffect, useState, type MouseEvent, ty
 import { formatDate, t } from "../../../i18n";
 import { useStore } from "../../../lib/store";
 import { reviewBadge } from "../../../lib/supervision";
-import { cancellationReason, seenCanFile } from "../../../lib/todo-details";
+import { cancellationReason, seenCanFile, supersededSummary } from "../../../lib/todo-details";
 import {
   isDeliveredUnseen,
   isPersonalSlimRow,
@@ -40,7 +40,7 @@ import { TaskWaitInfo } from "../../../views/assistant/TaskWaitInfo";
 import { UltraMark } from "../../../views/chat/Ultracode";
 import { TodoAskLine } from "../../../views/TodoAsk";
 import { prLink } from "../../../views/TodoStageBar";
-import { formatRowRepoGate, formatRowRepoGateTitle, repoGatePRLook, repoGateTone, shouldShowRowRepoGate, type RepoGateTone } from "../repo-gate";
+import { formatRowRepoGate, formatRowRepoGateTitle, repoGatePRLook, repoGateTone, shouldShowRowRepoGate, type RepoGateTone } from "../../tasks/repo-gate";
 
 import { ReorganizeVisibilityContext } from "../dialogs/useTodoReorganize";
 import { mergeTrainBadgeText } from "../merge-train-labels";
@@ -149,6 +149,9 @@ export const TodoListItem = memo(function TodoListItem({
   const thread = useStore((s) => todoThreadsOn(s.features)) ? boundThread(todo) : undefined;
   // a failed start still waiting on the owner reads open, not done, with why it did not start (#3713), in every grouping
   const open = checksAsOpen(todo, effectiveSection);
+  const executionLabel = open && !hasRestStatus && (status === "queued" || status === "not_started" || status === "working")
+    ? <span data-testid="todo-status" className="shrink-0 whitespace-nowrap">{look.label}</span>
+    : null;
   const completeLabel = todo.kind === "concern" ? t("todos.report_concern_action") : t("todos.complete_todo");
   const failedOpen = open && Boolean(todo.start_error);
   // Selecting several (2026-12-01): a check box in place of the tick ring, and a click, Space or Shift+click picks the
@@ -279,25 +282,23 @@ export const TodoListItem = memo(function TodoListItem({
             >
               {todo.title}
             </span>
-            {showDirectionBadge && view.directionLabel && (
-              <span
-                data-testid="todo-direction-tag"
-                className="max-w-28 shrink-0 truncate rounded-chip bg-field px-1.5 py-0.5 text-submeta text-ink-2"
-              >
-                {view.directionLabel}
-              </span>
-            )}
-            {showProjectBadge && view.projectLabel && (
-              <span
-                data-testid="todo-project-tag"
-                title={view.projectLabel}
-                className="max-w-24 shrink-0 truncate rounded-chip bg-field px-1.5 py-0.5 text-submeta text-ink-3"
-              >
-                {view.projectLabel}
+            {(showDirectionBadge || showProjectBadge) && (
+              <span className="flex min-w-0 max-w-[42%] shrink-0 items-center gap-1 overflow-hidden">
+                {showDirectionBadge && (
+                  <span data-testid="todo-direction-tag" title={view.directionLabel} className="max-w-28 truncate rounded-chip bg-field px-1.5 py-0.5 text-submeta text-ink-2">
+                    {view.directionLabel}
+                  </span>
+                )}
+                {showProjectBadge && (
+                  <span data-testid="todo-project-tag" title={view.projectLabel} className="max-w-24 truncate rounded-chip bg-field px-1.5 py-0.5 text-submeta text-ink-3">
+                    {view.projectLabel}
+                  </span>
+                )}
               </span>
             )}
           </span>
           <span className="flex shrink-0 items-center gap-1.5 text-submeta text-ink-3 tabular-nums">
+            {executionLabel}
             {highPriority && (
               <span
                 data-testid="todo-priority-subtle"
@@ -363,6 +364,9 @@ export const TodoListItem = memo(function TodoListItem({
       hideOverdueDue: showLine1Overdue,
       line1PrURL: hasLine1PR ? pr?.url : undefined,
       todosById,
+      superseded: view.superseded,
+      supersededById: view.supersededById,
+      supersededByTitle: view.supersededByTitle,
     });
     const rowRepoGate = shouldShowRowRepoGate(todo.repo_gate, {
       effectiveSection,
@@ -385,7 +389,7 @@ export const TodoListItem = memo(function TodoListItem({
       muted: "text-ink-3",
     };
     const showSeenAction = effectiveSection === "just_done" && seenCanFile(todo) && !todo.view?.seen && Boolean(onSeen);
-    const showRestoreAction = section === "shelved" && Boolean(onRestore);
+    const showRestoreAction = section === "shelved" && todo.view?.section !== "someday" && Boolean(onRestore);
     const line2Budget = selectSlimLine2Badges(
       {
         goalBlocked: Boolean(goalSummary && goalSummary.blockedCount > 0),
@@ -539,7 +543,7 @@ export const TodoListItem = memo(function TodoListItem({
         <div className="min-w-0 flex-1">
           {/* Line 1: status dot + truncated title + compact right anchor */}
           <div className="flex min-w-0 items-center gap-1.5" data-testid="todo-slim-line1">
-            {open && <StatusMark state={dotState} size="sm" />}
+            {open && <StatusMark state={dotState} size="sm" label={!executionLabel} />}
             <span
               title={todo.title}
               className={cx(
@@ -553,6 +557,7 @@ export const TodoListItem = memo(function TodoListItem({
             </span>
             {view.ultracode && <UltraMark size={11} />}
             <span className="flex shrink-0 items-center gap-1.5 text-submeta text-ink-3 tabular-nums">
+              {executionLabel}
               {highPriority && (
                 <span
                   data-testid="todo-priority-subtle"
@@ -682,7 +687,7 @@ export const TodoListItem = memo(function TodoListItem({
   const overdue = open && isOverdue(todo);
   const high = todo.priority === "high" && !todo.done_at;
   const remind = Boolean(todo.remind_at && !todo.reminded_at && !todo.done_at);
-  const stateShown = open && !parkedRow && look.tone !== "off";
+  const stateShown = open && !parkedRow && (look.tone !== "off" || (status === "not_started" && todo.view?.reason === "rest"));
   // bold where the row asks for the user: the sidebar's To-dos badge counts it, it needs them, its work is unread
   const emphasis = open && (Boolean(view.owner) || dotState === "needs_you" || dotState === "unread");
   const urgent = view.urgentLine && !parkedRow && todo.wait == null;
@@ -737,6 +742,15 @@ export const TodoListItem = memo(function TodoListItem({
       </span>
     ),
   ].filter(Boolean);
+  const supersededInfo = !failedOpen
+    ? supersededSummary(todo, {
+      superseded: view.superseded,
+      target: view.supersededById || view.supersededByTitle
+        ? { id: view.supersededById, title: view.supersededByTitle }
+        : undefined,
+      todosById,
+    })
+    : null;
   const line2 = parts.length > 0 || seenAction || review;
 
   return (
@@ -899,6 +913,11 @@ export const TodoListItem = memo(function TodoListItem({
         {/* Why its agent did not start, while it waits on the owner (DESIGN_SYSTEM 5.6: what failed, in red) */}
         {failedOpen && <div className="mt-0.5 truncate text-submeta text-red" data-testid="todo-start-failed">{t("todos.start_failed", { error: todo.start_error ?? "" })}</div>}
 
+        {/* Calm notice when a failed start is covered by another active or finished to-do (#21809) */}
+        {!failedOpen && supersededInfo && (
+          <div className="mt-0.5 truncate text-submeta text-ink-3" data-testid="todo-superseded">{supersededInfo.text}</div>
+        )}
+
         {/* Why it was cancelled, or why the legacy hub auto-closed it */}
         {isCancelled(todo) && cancellationReason(todo) && (
           <div className="mt-0.5 truncate text-xs text-ink-3" data-testid="todo-cancelled-reason">{cancellationReason(todo)}</div>
@@ -917,7 +936,7 @@ export const TodoListItem = memo(function TodoListItem({
         )}
 
         {/* Shelved: one tap brings it back (#3156); nothing is deleted */}
-        {section === "shelved" && onRestore && (
+        {section === "shelved" && todo.view?.section !== "someday" && onRestore && (
           <div className="relative z-10 mt-1.5" onClick={(e) => e.stopPropagation()}>
             <Button tone="secondary" icon="undo" onClick={() => onRestore(todo.id)} className="h-7 text-label whitespace-nowrap">
               {t("todos.restore")}

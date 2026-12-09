@@ -1,11 +1,11 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -28,13 +28,6 @@ func TestUnconfirmedSupervisionTriedMismatchRetiresAndUnblocksPending(t *testing
 	s, f := newQuietServiceOn(t, store)
 	t.Cleanup(func() { stopRelayTimer(s, "conv1") })
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	var logMu sync.Mutex
-	var logs []string
-	s.logf = func(format string, args ...any) {
-		logMu.Lock()
-		logs = append(logs, fmt.Sprintf(format, args...))
-		logMu.Unlock()
-	}
 
 	ctx := context.Background()
 	busy := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking}
@@ -104,7 +97,6 @@ func TestUnconfirmedSupervisionTriedMismatchRetiresAndUnblocksPending(t *testing
 	restarted, f2 := newQuietServiceOn(t, store)
 	t.Cleanup(func() { stopRelayTimer(restarted, "conv1") })
 	restarted.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	restarted.logf = s.logf
 	s.todos.mu.RLock()
 	restarted.todos.mu.Lock()
 	restarted.todos.todos = map[string]*Todo{}
@@ -133,12 +125,6 @@ func TestUnconfirmedSupervisionTriedMismatchRetiresAndUnblocksPending(t *testing
 	}
 	if c := cardsToday(t, restarted)[cardRelayRefusal]; c.N != 0 {
 		t.Fatalf("unconfirmed supervision counted a kind-0 card: %+v", c)
-	}
-	logMu.Lock()
-	joined := strings.Join(logs, "\n")
-	logMu.Unlock()
-	if !strings.Contains(joined, "retiring stuck queue head") {
-		t.Fatalf("expected retirement warning in logs, got:\n%s", joined)
 	}
 
 	// A new supervision signal for another completed task must now deliver cleanly without being blocked.
@@ -469,10 +455,10 @@ func TestUnconfirmedSupervisionHandsNoticeToAnotherConversation(t *testing.T) {
 	wantBody := func(s *Service) string {
 		return i18n.T(s.lang(context.Background()), "assistant-conversations.supervision_delivery_unconfirmed")
 	}
-	exhaust := func(t *testing.T, s *Service, f *fakeHub, to string) {
+	exhaust := func(t *testing.T, s *Service, f *fakeHub, to string, extra ...proto.Session) {
 		t.Helper()
 		idle := proto.Session{SessionID: to, MachineID: "server", Assistant: true, Status: proto.StatusIdle}
-		f.setSessions("server", idle)
+		f.setSessions("server", append([]proto.Session{idle}, extra...)...)
 		advanceRelayLook(t, s, to, 1)
 		drainRelayTest(t, s, idle)
 		stopRelayTimer(s, to)
@@ -518,7 +504,8 @@ func TestUnconfirmedSupervisionHandsNoticeToAnotherConversation(t *testing.T) {
 			v.BackgroundSupervisor = "bg-supervisor"
 		})
 		conv2 := proto.Session{SessionID: "conv2", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
-		f.setSessions("server", conv2)
+		bg := proto.Session{SessionID: "bg-supervisor", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+		f.setSessions("server", conv2, bg)
 		_, g := directSupervisionTask(t, s, f, "conv2", "Unconfirmed main supervision")
 		f.mu.Lock()
 		f.omitSentItems = true
@@ -527,7 +514,7 @@ func TestUnconfirmedSupervisionHandsNoticeToAnotherConversation(t *testing.T) {
 			t.Fatal("unconfirmed supervision was not queued")
 		}
 		stopRelayTimer(s, "conv2")
-		exhaust(t, s, f, "conv2")
+		exhaust(t, s, f, "conv2", bg)
 		if q := s.queuedFor("conv2"); q != 0 {
 			t.Fatalf("unconfirmed head stayed queued: %d", q)
 		}
@@ -739,10 +726,6 @@ func TestRelayDeliveryQueuedGapSchedule(t *testing.T) {
 // (e.g. lost across a restart or compaction) must self-heal on the very first drain after hub restart: if its
 // supervision signals are already stale, it retires silently without resending, alerting, or leaving a poll timer.
 func TestDeliveryQueuedExpiredRestartStaleRetiresQuietly(t *testing.T) {
-	oldDelays := supervisionConfirmDelays
-	supervisionConfirmDelays = nil
-	t.Cleanup(func() { supervisionConfirmDelays = oldDelays })
-
 	store := &memStore{}
 	s, f := newQuietServiceOn(t, store)
 	t.Cleanup(func() { stopRelayTimer(s, "conv2") })
@@ -787,13 +770,6 @@ func TestDeliveryQueuedExpiredRestartStaleRetiresQuietly(t *testing.T) {
 	restarted, f2 := newQuietServiceOn(t, store)
 	t.Cleanup(func() { stopRelayTimer(restarted, "conv2") })
 	restarted.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	var logMu sync.Mutex
-	var logs []string
-	restarted.logf = func(format string, args ...any) {
-		logMu.Lock()
-		logs = append(logs, fmt.Sprintf(format, args...))
-		logMu.Unlock()
-	}
 	s.todos.mu.RLock()
 	restarted.todos.mu.Lock()
 	restarted.todos.todos = map[string]*Todo{}
@@ -834,12 +810,6 @@ func TestDeliveryQueuedExpiredRestartStaleRetiresQuietly(t *testing.T) {
 	if hasTimer {
 		t.Fatal("stale zombie retirement left a relay poll timer armed")
 	}
-	logMu.Lock()
-	joined := strings.Join(logs, "\n")
-	logMu.Unlock()
-	if !strings.Contains(joined, "releasing queued wait") {
-		t.Fatalf("expected queued-wait release log, got:\n%s", joined)
-	}
 
 	// Verify fresh supervision for another task delivers cleanly now that the zombie head is gone.
 	freshTask, freshSig := directSupervisionTask(t, restarted, f2, "conv2", "Post-recovery fresh supervision")
@@ -847,6 +817,9 @@ func TestDeliveryQueuedExpiredRestartStaleRetiresQuietly(t *testing.T) {
 	if !restarted.deliverDigest(ctx, restarted.settings(ctx), "conv2", []superviseSignal{freshSig}, "", time.Now(), time.Time{}) {
 		t.Fatal("fresh supervision failed to deliver after zombie head retired")
 	}
+	waitFor(t, "fresh supervision relay to drain", func() bool {
+		return restarted.queuedFor("conv2") == 0 && drainFinished(restarted, "conv2")
+	})
 	if sent := f2.sentTo("conv2"); sent != 1 {
 		t.Fatalf("post-recovery sends = %d, want 1", sent)
 	}

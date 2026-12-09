@@ -176,8 +176,11 @@ func (n *Node) launcherModes(ctx context.Context, id, launcher, from, model, mod
 		return true, false, fmt.Errorf("invalid session id %q", id)
 	}
 	// What the request changes must not be overwritten by the hub's copy of the record still on its way (#5510).
-	if err := n.state.loaded(ctx); err != nil {
+	if err := n.awaitStateLoaded(ctx); err != nil {
 		return true, false, err
+	}
+	if isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); isGuest {
+		return true, false, switchUnsupported("a guest conversation cannot switch launchers or models")
 	}
 	ps := proto.PendingSwitch{Launcher: launcher, Model: strings.TrimSpace(model), Effort: effort}
 	// An agent whose claude Persona did not start with its command (herdr's bare resume, offlauncher.go) does not run
@@ -353,9 +356,17 @@ func (n *Node) switchSession(ctx context.Context, id string, engine bool) (host.
 	if engine {
 		unsupported = engineUnsupported
 	}
+	return n.switchTerminalSession(ctx, id, engine, unsupported)
+}
+
+func (n *Node) switchTerminalSession(ctx context.Context, id string, engine bool, unsupported func(string) error) (host.Agent, host.Host, host.PaneRef, error) {
+	var a host.Agent
+	var ref host.PaneRef
 	switch {
 	case n.isAssistantSession(id) || n.runtimeAssistant(id):
 		return a, nil, ref, unsupported("an assistant conversation switches in its own chip")
+	case func() bool { isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); return isGuest }():
+		return a, nil, ref, unsupported("a guest conversation cannot switch launchers or models")
 	case !engine && (n.externalCodex(id) || n.codexPath(id) != "" || n.traexPath(id) != ""):
 		return a, nil, ref, unsupported("this is a Codex session")
 	case engine && (n.externalCodex(id) || n.traexPath(id) != ""):
@@ -505,7 +516,7 @@ func (n *Node) checkSwitchConfigDir(id, launcher, dir string, known bool) error 
 var loginShellConfigDir = func(ctx context.Context) (string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, onboardingShellEnvTimeout)
 	defer cancel()
-	out, err := loginShell(ctx, `printf '%s\n' "__PERSONA_CONFIG_DIR__$CLAUDE_CONFIG_DIR" </dev/null`).Output()
+	out, err := loginShell(ctx, localEnvironmentRead("CLAUDE_CONFIG_DIR", "__PERSONA_CONFIG_DIR__")).Output()
 	if err != nil {
 		return "", false
 	}
@@ -698,6 +709,8 @@ func (n *Node) retargetStopped(ctx context.Context, id, launcher, from, model st
 	switch {
 	case n.isAssistantSession(id) || n.runtimeAssistant(id):
 		return switchUnsupported("an assistant conversation switches in its own chip")
+	case func() bool { isGuest, _, _, _, _ := n.guestSessionInfo(id, ""); return isGuest }():
+		return switchUnsupported("a guest conversation cannot switch launchers or models")
 	case n.codexPath(id) != "" || n.traexPath(id) != "":
 		return switchUnsupported("this is a Codex session")
 	}
@@ -942,6 +955,9 @@ func (n *Node) restarting(id string) bool {
 // cdThen is cmd typed after changing to dir, for a shell among shells: `cd <dir> && cmd`, and `cd <dir>; cmd` in nu
 // and elvish, which have no &&.
 func cdThen(dir, cmd string, shells ...string) string {
+	if powerShellPane(shells...) {
+		return "Set-Location -LiteralPath " + powerShellQuote(dir) + "; " + cmd
+	}
 	sep := " && "
 	for _, s := range shells {
 		switch strings.TrimPrefix(filepath.Base(s), "-") {
@@ -1225,7 +1241,7 @@ func (n *Node) quitStillOpen(id, engine string) error {
 		return nil
 	}
 	if engine == agyAgent {
-		if conv := n.agyHandoffConversation(id); conv != "" && agyPresenceHeld(n.agyDataRoot(), conv) {
+		if conv := n.agyHandoffConversation(id); conv != "" && agyPresenceHeld(n.agyRootFor(conv), conv) {
 			return errors.New("an Antigravity process still has the conversation open")
 		}
 		return nil
@@ -1240,6 +1256,10 @@ func (n *Node) quitStillOpen(id, engine string) error {
 // running (stopped on a sign-in or another screen of its own) is quit with Ctrl+C, as quitAgent does, then as
 // shellAfterQuit.
 func (n *Node) clearPane(ctx context.Context, id string, a host.Agent, h host.Host, ref host.PaneRef) ([]string, string, error) {
+	return n.clearPaneFor(ctx, id, "claude", a, h, ref)
+}
+
+func (n *Node) clearPaneFor(ctx context.Context, id, engine string, a host.Agent, h host.Host, ref host.PaneRef) ([]string, string, error) {
 	f, ok := h.(host.ForegroundNamer)
 	if !ok {
 		return nil, "", fmt.Errorf("%s cannot say what runs in %s", h.Kind(), a.PaneID)
@@ -1257,5 +1277,5 @@ func (n *Node) clearPane(ctx context.Context, id string, a host.Agent, h host.Ho
 		}
 	}
 	_ = n.refreshHosts(ctx)
-	return n.shellAfterQuit(ctx, id, "claude", a, h, ref)
+	return n.shellAfterQuit(ctx, id, engine, a, h, ref)
 }

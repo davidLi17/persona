@@ -125,7 +125,7 @@ struct FeishuDocReader: View {
                                     .padding(.vertical, Theme.Space.xs)
                                     .id(chunk.id)
                             } else {
-                                Markdown(Links.markdown(chunk.text))
+                                Markdown(SingleTildeEscape.apply(Links.markdown(chunk.text)))
                                     // Inside the theme: an environment set closer to the view wins, and the theme replaces
                                     // the whole of it, paragraph style and all.
                                     .modifier(FeishuDocsMarkdownComments(comment: comment, copyable: copyAllowed))
@@ -269,7 +269,7 @@ struct FeishuDocReader: View {
     private var editedLine: String? {
         let when = model.header?.editedAt.flatMap(JSON.parseDate) ?? model.info?.updatedAt.flatMap(JSON.parseDate)
         guard let when else { return nil }
-        let t = FeishuTime.short(when)
+        let t = WhenText.text(of: when)
         let owner = (model.info?.owner ?? treeOwner)?.name
         if let who = model.header?.editorName, !who.isEmpty, who != owner { return String(localized: "Updated by \(who) \(t)") }
         return String(localized: "Updated \(t)")
@@ -292,10 +292,12 @@ struct FeishuDocReader: View {
                     Image(systemName: Theme.Icon.ai).foregroundStyle(LarkColor.hue("purple"))
                     Text("AI Summary").font(Theme.Font.secondaryStrong)
                     Spacer()
-                    Button(summaryExpanded ? String(localized: "Collapse") : String(localized: "Expand")) { withAnimation(Theme.Motion.standard) { summaryExpanded.toggle() } }
-                        .font(Theme.Font.caption).lineLimit(1)
+                    // The summary cut at 96 pt: the shared Full Text fold (3.10.1 `.full`, #23900).
+                    DisclosureButton(kind: .full, open: summaryExpanded, identifier: "feishu.doc.summary.fold") {
+                        withAnimation(Theme.Motion.standard) { summaryExpanded.toggle() }
+                    }
                 }
-                Markdown(Links.markdown(s.summary))
+                Markdown(SingleTildeEscape.apply(Links.markdown(s.summary)))
                     .markdownTheme(.feishuDocsSmall)
                     .frame(maxHeight: summaryExpanded ? nil : 96, alignment: .top)
                     .clipped()

@@ -5,13 +5,12 @@ import zhHans from "./locales/zh-Hans/settings-labs.json";
 import enTodos from "./locales/en/todos.json";
 import jaTodos from "./locales/ja/todos.json";
 import zhTodos from "./locales/zh-Hans/todos.json";
+import enLater from "./locales/en/assistant-task-actions.json";
+import jaLater from "./locales/ja/assistant-task-actions.json";
+import zhLater from "./locales/zh-Hans/assistant-task-actions.json";
+import zhInbox from "./locales/zh-Hans/inbox-inboxdetail.json";
 
 const locales = { en, ja, "zh-Hans": zhHans };
-const webOnlyScope = {
-  en: /\bWeb app only\b/i,
-  ja: /ウェブ版.*のみ/,
-  "zh-Hans": /仅适用于.*网页版/,
-};
 
 describe("Settings › Labs copy", () => {
   it.each(Object.entries(locales))("%s keeps tracking IDs and priority jargon out of user-facing copy", (_language, copy) => {
@@ -19,9 +18,16 @@ describe("Settings › Labs copy", () => {
     expect(text).not.toMatch(/#\d{2,}|\bP0\b|tracked in|跟踪议题|追跡イシュー/);
   });
 
-  it.each(Object.entries(locales))("%s scopes integrations_v2 to Web only", (language, copy) => {
-    expect(copy.integrations_v2_scope).toMatch(webOnlyScope[language as keyof typeof webOnlyScope]);
-    expect(copy.integrations_v2_scope).not.toMatch(/\bdevices\b|所有设备|デバイス/);
+  it.each(Object.entries(locales))("%s drops the graduated Integrations card copy", (_language, copy) => {
+    expect(Object.keys(copy).some(key => key.startsWith("integrations_v2_"))).toBe(false);
+  });
+
+  it.each(Object.entries(locales))("%s explains the Settings preview and how to turn it off", (_language, copy) => {
+    expect(copy.settings_v2_title).toMatch(/\S/);
+    expect(copy.settings_v2_hint).toMatch(/\S/);
+    expect(copy.settings_v2_scope).toMatch(/\S/);
+    expect(copy.settings_v2_activation).toMatch(/\S/);
+    expect(copy.settings_v2_rollback).toMatch(/\S/);
   });
 
   it("unifies Todos v2 glossary across en, zh-Hans, and ja (#18345)", () => {
@@ -50,12 +56,23 @@ describe("Settings › Labs copy", () => {
     expect(jaTodos.reorganize_part_of_keep).toContain("親目標");
     expect(ja.todos_v2_fold_children_label).toContain("親目標");
     expect(enTodos.reorganize_part_of_keep).toContain("Parent goal");
+  });
 
-    // Personal to-do / Work task consistent between list filter and detail switcher
-    expect(zhTodos.kind_filter_todos).toBe(zhTodos.item_type_personal);
-    expect(zhTodos.kind_filter_tasks).toBe(zhTodos.item_type_task);
-    expect(jaTodos.kind_filter_todos).toBe(jaTodos.item_type_personal);
-    expect(jaTodos.kind_filter_tasks).toBe(jaTodos.item_type_task);
-    expect(enTodos.kind_filter_todos).toBe(enTodos.item_type_personal);
+  it.each([
+    [enTodos, enLater, "Waiting", "Inactive", "Someday", "Later"],
+    [zhTodos, zhLater, "等待中", "暂无进展", "以后再做", "稍后处理"],
+    [jaTodos, jaLater, "待機中", "動きなし", "いつかやる", "あとで対応"],
+  ] as const)("keeps external waits, quiet work and the two owner actions distinct", (todos, later, waiting, stale, someday, action) => {
+    expect(todos.section_parked).toBe(waiting);
+    expect(todos.section_shelved).toBe(stale);
+    expect(todos.section_someday).toBe(someday);
+    expect(todos.detail_set_someday).toContain(someday);
+    expect(later.later).toBe(action);
+    expect(later.later_until).toContain("{time}");
+  });
+
+  it("uses the same external-wait term in Simplified Chinese in the Inbox and To-dos", () => {
+    expect(zhInbox.forward_reason_parked).toBe("任务等待中");
+    expect([zhTodos.section_parked, zhTodos.section_shelved, zhTodos.detail_set_someday, zhInbox.forward_reason_parked].join(" ")).not.toContain("搁置");
   });
 });

@@ -7,10 +7,11 @@ vi.mock("../../ui/Markdown", () => ({ Markdown: () => null }));
 vi.mock("../../lib/managers", () => ({
   useRoster: () => ({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] }),
   managerOrder: (r: { managers: unknown[] }) => r.managers,
+  managerOf: () => null,
 }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }), PersonaAvatar: () => null }));
 vi.mock("./Skills", () => ({ SkillsGroup: () => null }));
-vi.mock("../../lib/store", () => ({ useStore: () => [], refreshAssistant: vi.fn() }));
+vi.mock("../../lib/store", () => ({ useStore: () => [], refreshAssistant: vi.fn(), onHubEvent: () => () => {} }));
 import { initI18n, t } from "../../i18n";
 import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { AssistantSettings } from "./AssistantSettings";
@@ -106,7 +107,7 @@ describe("Settings › Assistant › Advanced automation", () => {
     expect(disclosure()?.textContent).toContain(t("settings-assistantsettings.advanced_automation_customized"));
     await click(disclosure()!);
     expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${t("settings-assistantsettings.delivery_gate")}"]`)?.value).toBe("live");
-    expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${t("settings-assistantsettings.orchestration_policy")}"]`)?.value).toBe("model_led");
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="orchestration-policy-model_led"]')?.getAttribute("aria-checked")).toBe("true");
   });
 
   it.each([

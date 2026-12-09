@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
+	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -175,7 +176,7 @@ func (p todoPlanIn) edit(e *db.TodoEdit) error {
 		e.ConversationID = &conv
 	}
 	if p.WaitingKind != nil {
-		wk, err := todoWaitingKind(*p.WaitingKind)
+		wk, err := tododir.WaitingKind(*p.WaitingKind)
 		if err != nil {
 			return err
 		}
@@ -232,15 +233,6 @@ func todoPriority(p string) (string, error) {
 func todoAudience(a string) (string, error) {
 	trimmed := strings.TrimSpace(a)
 	if err := db.ValidateTodoAudience(trimmed); err != nil {
-		return "", err
-	}
-	return trimmed, nil
-}
-
-// todoWaitingKind validates an optional to-do waiting_kind: "", "owner_decision", "owner_action", or "external" (#21058).
-func todoWaitingKind(k string) (string, error) {
-	trimmed := strings.TrimSpace(k)
-	if err := db.ValidateTodoWaitingKind(trimmed); err != nil {
 		return "", err
 	}
 	return trimmed, nil
@@ -304,7 +296,7 @@ func (s *Service) createDirectionTodo(ctx context.Context, leader, title, notes 
 
 func (s *Service) assignNewDirectionTodo(ctx context.Context, t Todo) (Todo, error) {
 	if err := s.superviseTodo(ctx, t.ID, t.Origin, nil, 0); err != nil {
-		if rerr := s.removeTodo(context.WithoutCancel(ctx), t.ID); rerr != nil {
+		if rerr := s.removeTodoRollback(context.WithoutCancel(ctx), t.ID); rerr != nil {
 			s.logf("todo %s: take back after supervision failure: %v", t.ID, rerr)
 		}
 		return Todo{}, err
@@ -485,9 +477,14 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 	}
 	var beforeWrite func(*Todo) bool
 	var hold error
-	if closeGuard != nil && s.todoDB() == nil {
+	if closeGuard != nil && s.todoDB() == nil || e.Origin != nil {
 		beforeWrite = func(live *Todo) bool {
-			hold = closeGuard(*live)
+			if closeGuard != nil && s.todoDB() == nil {
+				hold = closeGuard(*live)
+			}
+			if hold == nil && e.Origin != nil {
+				live.Origin = row.Origin
+			}
 			return hold == nil
 		}
 	}
@@ -503,11 +500,23 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 		s.todoRowSet(ctx, doneKeys)
 		if cur.failedStart() && !out.failedStart() {
 			s.republishTodoPlan(ctx, cur)
+			if row.DoneAt != nil {
+				s.evaluateParentCloseoutForChild(ctx, id)
+			}
 		}
 	}
 	if cur.DoneAt == nil && row.DoneAt != nil {
 		// Done by the user: what the task came to goes in its decisions and its projects' timelines (#2820). cur
 		// still has the agents that were working on it.
+		var runningReviewID string
+		if out.Supervision != nil && out.Supervision.AutoReview != nil && out.Supervision.AutoReview.State == autoRunning {
+			runningReviewID = out.Supervision.AutoReview.ID
+		} else if cur.Supervision != nil && cur.Supervision.AutoReview != nil && cur.Supervision.AutoReview.State == autoRunning {
+			runningReviewID = cur.Supervision.AutoReview.ID
+		}
+		if runningReviewID != "" {
+			go s.endAutoReview(context.WithoutCancel(ctx), id, runningReviewID, reviewEnd{cancelled: whyTodoDone})
+		}
 		s.goRecordTaskOutcome(cur, *row.DoneAt)
 		s.todoPushOver(id)
 		s.clearDriftCheck(id)
@@ -517,8 +526,8 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 		s.onTodoWorkspaceReleased(ctx, cur, maySatisfyAfter)
 		if maySatisfyAfter {
 			s.evaluateTodoAfterDependents(ctx, id)
-			s.evaluateParentCloseoutForChild(ctx, id)
 		}
+		s.evaluateParentCloseoutForChild(ctx, id)
 	}
 	if reopening && row.DoneAt == nil && (cur.DoneAt != nil || e.RestartWorkAt != nil ||
 		row.ReopenedAt != nil && (cur.ReopenedAt == nil || !row.ReopenedAt.Equal(*cur.ReopenedAt))) {

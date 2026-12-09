@@ -1,7 +1,5 @@
 // The model panel of a Persona chat (#5033, docs/web/web.md "Model pill and model panel"), loaded on its pill's first tap
-// (ModelPill.tsx AssistantModelPill): a single anchored ModelPanel with dual views — Model-First (recommended models +
-// thinking effort in one click, matching best runnable engine & channel) and Engine & Channel (full 3-column routes with
-// 4D combination validation and alternatives). Never swaps to a centered modal.
+// (ModelPill.tsx AssistantModelPill). Opens by launcher in a 3-column layout, with model-first and advanced Engine × Channel views available.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { agentName, providerAgent, sessionAgent } from "../../lib/agent-kind";
@@ -9,6 +7,7 @@ import { api, ApiError, errorText, sessionPath } from "../../lib/api";
 import { queryAGYQuota } from "../../lib/manual-quota";
 import { assistantModelHost, assistantPickKey, assistantSetup, ASSISTANT_START_SERVICE_TIER_FEATURE, canonicalLauncher, findAssistantLauncher, type AssistantChat, type AssistantSetup } from "../../lib/assistant-models";
 import { assistantPanel, assistantPickOf } from "../../lib/assistant-panel";
+import { routeSupervisionPolicy } from "../../lib/launcher-supervision";
 import { pickExecutionRoute, pickEffort, pickLauncher, pickModel, pickServiceTier, pickStartMachine } from "../../lib/assistant-chat";
 import { conversationModelBody, conversationModelPath, dropConversationPick } from "../../lib/assistant-pick";
 import { chosenManager, useChosenManager } from "../../lib/manager-choice";
@@ -299,7 +298,7 @@ function AssistantModelPanelView({
   const [switchUncertain, setSwitchUncertain] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [lastGood, setLastGood] = useState<LastGoodSpec | null>(null);
-  const [inspected, setInspected] = useState<{ config: PanelConfig | null; view: "models" | "routes" }>({ config: null, view: "models" });
+  const [inspected, setInspected] = useState<{ config: PanelConfig | null; view: "models" | "routes" }>({ config: null, view: "routes" });
   const switchFlight = useRef(false);
   const switchRequest = useRef<ConversationSwitchRequest | null>(null);
   const setup = controlledSetup ?? assistantSetup(chat, info);
@@ -359,7 +358,13 @@ function AssistantModelPanelView({
         const routeEngine = assistantEngineId(p.engine);
         return {
           ...p,
-          ...(supervisionRequired ? { unavailable: t("chat-modelpanel.supervision_unavailable") }
+          // A supervised conversation may only move to a route that attests the supervision policy. The hub runs a
+          // passthrough route on its (runtime, channel) launcher alias; the node attests supervision for such an alias
+          // only when its runtime's agent is claude or codex (`routeSupervisionPolicy`), the same rule the launcher
+          // picker uses. So a claude/codex route is allowed; any other one, and the route the conversation already runs
+          // on if it is one of those (a leader started there keeps it, as assistant-panel.ts keeps its own launcher), is
+          // refused with the reason rather than blanket-refused as before. The hub re-attests at the switch.
+          ...((supervisionRequired && !routeSupervisionPolicy(p.runtime) && p.id !== setup.provider) ? { unavailable: t("chat-modelpanel.supervision_unavailable") }
             : running && !switchingMode && routeEngine !== runs && p.id !== setup.provider
               ? { unavailable: t("chat-modelpanel.other_engine", { from: engineDisplayName(runs, chat.session?.agent_label), to: engineDisplayName(routeEngine) }) }
               : {}),
@@ -459,7 +464,8 @@ function AssistantModelPanelView({
   const onPick = async (config: PanelConfig) => {
     const list = isExecutionProviderId(config.provider) ? undefined : listOf(config.provider).list;
     // On a new draft, state.current is the displayed setup rather than a saved pick: picking it still pins every option.
-    const pick = pickForConfig(config, chat.session ? state.current : null);
+    const pinMainDefault = chat.isMain && chat.kept && setup.source === "default";
+    const pick = pickForConfig(config, chat.session && !pinMainDefault ? state.current : null);
     if (pick) {
       if (!(await apply(pick, config.provider))) return false;
     } else if (!chat.session || config.provider !== state.current?.provider || config.model !== state.current.model) {
@@ -699,8 +705,8 @@ function AssistantModelPanelView({
     if (!config) return null;
     const provider = providers.find((p) => p.id === config.provider);
     const saved = config.provider === activeLauncher ? chat.session?.model_pick : undefined;
-    const runtime = config.runtime ?? saved?.runtime ?? provider?.engine;
-    const channel = config.channel ?? saved?.channel;
+    const runtime = config.runtime ?? saved?.runtime ?? provider?.runtime ?? provider?.engine;
+    const channel = config.channel ?? saved?.channel ?? provider?.channel;
     if (!runtime && !channel) return null;
     return cleanSpec({ runtime, channel, model: config.model === "default" ? undefined : config.model, effort: config.effort });
   }, [inspected.config, providers, activeLauncher, chat.session?.model_pick]);
@@ -734,7 +740,7 @@ function AssistantModelPanelView({
     providers,
     state,
     scope: "assistant",
-    initialView: "models",
+    initialView: "routes",
     recommended: picks,
     onPick,
     onApplyCurrent,

@@ -1338,8 +1338,8 @@ func (svc *Service) stageIdleArchiveRecord(ctx context.Context, row proto.Sessio
 	if err := b.lock(ctx); err != nil {
 		return idleArchiveStage{}, err
 	}
-	defer b.unlock()
 	if err := svc.loadAgentArchivesLocked(ctx); err != nil {
+		b.unlock()
 		return idleArchiveStage{}, err
 	}
 	snapshot := archiveSnapshot(row)
@@ -1358,9 +1358,11 @@ func (svc *Service) stageIdleArchiveRecord(ctx context.Context, row proto.Sessio
 	next := maps.Clone(b.records)
 	next[key] = rec
 	if err := svc.saveAgentArchivesLocked(ctx, next); err != nil {
+		b.unlock()
 		return idleArchiveStage{}, err
 	}
 	delete(b.pending, key)
+	b.unlock()
 	return idleArchiveStage{
 		key:       key,
 		hadPrev:   hadPrev,
@@ -1617,18 +1619,22 @@ func (svc *Service) evaluateIdleArchiveTarget(ctx context.Context, mid, sid stri
 }
 
 func (svc *Service) reverifyBeforeIrreversibleClose(ctx context.Context, mid, sid string, isExt bool, idleMinutes int, st idleArchiveStage) (idleArchiveEvaluation, func()) {
-	ev := svc.evaluateIdleArchiveTarget(ctx, mid, sid, isExt, idleMinutes)
-	if ev.storage != nil || ev.notFound || ev.refuse != "" {
-		return ev, nil
+	check := func() idleArchiveEvaluation {
+		ev := svc.evaluateIdleArchiveTarget(ctx, mid, sid, isExt, idleMinutes)
+		if ev.storage != nil || ev.notFound || ev.refuse != "" {
+			return ev
+		}
+		current, err := svc.idleArchiveStageCurrent(ctx, st)
+		if err != nil {
+			return idleArchiveEvaluation{storage: err}
+		}
+		if !current {
+			return idleArchiveEvaluation{row: ev.row, refuse: idleArchiveCodeSessionUnverified, refuseMsg: "session archive state changed before closing terminal"}
+		}
+		return ev
 	}
-	current, err := svc.idleArchiveStageCurrent(ctx, st)
-	if err != nil {
-		return idleArchiveEvaluation{storage: err}, nil
-	}
-	if !current {
-		return idleArchiveEvaluation{row: ev.row, refuse: idleArchiveCodeSessionUnverified, refuseMsg: "session archive state changed before closing terminal"}, nil
-	}
-	if ev.offline {
+	ev := check()
+	if ev.storage != nil || ev.notFound || ev.refuse != "" || ev.offline {
 		return ev, nil
 	}
 	candidates := sessionCandidateIDs(sid, ev.row, true, ev.raw, ev.listed)
@@ -1639,19 +1645,10 @@ func (svc *Service) reverifyBeforeIrreversibleClose(ctx context.Context, mid, si
 		return idleArchiveEvaluation{row: ev.row, refuse: idleArchiveCodeOpenTodo, refuseMsg: openMsg}, nil
 	}
 	// Re-check all protection, direction, interaction, and monotonic idle conditions with the close fence held.
-	ev2 := svc.evaluateIdleArchiveTarget(ctx, mid, sid, isExt, idleMinutes)
-	if ev2.storage != nil || ev2.notFound || ev2.refuse != "" {
+	ev2 := check()
+	if ev2.storage != nil || ev2.notFound || ev2.refuse != "" || ev2.offline {
 		releaseFence()
 		return ev2, nil
-	}
-	current, err = svc.idleArchiveStageCurrent(ctx, st)
-	if err != nil {
-		releaseFence()
-		return idleArchiveEvaluation{storage: err}, nil
-	}
-	if !current {
-		releaseFence()
-		return idleArchiveEvaluation{row: ev2.row, refuse: idleArchiveCodeSessionUnverified, refuseMsg: "session archive state changed before closing terminal"}, nil
 	}
 	return ev2, releaseFence
 }
@@ -1875,6 +1872,10 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 				apierr.WriteCode(w, http.StatusServiceUnavailable, "audit_unavailable", errors.New("could not persist idle archive audit entry"))
 				return
 			}
+			if reEv.row.UpdatedAt.After(row.UpdatedAt) {
+				row.UpdatedAt = reEv.row.UpdatedAt
+			}
+			markArchivedSessionRead(svc, ctx, row)
 			svc.nativeArchiveWanted(st.snapshot, true)
 			svc.publishList(row.MachineID)
 			apierr.WriteJSON(w, assistantwire.IdleArchiveResponse{
@@ -1903,6 +1904,9 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 		row.ArchiveChangedAt = archiveChangedAt(st.changedAt)
 
 		reEv, releaseFence := svc.reverifyBeforeIrreversibleClose(ctx, mid, sid, isExt, req.IdleMinutes, st)
+		if releaseFence != nil {
+			defer releaseFence()
+		}
 		if reEv.storage != nil || reEv.notFound || reEv.refuse != "" {
 			if rbErr := svc.rollbackIdleArchiveRecord(ctx, st); rbErr != nil {
 				svc.logf("idle archive %s/%s: rollback provisional archive after reverify: %v", mid, short(row.SessionID), rbErr)
@@ -1918,6 +1922,9 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		obsSec = reEv.obsSec
+		if reEv.row.UpdatedAt.After(row.UpdatedAt) {
+			row.UpdatedAt = reEv.row.UpdatedAt
+		}
 
 		// If the session went offline while staging the archive record, commit as offline without calling the node.
 		if reEv.offline {
@@ -1958,7 +1965,6 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 			})
 			return
 		}
-		defer releaseFence()
 
 		attemptEntry := assistantwire.IdleArchiveAuditEntry{
 			ID:                  assistantwire.IdleArchiveAuditID("ia_" + randomHex(8)),
@@ -2131,6 +2137,10 @@ func (svc *Service) handleAgentIdleArchive(w http.ResponseWriter, r *http.Reques
 		apierr.WriteCode(w, http.StatusServiceUnavailable, "audit_unavailable", errors.New("could not persist idle archive audit entry"))
 		return
 	}
+	if reEv.row.UpdatedAt.After(row.UpdatedAt) {
+		row.UpdatedAt = reEv.row.UpdatedAt
+	}
+	markArchivedSessionRead(svc, ctx, row)
 	svc.nativeArchiveWanted(st.snapshot, true)
 	svc.publishList(row.MachineID)
 	apierr.WriteJSON(w, assistantwire.IdleArchiveResponse{

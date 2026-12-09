@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -8,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -81,7 +84,7 @@ func TestHiddenDirectoryFoldDoesNotCountChildren(t *testing.T) {
 		{SessionID: "hidden-child", ParentSessionID: "parent", IsSubagent: true, State: proto.StateNeedsYou, Hierarchy: &proto.SessionHierarchy{HiddenByDirectory: true}},
 		{SessionID: "visible-child", ParentSessionID: "parent", IsSubagent: true, State: proto.StateWorking},
 	}
-	foldSessions(list, nil).apply(list)
+	fleetinventory.FoldSessions(list, nil).Apply(list)
 	if got := list[0].Children(); got.Total != 1 || got.Working != 1 || got.NeedsYou != 0 {
 		t.Fatalf("hidden child's state leaked into parent: %+v", got)
 	}
@@ -143,6 +146,9 @@ func TestHiddenDirectorySupervisedTaskStillObserved(t *testing.T) {
 
 func TestHiddenDirectorySupervisionNoticeDelivered(t *testing.T) {
 	e := newSupervisedEnvWith(t, false, newMemAgentDirs())
+	runCtx, cancel := context.WithCancel(t.Context())
+	e.s.running.Store(&runCtx)
+	t.Cleanup(func() { drainFleetBackground(t, e.s, cancel) })
 	todo := e.task("conv1", "conv1")
 	hideExposureDirectory(e.s, "mac", "/code/app")
 	e.f.mu.Lock()
@@ -201,19 +207,18 @@ func TestHiddenDirectoryColdSupervision(t *testing.T) {
 	}
 }
 
-type visibilityTodoReadFailure struct{ *db.DB }
+type visibilityTodoReadFailure struct{}
 
 func (*visibilityTodoReadFailure) ListTodos(context.Context) ([]db.TodoRow, error) {
 	return nil, errors.New("task inventory unavailable")
 }
 
-// setStore binds the to-do state machine on a store that has UseTodoState (#18538). This one stands for a database
-// that cannot be read and embeds no *db.DB to bind it on.
+// setStore binds the to-do state machine on a store with UseTodoState (#18538); this unreadable one has no database.
 func (*visibilityTodoReadFailure) UseTodoState(db.TodoStateMachine) {}
 
 func TestHiddenDirectoryKeepsUnknownSupervisionVisible(t *testing.T) {
 	ft := newFleetTest(t)
-	ft.s.setStore(func() Store { return &visibilityTodoReadFailure{} })
+	ft.s.setStore(func() Store { return overrideDB(nil, &visibilityTodoReadFailure{}) })
 	if !ft.s.directorySessionSupervised("mac", "agent") {
 		t.Fatal("unreadable inventory must not hide potentially supervised work")
 	}

@@ -11,27 +11,31 @@ import {
   ownRecord, parentCategory, parseJumpTarget, providersFor, purposeDescription, purposeGroups, purposeLaunch, resetPatch, resolvedEffortFallback, resolvedModelDisplay, resolvedProviderDisplay, resolvedPurposeRowSummary, restorePurposeOverride, runtimeChoices, saveModelPurpose, supportsField, withPurposeAfter,
   withUsesAfterCategories,
 } from "../../lib/model-config-execution";
-import { CODEX_EFFORTS, effortTitle } from "../../lib/session-actions";
+import { CODEX_EFFORT_IDS, effortTitle } from "../../lib/session-actions";
 import { ASSISTANT_MODEL_PICK_FEATURE, mainChatAgentMismatch } from "../../lib/assistant-models";
 import { SUPERVISE_PURPOSE } from "../../lib/background-supervisor";
+import { MODEL_ROLES_FEATURE } from "../../lib/model-profiles";
 import type { AssistantLaunchers } from "../../lib/session-models";
 import { launcherBindingState } from "../../lib/launcher-model-binding";
 import { ALL_EFFORTS } from "../../lib/launcher-models";
 import { useStore } from "../../lib/store";
 import { formatTokens } from "../../lib/tokens";
 import { FAILURE_TONE_CLASS, failureRateText, failureTone, hidesUnverified, liveHealth, suggestsLowerEffort } from "../../lib/model-purpose-health";
+import { onDemand } from "../../lib/on-demand";
 import { formatNumber, t } from "../../i18n";
 import { Button, Dialog, IconButton, Loading, toast } from "../../ui/atoms";
 import { Segmented } from "../assistant/parts";
+import { DisclosureBody, DisclosureHeader, DisclosureSection } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { LauncherEffortSelect } from "../../ui/LauncherEffortSelect";
 import { Group, Pill, Row } from "./SettingsParts";
-import { MANAGER_HEADER } from "../../lib/manager-choice";
+import { MANAGER_HEADER, sameManager } from "../../lib/manager-choice";
 import { ConfigurationManager } from "./ConfigurationManager";
 import { ApiModelSelect, ModelIdValidation } from "./ApiModelSelect";
 import { DirectAPIEditor, DirectEffortSelect, directEffortState } from "./DirectAPIEditor";
 import { ModelPicker, useDiscoveredApiModels, useLauncherModels } from "./ModelBindingPickers";
 import { ModelProfiles } from "./ModelProfiles";
+import { CollaborationRoles } from "./CollaborationRoles";
 import { OrchestratorPickers } from "./OrchestratorPickers";
 import { isOrchestratorModelId, resolveOrchestratorRoleDefaults, roleDisplayName, validateRoleModelInput } from "../../lib/orchestrator-models";
 import { candidateDraft, candidateProblem, candidateProviders, candidateUpdate, type CandidateDraft } from "../../lib/model-candidates";
@@ -64,6 +68,8 @@ function jumpActionLabel(target?: string): string {
   return t("settings-modelconfiguration.jump_agent", { agent: names[parsed.tab] ?? parsed.tab });
 }
 
+const twinNotice = onDemand(() => import("../inbox/InboxTwinNotice"));
+
 export function ModelConfiguration({ open, onOpen, onProviders, onJump }: { open: string | null; onOpen: (id: string | null) => void; onProviders: () => void; onJump?: (target: string) => void }) {
   return <ConfigurationManager>{(manager) => <ModelConfigurationForManager manager={manager} open={open} onOpen={onOpen} onProviders={onProviders} onJump={onJump} />}</ConfigurationManager>;
 }
@@ -76,6 +82,9 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
   const [resettingId, setResettingId] = useState<string | null>(null);
   const resettingRef = useRef(false);
   const [activeProfileName, setActiveProfileName] = useState<string | undefined>(undefined);
+  const [rolesRefresh, setRolesRefresh] = useState(0);
+  const rolesEnabled = useStore(({ features, assistant }) => features.includes(MODEL_ROLES_FEATURE)
+    && assistant?.collaboration_roles === true && sameManager(assistant.manager, manager));
   // Each load's number: only the latest one's answer is shown, so an older GET still on its way (the first one, a
   // Refresh) cannot put back what a save's reload has just replaced.
   const loads = useRef(0);
@@ -100,6 +109,10 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
     }
   };
   useEffect(() => { void load(); }, []);
+  const reload = () => {
+    setRolesRefresh((value) => value + 1);
+    return load(true);
+  };
   const groups = useMemo(() => purposeGroups(data?.purposes ?? [], query, data?.providers), [data, query]);
   const overview = useMemo(
     () => (data ? effectiveOverviewItems(data.purposes, data.providers, effortTitle) : []),
@@ -131,7 +144,7 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
     let undone = false;
     try {
       await clearPurposeOverride(purpose, manager);
-      await load(true);
+      await reload();
       resettingRef.current = false;
       setResettingId(null);
       toast(
@@ -147,7 +160,7 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
             resettingRef.current = true;
             setResettingId(purpose.id);
             void restorePurposeOverride(purpose, previousOverride, manager)
-              .then(() => load(true))
+              .then(reload)
               .catch((e) => {
                 undone = false;
                 toast(errorText(e), "error");
@@ -224,22 +237,24 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
           </div>
         </div>
       )}
+      {data && rolesEnabled && <CollaborationRoles manager={manager} providers={data.providers} refresh={rolesRefresh} onChanged={() => void load(true)} />}
       <ModelProfiles
         manager={manager}
         providers={data?.providers}
         purposes={data?.purposes}
+        rolesSupported={rolesEnabled}
         onActiveProfileChange={(profile) => setActiveProfileName(profile?.name || profile?.id)}
-        onChanged={() => void load()}
+        onChanged={() => void reload()}
         onJump={onJump}
       />
       <div className="mb-4 flex items-center gap-2">
         <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-control bg-surface px-3 shadow-btn focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
           <Icon name="search" size={13} stroke={2} className="text-ink-3" />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("settings-modelconfiguration.search_placeholder")} aria-label={t("settings-modelconfiguration.search_label")}
+          <input value={query} onChange={(e) => { if (e.target.value && !query) setAdvancedOpen(true); setQuery(e.target.value); }} placeholder={t("settings-modelconfiguration.search_placeholder")} aria-label={t("settings-modelconfiguration.search_label")}
             className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3" />
           {query && <IconButton icon="x" label={t("settings-modelconfiguration.clear")} size={22} iconSize={12} onClick={() => setQuery("")} />}
         </label>
-        <IconButton icon="retry" label={t("settings-modelconfiguration.refresh")} onClick={() => void load(true)} />
+        <IconButton icon="retry" label={t("settings-modelconfiguration.refresh")} onClick={() => void reload()} />
       </div>
       <p className="mb-5 px-1 text-[12px] leading-relaxed text-ink-3">{t("settings-modelconfiguration.intro")}</p>
       {!data && !error && <Loading />}
@@ -248,24 +263,22 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
         <p className="py-10 text-center text-[13px] text-ink-3">{query ? t("settings-modelconfiguration.no_match", { query }) : t("settings-modelconfiguration.no_purposes")}</p>
       )}
       {advancedGroups.length > 0 && (
-        <details
-          data-testid="model-config-advanced-overrides"
-          open={advancedOpen || Boolean(query)}
-          onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
-          className="mb-5 rounded-card bg-surface px-3.5 py-2.5 shadow-card"
-        >
-          <summary className="flex cursor-pointer select-none items-center gap-2 text-label font-medium text-ink-2 pointer-coarse:min-h-11">
+        // a search opens the overrides as it starts (the input above), so what it finds shows; they close as asked
+        <div data-testid="model-config-advanced-overrides" className="mb-5 rounded-card bg-surface px-3.5 py-2.5 shadow-card">
+          <DisclosureHeader open={advancedOpen} onToggle={() => setAdvancedOpen(!advancedOpen)}
+            className="flex w-full min-w-0 select-none items-center gap-2 text-label font-medium text-ink-2 pointer-coarse:min-h-11">
             <span className="min-w-0 flex-1">{t("settings-modelconfiguration.advanced_overrides")}</span>
             <span data-testid="advanced-configured-count" className="shrink-0 text-submeta font-normal text-ink-3">
               {configuredCount > 0
                 ? t("settings-modelconfiguration.advanced_configured", { count: configuredCount })
                 : t("settings-modelconfiguration.advanced_not_configured")}
             </span>
-          </summary>
+          </DisclosureHeader>
+          <DisclosureBody open={advancedOpen}>
           <p className="mb-3 text-submeta leading-relaxed text-ink-3">{t("settings-modelconfiguration.advanced_overrides_hint")}</p>
           <div>
             {advancedGroups.map(([group, purposes]) => (
-              <Group key={group} title={group} footer={purposes.some((p) => p.id === "assistant") ? t("settings-modelconfiguration.schedule_default") : undefined}>
+              <Group key={group} title={group} toc={advancedOpen} footer={purposes.some((p) => p.id === "assistant") ? t("settings-modelconfiguration.schedule_default") : undefined}>
                 {purposes.map((p) => (
                   <PurposeRow
                     key={p.id}
@@ -283,18 +296,15 @@ function ModelConfigurationForManager({ manager, open, onOpen, onProviders, onJu
               </Group>
             ))}
           </div>
-        </details>
+          </DisclosureBody>
+        </div>
       )}
       <SafetyApprovalsSettings manager={manager} />
-      <details data-testid="model-config-advanced" className="mt-4 rounded-card bg-surface px-3.5 py-2.5 shadow-card">
-        <summary className="cursor-pointer select-none text-label font-medium text-ink-2">
-          {t("settings-modelconfiguration.advanced_section")}
-        </summary>
-        <div className="pt-2.5">
-          <Button tone="quiet" onClick={onProviders}>{t("settings-modelconfiguration.manage_providers")}</Button>
-        </div>
-      </details>
-      <PurposeEditor manager={manager} key={open} id={open} sourceName={sourceName} catalog={data?.purposes} onOpen={onOpen} onProviders={onProviders} onJump={onJump} onClose={() => onOpen(null)} onSaved={() => void load()} />
+      <DisclosureSection testId="model-config-advanced" className="mt-4 rounded-card bg-surface px-3.5 py-2.5 shadow-card" bodyClassName="pt-2.5"
+        headerClassName="flex w-full min-w-0 select-none items-center gap-2 text-label font-medium text-ink-2" header={t("settings-modelconfiguration.advanced_section")}>
+        <Button tone="quiet" onClick={onProviders}>{t("settings-modelconfiguration.manage_providers")}</Button>
+      </DisclosureSection>
+      <PurposeEditor manager={manager} key={open} id={open} sourceName={sourceName} catalog={data?.purposes} onOpen={onOpen} onProviders={onProviders} onJump={onJump} onClose={() => onOpen(null)} onSaved={() => void reload()} />
     </>
   );
 }
@@ -324,6 +334,9 @@ function PurposeRow({ purpose: p, providers, sourceName, category, onOpen, onRes
     return () => document.removeEventListener("pointerdown", close);
   }, [help]);
   const inheritance = agentsOverride(p) ? (overridden(p.override) ? agentsOverrideStatus(p.override) : t("settings-modelconfiguration.lark_headless_inheritance"))
+    : p.id === "lark.agent" && p.parent === "assistant" ? (overridden(p.override)
+      ? t("settings-modelconfiguration.separately_configured")
+      : t("settings-modelconfiguration.follows_conversation_defaults"))
     : category ? categoryStatus(p.override, category)
     : p.inherited_from ? t("settings-modelconfiguration.follows", { name: sourceName(p.inherited_from) ?? "" })
     : !p.status ? t("settings-modelconfiguration.custom") : "";
@@ -482,6 +495,7 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
   }, [id]);
 
   const p = data?.purpose;
+  const Notice = twinNotice.useModule(p?.id === "inbox.agent")?.InboxTwinNotice;
   const candidates = p ? providersFor(p, data.providers) : [];
   const directCandidates = p && candidateEdits ? candidateProviders(p, data.providers) : [];
   const candidateChange = p?.candidates && candidateEdits && candidateUpdate(p.candidates, candidateEdits);
@@ -498,7 +512,9 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
   const followsAgents = !!p && agentsOverride(p);
   // a use set apart from its category (#7980): follows it by name, and goes back to it
   const category = p && !followsAgents && catalog ? followedCategory(p, catalog) : undefined;
-  const follow = followsAgents ? t("settings-modelconfiguration.follow_agents") : category ? t("settings-modelconfiguration.follow_category", { name: category.name }) : "";
+  const follow = followsAgents ? t("settings-modelconfiguration.follow_agents")
+    : p?.id === "lark.agent" && p.parent === "assistant" ? t("settings-modelconfiguration.follow_conversation_defaults")
+    : category ? t("settings-modelconfiguration.follow_category", { name: category.name }) : "";
   const onlyClaudeID = useId();
   const writable = p && (["provider", "model", "effort"] as const).some((field) => supportsField(p, field));
   // The Direct API editor (model discovery, efforts by model, draft test: #6887) is for a direct API category's own
@@ -571,13 +587,13 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
     ? sameParentProvider ? parent?.effective?.effort : undefined
     : sameEffectiveProvider && !p?.override.effort ? p?.effective?.effort : undefined;
   const inherited: ModelBinding = { model: inheritedModel || (listProvider ? chosen?.model : undefined), effort: inheritedEffort };
-  const chatEffort = !directAPI && chosen?.kind === "api" && chosen.api === "chat"
+  const apiEffort = !directAPI && chosen?.kind === "api" && (chosen.api === "chat" || chosen.api === "responses")
     ? directEffortState(chosen, [], effortModel) : undefined;
   const effectiveAgent = providerAgent(effectiveProvider, p?.effective?.provider);
   const chosenAgent = (launcherList.provider === listProvider && launcherList.list?.agent) || providerAgent(chosen, runsOn);
   const codexRunLauncher = p?.kind === "api" && isModelRunLauncher(chosen) && chosenAgent === "codex";
-  const allowed = codexRunLauncher ? ["off", ...CODEX_EFFORTS.map((level) => level.id)]
-    : chosenAgent === "traex" ? CODEX_EFFORTS.map((level) => level.id)
+  const allowed = codexRunLauncher ? ["off", ...CODEX_EFFORT_IDS]
+    : chosenAgent === "traex" ? CODEX_EFFORT_IDS
     : p?.kind === "api" ? ["off", ...ALL_EFFORTS] : ALL_EFFORTS;
   const launcherBinding = launcherBindingState(launcherList.list, draft, inherited, { allowed });
   const targetOrchModel = (launcherBinding.model || effortModel || "").trim();
@@ -704,6 +720,7 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
       {p && <div className="flex flex-col gap-4">
         {followsAgents && <p className="text-[12px] text-ink-3">{agentsOverrideStatus(p.override)}</p>}
         {category && <p className="text-label text-ink-3">{categoryStatus(p.override, category)}</p>}
+        {p.id === "inbox.agent" && Notice && <Notice manager={manager} />}
         {p.candidates && candidateEdits && <ExtensionCandidates setting={p.candidates} draft={candidateEdits} providers={directCandidates}
           busy={busy} problem={candidateError} onChange={setCandidateEdits} />}
         <Group title={t("settings-modelconfiguration.effective")} footer={p.inherited_from ? t("settings-modelconfiguration.inherited_from", { name: sourceName(p.inherited_from) ?? "" }) : t("settings-modelconfiguration.effective_footer")}>
@@ -837,7 +854,7 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
             onChange={(orchestrator) => setDraft((d) => ({ ...d, orchestrator }))}
           />
         )}
-        {!directAPI && !unavailableHeadlessProvider && effortAllowed && !isOrchestratorModel && (chatEffort ? <DirectEffortSelect state={chatEffort} value={draft.effort} inherited={resolvedDefaultEffort} disabled={busy}
+        {!directAPI && !unavailableHeadlessProvider && effortAllowed && !isOrchestratorModel && (apiEffort && (chosen?.api === "chat" || apiEffort.known) ? <DirectEffortSelect state={apiEffort} value={draft.effort} inherited={resolvedDefaultEffort} disabled={busy}
           onChange={(effort) => setDraft((d) => ({ ...d, effort }))} /> : <LauncherEffortSelect
           {...launcherBinding} defaultEffort={launcherBinding.defaultEffort || resolvedDefaultEffort} className={inputClass} disabled={busy || launcherList.status === "loading"}
           onChange={(effort) => setDraft((d) => ({ ...d, ...launcherBinding.pickEffort(effort) }))} />)}

@@ -1,5 +1,6 @@
 import BeautifulUI
 import SwiftUI
+import UIKit
 
 /// The shell's composer (docs/apple/ios.md「New shell」), ChatGPT's: one line — [+] Ask Persona… [mic] — that grows into a card
 /// while typing, the field on top and a row under it: [+] … [model · effort] [mic] [send]. With Voice Chat offered
@@ -45,6 +46,8 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
     /// The visible new-assistant starter takes this control request before entering the mic's own start path below.
     var dictationRequest: DictationRequest? = nil
     var takeDictation: ((DictationRequest) -> Bool)? = nil
+    /// Attaches an image pasted from the inline clipboard placeholder prompt.
+    var pasteImage: ((UIImage) -> Void)? = nil
     var send: () -> Void
     @ViewBuilder var attach: () -> Attach
     @ViewBuilder var modes: () -> Modes
@@ -57,8 +60,6 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
     @State private var hold = ComposerHold()
     /// The mic tapped: the capsule is the dictation bar (`DictationBar`).
     @State private var dictationBar = DictationBarModel()
-    /// WeChat-style hold-to-transcribe capsule mode and direct collapsed-bar long-press (`ComposerTalkCapsule`).
-    @State private var talkCapsule = ComposerTalkCapsuleModel()
     /// The mic ends its row: the bar's ■ goes last, where the finger is (#9619). It follows the composer while the bar is
     /// off, so a tap moves nothing; from a tap until the bar has gone it stays as it was.
     @State private var barStopLast = false
@@ -150,7 +151,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
         return Theme.Shell.composerRadius - well / 2 - (Theme.Size.tapTarget - well) / 2
     }
 
-    private var expanded: Bool { !barOn && !talkMode && (focused.wrappedValue || !text.isEmpty || hasAttachments) }
+    private var expanded: Bool { !barOn && (focused.wrappedValue || !text.isEmpty || hasAttachments) }
 
     /// The dictation bar is up: the composer keeps its one-line shape under it.
     private var barOn: Bool {
@@ -161,14 +162,18 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
         #endif
     }
 
-    /// Persistent WeChat-style hold-to-transcribe capsule mode is active on iOS.
-    private var talkMode: Bool {
+    /// The field takes a press as a hold (`ComposerFieldHoldCatcher`, iOS): unfocused, and the dictation bar is not up.
+    /// A draft or attachments too: a hold adds to them, a cancel leaves them as they were.
+    private var holdCatches: Bool {
         #if os(iOS)
-        talkCapsule.modeOn
+        !focused.wrappedValue && !barOn
         #else
         false
         #endif
     }
+
+    /// The unfocused, empty field reads "Hold to transcribe" in a well (`ComposerHoldHint`) instead of the placeholder.
+    private var showsHoldHint: Bool { holdCatches && text.isEmpty }
 
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
@@ -178,52 +183,29 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
         // Each control is one view in both shapes and moves with the box; what only the card has fades in and out in place.
         let box = ComposerBoxLayout(open: expanded, spacing: Theme.Space.xs, rowGap: Theme.Space.xs + Theme.Space.s + Theme.Space.xs,
                                     rowLeading: Theme.Space.s, rowTrailing: sendInset, rowBottom: sendInset) {
-            ZStack {
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(spacing: 0) {
-                        if expanded, let quotes, !quotes.wrappedValue.isEmpty {
-                            QuoteBar(refs: quotes)
-                                .padding(.leading, Theme.Space.l)
-                                .padding(.trailing, Theme.Space.s)
-                                .padding(.top, Theme.Space.m)
-                                .transition(quoteTransition)
-                        }
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(spacing: 0) {
+                    if expanded, let quotes, !quotes.wrappedValue.isEmpty {
+                        QuoteBar(refs: quotes)
+                            .padding(.leading, Theme.Space.l)
+                            .padding(.trailing, Theme.Space.s)
+                            .padding(.top, Theme.Space.m)
+                            .transition(quoteTransition)
                     }
-                    #if os(iOS)
-                    .clipped() // the quotes slide in from under the box's top edge (Telegram's reply bar)
-                    #endif
-                    field
-                        #if os(iOS)
-                        // Prefer the native, line-limited text region over surrounding content without forcing UIKit's size.
-                        .layoutPriority(1)
-                        #endif
                 }
-                .opacity(talkMode ? 0 : 1)
-                .allowsHitTesting(!talkMode)
-                .accessibilityHidden(talkMode)
                 #if os(iOS)
-                if talkMode {
-                    ComposerTalkCapsuleButton(
-                        model: talkCapsule,
-                        dictation: dictation,
-                        text: $text,
-                        queued: stop != nil,
-                        hints: dictationHints,
-                        send: sendDictated,
-                        edit: focusForEditedTranscript,
-                        voiceOverDictate: micTapped,
-                        switchToKeyboard: toggleTalkMode
-                    )
-                    .transition(.opacity)
-                }
+                .clipped() // the quotes slide in from under the box's top edge (Telegram's reply bar)
                 #endif
+                field
+                    #if os(iOS)
+                    // Prefer the native, line-limited text region over surrounding content without forcing UIKit's size.
+                    .layoutPriority(1)
+                    #endif
             }
             HStack(spacing: Theme.Space.xs) {
                 plus
                 #if os(iOS)
-                if !expanded {
-                    ComposerTalkModeButton(modeOn: talkMode, action: toggleTalkMode)
-                } else if focused.wrappedValue {
+                if expanded, focused.wrappedValue {
                     dismissKeyboardButton
                 }
                 #endif
@@ -238,8 +220,8 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
                         .accessibilityIdentifier("shell-composer-modes")
                 }
                 // While the agent works, voice and stop share the line and dictation waits in the card's row.
-                // In hold-to-talk capsule mode the center capsule handles speech-to-text while voice and stop remain on the right.
-                if !talkMode && (expanded || voice == nil || stop == nil) { mic }
+                // The one voice entry (#26755): a tap opens the dictation bar, a hold dictates while held.
+                if expanded || voice == nil || stop == nil { mic }
                 // One place for send and what it replaces, so they swap over each other rather than side by side. The line
                 // has it only for voice and stop: empty, it would still take the row's spacing.
                 if expanded || voice != nil || stop != nil {
@@ -290,11 +272,19 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
         let input = erased
             .padding(.horizontal, expanded ? 0 : Theme.Space.xs)
             .padding(.vertical, expanded ? 0 : Theme.Space.xxs)
-            #if os(iOS)
-            .overlay { ComposerTalkHoldBarOverlay(model: talkCapsule, meter: dictation.meter, queued: stop != nil) }
-            #endif
-            .contentShape(.rect(cornerRadius: Theme.Shell.composerRadius))
-            .onTapGesture { if !barOn && !talkMode { focused.wrappedValue = true } }
+            .background {
+                // Keep the card's focus tap behind the composer controls so it never steals touches from UIKit-backed
+                // controls inside the field (e.g. `PasteButton` in `ComposerPastePlaceholder`).
+                Color.clear
+                    .contentShape(.rect(cornerRadius: Theme.Shell.composerRadius))
+                    .onTapGesture {
+                        #if os(iOS)
+                        // A hold on the field ends as the finger lifts: that lift is not a tap that raises the keyboard.
+                        guard !hold.holding else { return }
+                        #endif
+                        if !barOn { focused.wrappedValue = true }
+                    }
+            }
         VStack(alignment: .leading, spacing: 0) {
             top()
                 .clipShape(
@@ -309,7 +299,6 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
         .modifier(ComposerSurface())
         #if os(iOS)
         .overlay { ComposerHoldOverlay(hold: hold) }
-        .overlay { ComposerTalkHoldFloatingOverlay(model: talkCapsule) }
         .coordinateSpace(.named(ComposerHold.space))
         #endif
         .composerGlow(glows)
@@ -337,7 +326,6 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
         #endif
         .animation(Theme.Motion.state, value: offersEnlarge)
         .onChange(of: focused.wrappedValue) { _, wants in
-            if wants, talkCapsule.modeOn { talkCapsule.exitMode(reduceMotion: reduceMotion) }
             // The box asked for while the page is up: the page takes it, the hidden box under the sheet does not.
             guard enlarged, wants else { return }
             focused.wrappedValue = false
@@ -360,14 +348,12 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
             if dictationBar.on { ShellTrace.shared.note("dictation composer disappeared") }
             #endif
             dictationBar.reset(dictation, text: $text)
-            talkCapsule.reset(dictation, text: $text)
             #endif
             dictation.stop() // a start still asking for permission too (#3407)
         }
         #if os(iOS)
         .task {
             dictationBar.warm()
-            talkCapsule.warm()
         }
         .task(id: barOn) {
             guard barOn else {
@@ -391,7 +377,6 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
         .onChange(of: dictation.isListening) { _, on in
             if !on {
                 dictationBar.listeningEnded(dictation, text: $text, reduceMotion: reduceMotion)
-                talkCapsule.listeningEnded(dictation, text: $text, reduceMotion: reduceMotion)
             }
         }
         #endif
@@ -399,19 +384,31 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
 
     /// The draft's field: one view in both shapes, so focus and the IME's marked text survive the change.
     private var field: some View {
-        TextField("", text: $text, selection: fieldSelection, axis: .vertical)
+        TextField("", text: $text, selection: fieldSelection.fitting($text), axis: .vertical)
             // The field's name and identifier on the field itself, before the placeholder drawn over it: applied after the
             // overlay, they also went to the placeholder, a second `shell-composer-field` element in the tree, listed
             // first (#8002).
             .accessibilityLabel(placeholder)
             .accessibilityIdentifier("shell-composer-field")
+            .accessibilityHint(holdCatches ? String(localized: "Tap to type, or touch and hold to transcribe.") : "")
             .readingContent() // what is typed grows past the interface's cap, as in Messages
             .font(Theme.Font.body)
             .overlay(alignment: .leading) {
-                // The placeholder is interface text: capped with it, one line, shrunk before it is cut ("Ask Per…").
-                if text.isEmpty {
-                    Text(placeholder).font(Theme.Font.body).foregroundStyle(.tertiary)
-                        .lineLimit(1).minimumScaleFactor(0.5).allowsHitTesting(false).accessibilityHidden(true)
+                // The placeholder stays at the leading edge (unobscured by the insertion caret), capped as interface
+                // text and shrunk before truncation ("Ask Per…"). While focused and empty with unconsumed clipboard
+                // content, `ComposerPastePlaceholder` adds a trailing paste capsule inside `fieldRightInset`, staying
+                // clear of the top-trailing expand button.
+                if text.isEmpty, !showsHoldHint {
+                    ComposerPastePlaceholder(
+                        placeholder: placeholder,
+                        focused: focused.wrappedValue && !barOn,
+                        pasteText: { pasted in
+                            text = text.isEmpty ? pasted : text + pasted
+                            selection = TextSelection(insertionPoint: text.endIndex)
+                            focused.wrappedValue = true
+                        },
+                        pasteImage: pasteImage
+                    )
                 }
             }
             .lineLimit(expanded ? 1...maximumLines : 1...1)
@@ -426,7 +423,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
             .focused(focused)
             #if os(iOS)
             // Return Key Sends (#8178): what send does, never from under the full-page editor (it keeps Return a new line).
-            .returnSends(text: $text, canSend: canSend, gate: gate?.action, paused: enlarged || barOn || talkMode) { endDictation(then: sendTyped) }
+            .returnSends(text: $text, canSend: canSend, gate: gate?.action, paused: enlarged || barOn) { endDictation(then: sendTyped) }
             #endif
             .padding(.leading, expanded ? Theme.Space.l : Theme.Space.xs)
             .padding(.trailing, fieldRightInset)
@@ -438,24 +435,35 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
             .background(alignment: .topLeading) {
                 if !enlarged { measuring }
             }
+            // Unfocused and empty: a well with "Hold to transcribe" centered in it, across the field's whole box.
+            .overlay {
+                if showsHoldHint {
+                    ComposerHoldHint(hold: hold)
+                        .padding(.top, expanded ? Theme.Space.s : 0)
+                        .padding(.horizontal, expanded ? Theme.Space.s : 0)
+                        .transition(.opacity)
+                }
+            }
+            // The whole field, its padding included, takes the press while unfocused, a draft or attachments too; the
+            // outer padding of the line is the bar's, so the catcher reaches over it to the box's edge.
+            .overlay {
+                ComposerFieldHoldCatcher(
+                    enabled: holdCatches,
+                    hold: hold,
+                    dictation: dictation,
+                    text: $text,
+                    hints: dictationHints,
+                    tap: { focused.wrappedValue = true }
+                )
+                .padding(.vertical, expanded ? 0 : -Theme.Space.xxs)
+            }
+            // Over the catcher: a long unfocused draft's expand button stays a button.
             .overlay(alignment: .topTrailing) {
                 if offersEnlarge {
                     enlargeButton
                         .padding(.trailing, Theme.Space.s)
                         .padding(.top, Theme.Space.xs)
                 }
-            }
-            .overlay {
-                ComposerFieldHoldCatcher(
-                    enabled: !expanded && !barOn && !talkMode,
-                    model: talkCapsule,
-                    dictation: dictation,
-                    text: $text,
-                    hints: dictationHints,
-                    tap: { focused.wrappedValue = true },
-                    send: sendDictated,
-                    edit: focusForEditedTranscript
-                )
             }
             #endif
     }
@@ -470,7 +478,6 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
     /// The control enters here too, after its one-shot request was taken. Only that automatic start restores focus
     /// when the existing permission / availability path fails; an ordinary mic tap behaves exactly as it did.
     private func startDictationBar(focusOnFailure: Bool) {
-        if talkCapsule.modeOn { talkCapsule.exitMode(reduceMotion: reduceMotion) }
         if dictation.isListening {
             dictation.stop()
             return
@@ -491,27 +498,6 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
         return true
     }
 
-    private func toggleTalkMode() {
-        talkCapsule.toggleMode(
-            dictation,
-            isListening: dictation.isListening,
-            reduceMotion: reduceMotion,
-            commitAndBlur: {
-                if focused.wrappedValue { TypedText.commitFocused(into: $text) }
-                focused.wrappedValue = false
-                Keyboard.dismiss()
-            },
-            focusField: {
-                selection = TextSelection(insertionPoint: text.endIndex)
-                focused.wrappedValue = true
-            }
-        )
-    }
-
-    private func focusForEditedTranscript() {
-        selection = TextSelection(insertionPoint: text.endIndex)
-        focused.wrappedValue = true
-    }
     #endif
 
     #if os(iOS)
@@ -760,7 +746,7 @@ struct ShellComposerBar<Attach: View, Modes: View, Top: View>: View {
     /// Ends dictation, and a start still asking for permission with it, so nothing writes into the emptied box (#3407).
     private func endDictation(then action: () -> Void) {
         #if os(iOS)
-        talkCapsule.cancelActive(dictation, reduceMotion: reduceMotion)
+        hold.finish(.cancel, dictation, text: $text, reduceMotion: reduceMotion)
         #endif
         dictation.stop()
         action()
@@ -776,6 +762,7 @@ extension ShellComposerBar where Top == EmptyView {
          openAttach: ((CGRect) -> Void)? = nil, glows: Bool = false,
          dictationHints: @escaping () -> [String] = { [] },
          dictationRequest: DictationRequest? = nil, takeDictation: ((DictationRequest) -> Bool)? = nil,
+         pasteImage: ((UIImage) -> Void)? = nil,
          send: @escaping () -> Void,
          @ViewBuilder attach: @escaping () -> Attach,
          @ViewBuilder modes: @escaping () -> Modes) {
@@ -783,7 +770,7 @@ extension ShellComposerBar where Top == EmptyView {
                   hasAttachments: hasAttachments, stop: stop, voice: voice, voiceLabel: voiceLabel,
                   modesTitle: modesTitle, modesDisclosure: modesDisclosure, quotes: quotes, gate: gate,
                   openAttach: openAttach, glows: glows, dictationHints: dictationHints,
-                  dictationRequest: dictationRequest, takeDictation: takeDictation, send: send,
+                  dictationRequest: dictationRequest, takeDictation: takeDictation, pasteImage: pasteImage, send: send,
                   attach: attach, modes: modes, top: { EmptyView() })
     }
 }
@@ -939,7 +926,7 @@ private struct ComposerPageEditor: View {
                         .padding(.horizontal, Theme.Space.l)
                         .accessibilityIdentifier("composer-page-quotes")
                 }
-                TextEditor(text: $text, selection: $cursor)
+                TextEditor(text: $text, selection: $cursor.fitting($text))
                     .readingContent()
                     .font(Theme.Font.body)
                     .focused($focused)
@@ -1004,6 +991,7 @@ private struct ComposerPageEditor: View {
         guard !sent else { return }
         sent = true
         commitTyped()
+        cursor = nil
         send()
     }
 

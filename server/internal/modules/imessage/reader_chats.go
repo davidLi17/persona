@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // chatRow is one row of Messages' chat table with its newest message's date.
@@ -108,7 +109,10 @@ func (r *Reader) Chats(ctx context.Context, limit int, before, keep string) (Cha
 	if start >= len(convs) {
 		return out, nil
 	}
-	names := r.names(ctx)
+	names, err := r.names(ctx)
+	if err != nil {
+		return ChatsPage{}, err
+	}
 	var page []*conversation
 	var chats []Chat
 	if keep == KeepContacts {
@@ -181,7 +185,7 @@ func (r *Reader) Chats(ctx context.Context, limit int, before, keep string) (Cha
 	for i := range chats {
 		if p, ok := previews[i]; ok {
 			chats[i].FromMe = p.FromMe == 1
-			chats[i].Preview = preview(p, names, handles, files[p.RowID], chats[i].Group)
+			chats[i].Preview = preview(p, names, handles, files[p.RowID], chats[i].Group, keep == KeepContacts)
 		}
 		chats[i].Unread = unread[i]
 	}
@@ -205,28 +209,29 @@ func (r *Reader) chat(cv *conversation, members []Person, names *contacts) Chat 
 		c.Services = []string{}
 	}
 	if c.Name == "" {
-		var shown []string
+		var shownNames []string
 		for _, p := range members {
-			shown = append(shown, p.shown())
+			shownNames = append(shownNames, shown(p))
 		}
 		switch {
-		case len(shown) == 0 && !cv.group && cv.ident != "":
+		case len(shownNames) == 0 && !cv.group && cv.ident != "":
 			c.Name = names.name(cv.ident)
 			if c.Name == "" {
 				c.Name = cv.ident
 			}
-		case len(shown) == 0:
+		case len(shownNames) == 0:
 			c.Name = "（没有成员）"
-		case !cv.group || len(shown) <= 3:
-			c.Name = strings.Join(shown, "、")
+		case !cv.group || len(shownNames) <= 3:
+			c.Name = strings.Join(shownNames, "、")
 		default:
-			c.Name = fmt.Sprintf("%s等 %d 人", strings.Join(shown[:3], "、"), len(shown))
+			c.Name = fmt.Sprintf("%s等 %d 人", strings.Join(shownNames[:3], "、"), len(shownNames))
 		}
 	}
 	return c
 }
 
-func (p Person) shown() string {
+// shown is the person's display name: their contact name, or their number/address.
+func shown(p Person) string {
 	if p.Name != "" {
 		return p.Name
 	}
@@ -259,7 +264,10 @@ func (r *Reader) members(ctx context.Context, convs []*conversation) (map[string
 	if err != nil {
 		return nil, err
 	}
-	names := r.names(ctx)
+	names, err := r.names(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string][]Person{}
 	seen := map[string]bool{}
 	for _, row := range rows {
@@ -328,8 +336,9 @@ func previewHandles(rows map[int]msgRow) []int64 {
 	return out
 }
 
-// preview is one line for the list: the text, or what the message is.
-func preview(m msgRow, names *contacts, handles map[int64]string, files []Attachment, group bool) string {
+// preview is one line for the list: the text, or what the message is. When maskTruncated is true and the preview
+// exceeds 80 runes, codes are masked before truncation so cutting cannot drop the keyword or split code digits.
+func preview(m msgRow, names *contacts, handles map[int64]string, files []Attachment, group, maskTruncated bool) string {
 	msg := message(m, names, handles, files)
 	text := msg.Text
 	switch {
@@ -338,18 +347,25 @@ func preview(m msgRow, names *contacts, handles map[int64]string, files []Attach
 	case msg.Undecoded:
 		text = "[无法显示的消息]"
 	case text == "" && len(msg.Attachments) > 0:
-		text = msg.Attachments[0].placeholder()
+		text = placeholder(msg.Attachments[0])
 	}
+	prefix := ""
 	if group && msg.Kind == "message" && !msg.FromMe && msg.Sender != nil {
-		text = msg.Sender.shown() + "：" + text
+		prefix = shown(*msg.Sender) + "："
 	}
-	if r := []rune(text); len(r) > 80 {
-		text = string(r[:80]) + "…"
+	if utf8.RuneCountInString(prefix)+utf8.RuneCountInString(text) > 80 {
+		if maskTruncated {
+			text = MaskCodes(text)
+		}
+		if r := []rune(prefix + text); len(r) > 80 {
+			return string(r[:80]) + "…"
+		}
 	}
-	return text
+	return prefix + text
 }
 
-func (a Attachment) placeholder() string {
+// placeholder is the one-line description of an attachment with no text.
+func placeholder(a Attachment) string {
 	switch a.Kind {
 	case "image":
 		return "[图片]"

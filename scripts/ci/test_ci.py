@@ -270,6 +270,13 @@ class ManualWorkflowTests(unittest.TestCase):
             'release.yml': {'push': {'tags': ['v*']}},
             'release-publish.yml': {'workflow_run': {'workflows': ['release-pr'], 'types': ['completed']}},
             'release-schedule.yml': {'schedule': [{'cron': '0 4 * * *'}, {'cron': '0 */2 * * *'}]},
+            # #26618/#26617: the Dist budget preflight also runs on PRs touching the budget inputs.
+            'budget-check.yml': {'pull_request': {'paths': [
+                'integrations/**',
+                'server/internal/runtimepkg/**',
+                'scripts/ci/dist_budget_check.sh',
+                '.github/workflows/budget-check.yml',
+            ]}},
         }
         for workflow in workflows:
             with self.subTest(workflow=workflow.name):
@@ -280,6 +287,18 @@ class ManualWorkflowTests(unittest.TestCase):
                     self.assertEqual(set(triggers['pull_request']), {'types'})
                     self.assertCountEqual(triggers['pull_request']['types'],
                                           ['opened', 'synchronize', 'reopened', 'ready_for_review', 'edited'])
+                elif workflow.name == 'harmony-native.yml':
+                    self.assertEqual(set(triggers), {'workflow_dispatch', 'pull_request'})
+                    self.assertEqual(set(triggers['pull_request']), {'types'})
+                    self.assertCountEqual(triggers['pull_request']['types'],
+                                          ['opened', 'labeled', 'synchronize', 'reopened'])
+                    jobs = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)['jobs']
+                    self.assertTrue(jobs)
+                    for job_name, job in jobs.items():
+                        with self.subTest(job=job_name):
+                            self.assertIn("github.event_name == 'workflow_dispatch'", job.get('if', ''))
+                            self.assertIn("contains(github.event.pull_request.labels.*.name, 'harmony-native')",
+                                          job.get('if', ''))
                 else:
                     self.assertIn('workflow_dispatch', triggers)
                     automatic = {event: value for event, value in triggers.items()
@@ -599,7 +618,7 @@ class AppleWorkflowTests(unittest.TestCase):
         self.assertIn('options: [ios, ios18, ios-build, ios-core-only, packages, ios-focused, ios-regressions, ios-model-picker, ios-ipad-diagnostic, vision]', workflow)
         self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.lane == 'ios18'", workflow)
         # The PersonaVision smoke (#19557) runs only when its lane is picked: never in the main job, nor for CI's ios lane.
-        self.assertIn("\n  apple:\n    if: inputs.lane != 'ios18' && inputs.lane != 'ios-core-only' && inputs.lane != 'vision'\n", workflow)
+        self.assertIn("\n  apple:\n    if: inputs.lane != 'ios18' && inputs.lane != 'ios-build' && inputs.lane != 'ios-core-only' && inputs.lane != 'vision'\n", workflow)
         vision = workflow.split('\n  vision:\n', 1)[1].split('\n  ios-core-only:\n', 1)[0]
         self.assertIn("    if: inputs.lane == 'vision'\n", vision)
         self.assertIn('run: scripts/ci/apple.sh vision', vision)
@@ -674,7 +693,7 @@ if [ "$1" = run ]; then exit "$FIXTURE_RUN_STATUS"; fi
 
 class ServerShardBudgetTests(unittest.TestCase):
     def test_isolated_lanes_initialize_ordinary_and_core_budgets(self):
-        cases = [(lane, lane.removeprefix("core-"), "900" if "managers" in lane else "600", lane.startswith("core-"))
+        cases = [(lane, lane.removeprefix("core-"), "1800" if "managers" in lane else "600", lane.startswith("core-"))
                  for lane in ("node", "managers", "other", "core-node", "core-managers", "core-other")]
         for lane, shard, seconds, core in cases:
             with self.subTest(lane=lane), tempfile.TemporaryDirectory() as directory:
@@ -733,6 +752,61 @@ ci_run_step() {
                 with self.subTest(step=label):
                     self.assertEqual(goflags, "-mod=readonly -trimpath")
                     self.assertNotIn("GOFLAGS=", command)
+
+
+class ServerCompileLaneTests(unittest.TestCase):
+    """compile is the four shared format/compile/vet steps and nothing else; build keeps every later acceptance."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="server-compile-lane-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        shutil.copyfile(Path(__file__).with_name("server.sh"), self.root / "server.sh")
+        copy_go_trimpath(self.root)
+        self.steps = self.root / "steps"
+        (self.root / "common.sh").write_text("""ci_run() { ci_run_step "$@"; }
+ci_run_step() {
+  printf '%s\\t%s\\t%s\\n' "$1" "$2" "${*:3}" >> "$FIXTURE_STEPS"
+}
+""")
+        self.environment = dict(os.environ, GOFLAGS="-mod=readonly", FIXTURE_STEPS=str(self.steps))
+
+    def trace(self, *arguments):
+        self.steps.write_text("")
+        result = subprocess.run(["bash", str(self.root / "server.sh"), *arguments], cwd=self.root,
+                               env=self.environment, capture_output=True, text=True, timeout=30)
+        rows = [line.split("\t", 2) for line in self.steps.read_text().splitlines()]
+        return result, rows
+
+    def test_compile_runs_exactly_the_four_shared_steps_and_no_fixture(self):
+        result, rows = self.trace("compile")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row[0] for row in rows],
+                         ["Go formatting", "Server vet", "Server build", "Windows node build and vet"])
+        self.assertEqual([row[1] for row in rows], ["120", "600", "600", "600"])
+        self.assertFalse(any("Postgres" in row[0] or "tests with Postgres" in row[0] for row in rows))
+
+    def test_build_uses_the_same_four_commands_and_keeps_every_later_step(self):
+        _, compile_rows = self.trace("compile")
+        result, build_rows = self.trace("build")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(build_rows[:4], compile_rows)
+        labels = [row[0] for row in build_rows]
+        for required in ("Server programs with build-tags.txt", "Tunnel tests with build-tags.txt",
+                         "Core-only hub smoke", "Builds without each module", "Extension schema and SDK bundle",
+                         "Go SDK tests", "Sample extension tests", "Core-only sample extension",
+                         "Scheduled job sample"):
+            self.assertIn(required, labels)
+        self.assertEqual(len(labels), len(set(labels)), labels)  # no step duplicated by the shared function
+
+    def test_unknown_lanes_and_extra_arguments_show_compile_in_usage(self):
+        for arguments in (("complie",), ("compile", "extra")):
+            with self.subTest(arguments=arguments):
+                result = subprocess.run(["bash", str(self.root / "server.sh"), *arguments], cwd=self.root,
+                                        env=self.environment, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("Usage: scripts/ci/server.sh [all|compile|build|", result.stderr)
+                self.assertIn("core-other]", result.stderr)
 
 
 class RunnerTests(unittest.TestCase):

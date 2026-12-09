@@ -92,7 +92,7 @@ func (r *Registry) RollbackTargetFor(p *Extension) (version string, builtin bool
 		return "", false, false
 	}
 	prev := p.Record.PreviousVersion
-	if prev == "" || p.Record.Remote != nil {
+	if prev == "" || prev == p.Record.Version || p.Record.Remote != nil {
 		return "", false, false
 	}
 	return prev, false, true
@@ -129,7 +129,7 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 		return r.rollbackBuiltin(ctx, old, actor, unlock)
 	}
 	prev := old.Record.PreviousVersion
-	if prev == "" || old.Record.Remote != nil {
+	if prev == "" || prev == old.Record.Version || old.Record.Remote != nil {
 		return nil, errors.New("没有可以回到的上一个版本")
 	}
 	data, err := os.ReadFile(ManifestPath(r.installedDir(old.Record.StorageKey(), prev)))
@@ -146,6 +146,10 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 	}
 	if m.ID != previousID || m.Version != prev {
 		return nil, ErrIdentity
+	}
+	sealed, err := verifyWebPackage(ctx, m, r.installedDir(old.Record.StorageKey(), prev), r.platform)
+	if err != nil {
+		return nil, err
 	}
 	var p *Extension
 	mutation := r.settingsWrite(id)
@@ -210,6 +214,7 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 		}
 		row.Manifest, _ = json.Marshal(m)
 		row.Granted, row.GrantedDigest = m.Permissions, Digest(m)
+		row.WebBundleLineage = nextWebBundleLineage(old, row.MarketKey, sealed)
 		if err := r.store.PutExtension(ctx, row); err != nil {
 			var unknown *CommitUnknownError
 			if errors.As(err, &unknown) {
@@ -218,6 +223,7 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 			return err
 		}
 		p = r.fromRow(row)
+		p.webBundles = sealed
 		delete(r.extensions, id)
 		r.extensions[row.ID] = p
 		r.prune(row.StorageKey(), prev)

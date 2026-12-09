@@ -38,7 +38,8 @@ struct CarPlayMicPermission: MicPermission {
         routeTimeout: Duration = AppModel.outsideWayLimit,
         onPhoneCall: @MainActor () -> String? = Self.onPhoneCall,
         micBlockReason: @MainActor () -> String? = CarPlayMicGate.blockReason,
-        makeDeps: @MainActor (String) -> VoiceDeps = Self.deps(group:)
+        makeDeps: @MainActor (String) -> VoiceDeps = Self.deps(group:),
+        about: String? = nil
     ) async -> String? {
         // A call to Persona on the phone goes on (#9290 follow-up: nothing ends it by itself); the car says it is there,
         // and plays it when the car is its audio.
@@ -48,10 +49,14 @@ struct CarPlayMicPermission: MicPermission {
         guard let group = targetGroup(in: model) else { return CarPlayVoiceStartError.noHub.sentence }
         do {
             return try await model.keepingTunnels(for: group) {
-                let (key, extensionID) = try await resolve(model: model, group: group, routeTimeout: routeTimeout)
+                let (key, extensionID, manager) = try await resolve(model: model, group: group, routeTimeout: routeTimeout)
                 try Task.checkCancellation()
                 // Not under Persona's urgent call (#9290): its audio is the system's.
-                if let refused = await calls.start(key, extensionID: extensionID, surface: .carPlay, deps: makeDeps(key.group)) {
+                // Ask Persona on the Overview (docs/apple/carplay.md, "Overview"): the row goes in as the call's context, and
+                // a new call, so an ended one is not just picked up again without it.
+                let recent = Self.recent(about: about)
+                if let refused = await calls.start(key, extensionID: extensionID, manager: manager, surface: .carPlay,
+                                                   recent: recent, deps: makeDeps(key.group), fresh: !recent.isEmpty) {
                     return refused.title
                 }
                 if Task.isCancelled {
@@ -120,6 +125,13 @@ struct CarPlayMicPermission: MicPermission {
         PersonaCalls.shared.liveOwnerCallName.map { String(localized: "You're on a call with \($0) on the phone") }
     }
 
+    /// The context of a call asked from the Overview: the row, as what the user said just before.
+    nonisolated static func recent(about: String?) -> [VoiceLine] {
+        let text = about?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !text.isEmpty else { return [] }
+        return [VoiceLine(role: VoiceLine.user, text: String(text.prefix(VoiceLine.recentLength)))]
+    }
+
     static func endFromUser() {
         VoiceCalls.shared.end(.user, from: .carPlay)
     }
@@ -165,7 +177,7 @@ struct CarPlayMicPermission: MicPermission {
         model: AppModel = .shared,
         group: String? = nil,
         routeTimeout: Duration = AppModel.outsideWayLimit
-    ) async throws -> (SessionKey, String) {
+    ) async throws -> (SessionKey, String, String?) {
         model.retryRegistry()
         guard let targetGroup = group ?? targetGroup(in: model),
               let api = try await model.ensureRoute(for: targetGroup, timeout: routeTimeout) else {
@@ -184,7 +196,8 @@ struct CarPlayMicPermission: MicPermission {
         let list = try await api.pluginList()
         try Task.checkCancellation()
         guard let voice = VoiceAvailability.pick(list.plugins) else { throw CarPlayVoiceStartError.noExtension }
-        return (key, voice.id)
+        // The manager it runs on, which the call's requests name (none for the default's).
+        return (key, voice.id, VoiceAvailability.manager(of: voice, defaultID: model.managerRosters[targetGroup]?.defaultID))
     }
 }
 

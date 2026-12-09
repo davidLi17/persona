@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_approvals_asks
+
 package assistant
 
 import (
@@ -131,9 +133,7 @@ func TestAskUserNoWaitAskedBeforeTheRecordsWereRestored(t *testing.T) {
 	e := newAskTodoEnv(t, st)
 	ix, _ := e.askLater(askLaterArgs)
 	failRead := func(err error) {
-		st.mu.Lock()
-		st.failKeys = map[string]error{askLaterKey: err}
-		st.mu.Unlock()
+		st.FailKey(askLaterKey, err)
 	}
 	failRead(errors.New("the store is away"))
 	again := newAskTodoEnv(t, st)
@@ -371,11 +371,11 @@ func TestAskUserNoWaitAnswerIsNotHeldForTheOwnersPresence(t *testing.T) {
 	defer b.mu.Unlock()
 	now := time.Now()
 	own := relayMsg{Tool: askAnswerTool, Owner: true, At: now, QueuedAt: now}
-	if own.rank() != relayRankAnswer || b.holdLocked("c1x1x1", own, now) != 0 {
-		t.Fatalf("the owner's answer: rank %d, held %s", own.rank(), b.holdLocked("c1x1x1", own, now))
+	if own.rank() != relayRankAnswer || b.holdLocked("c1x1x1", own, now, false) != 0 {
+		t.Fatalf("the owner's answer: rank %d, held %s", own.rank(), b.holdLocked("c1x1x1", own, now, false))
 	}
 	for _, m := range b.st.Queue["c1x1x1"] {
-		if m.Owner || b.holdLocked("c1x1x1", m, now) == 0 {
+		if m.Owner || b.holdLocked("c1x1x1", m, now, false) == 0 {
 			t.Fatalf("a message of the system is not held: %+v", m)
 		}
 	}

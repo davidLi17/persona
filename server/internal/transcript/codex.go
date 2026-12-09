@@ -29,8 +29,11 @@ type codexLine struct {
 }
 
 type codexPayload struct {
-	Type       string          `json:"type"`
-	TurnID     string          `json:"turn_id"`
+	Type        string `json:"type"`
+	TurnID      string `json:"turn_id"`
+	Attribution struct {
+		Trigger string `json:"turn_trigger"`
+	} `json:"turn_attribution"`
 	DurationMS json.RawMessage `json:"duration_ms"`
 	// task_complete: what failed the turn, null when it ended well ({message, codex_error_info}, CodexTurnError)
 	Error json.RawMessage `json:"error"`
@@ -400,6 +403,7 @@ func parseCodexLine(seq int, line []byte, meta *Meta) []proto.Item {
 		return nil
 	case "task_started":
 		meta.TurnOpen, meta.TurnClosed = true, false
+		meta.GoalTurn = p.Attribution.Trigger == "goal"
 		meta.CodexClosedTurnID = ""
 		meta.codexTurnID, meta.codexUserID, meta.codexTurnModel = p.TurnID, "", ""
 		meta.codexUsage = proto.TokenUsage{}
@@ -549,6 +553,11 @@ func codexItemLines(seq int, ts time.Time, turnID string, it *codexItem, meta *M
 	}
 	switch it.Type {
 	case "UserMessage":
+		sameTurn := turnID == "" || meta.codexTurnID == "" || turnID == meta.codexTurnID
+		if !sameTurn && meta.TurnOpen {
+			meta.codexTurnID, meta.codexUserID = turnID, ""
+		}
+		midTurn := meta.TurnOpen && meta.codexUserID != "" && sameTurn
 		var parts, images []string
 		for _, c := range it.Content {
 			switch {
@@ -565,6 +574,7 @@ func codexItemLines(seq int, ts time.Time, turnID string, it *codexItem, meta *M
 				u := mk(0, it.ID, "user", proto.KindText)
 				u.Source = &proto.MessageSource{Kind: proto.SourceScheduledTask}
 				u.Text = clip(prompt)
+				u.Queued = midTurn
 				if meta.codexUserID == "" {
 					meta.codexUserID = u.ID
 				}
@@ -588,6 +598,13 @@ func codexItemLines(seq int, ts time.Time, turnID string, it *codexItem, meta *M
 			if len(images) > 0 {
 				meta.ContextStats.ConversationBytes += int64(len(images)) * imageTokenBytesEstimate
 			}
+			if midTurn {
+				for i := range items {
+					if items[i].Role == "user" {
+						items[i].Queued = true
+					}
+				}
+			}
 			if meta.codexUserID == "" && len(items) > 0 { // it started the turn: its notices woke the agent
 				markWake(items)
 				meta.codexUserID = items[0].ID
@@ -606,6 +623,7 @@ func codexItemLines(seq int, ts time.Time, turnID string, it *codexItem, meta *M
 			meta.ContextStats.ConversationBytes += int64(len(images)) * imageTokenBytesEstimate
 		}
 		u := mk(0, it.ID, "user", proto.KindText)
+		u.Queued = midTurn
 		clipUserText(&u, fullText)
 		if visibleParts == 1 {
 			u.QuestionReplies = quoted

@@ -37,7 +37,43 @@ const (
 	egoName                 = "ego lite"
 	egoMinMacOS             = "13.0"
 	egoUnsupportedOSMessage = "当前 macOS %s 低于 ego lite 要求的 %s，无法运行" // i18n-ignore: canonical node text localized by hub-browser.rpc_unsupported_os
+	// egoBootstrapFailure is ego-browser's line when it could not reach ego lite's browser service. The note it adds
+	// speaks of an agent sandbox and Full Access, which the node never runs it in: the node says what it found instead
+	// (egoUnreachable).
+	egoBootstrapFailure    = "Failed to connect to ego_cli bootstrap"
+	egoTouchIDMessage      = "ego lite 起不来：这台 Mac 的触控 ID 系统服务（biometrickitd）没有响应，ego lite 启动时要等它。重启这台 Mac（或在终端运行 sudo killall biometrickitd）后再试" // i18n-ignore: canonical node text localized by hub-browser.rpc_ego_touch_id
+	egoNotAnsweringMessage = "ego lite 没有响应：它在运行，但它的浏览器服务一直没起来。在这台 Mac 上退出 ego lite（不响应就强制退出）再试；还不行就重启这台 Mac"                                    // i18n-ignore: canonical node text localized by hub-browser.rpc_ego_not_answering
+	// touchIDWait is how long bioutil may take to read the Touch ID settings before the service counts as stuck.
+	touchIDWait = 5 * time.Second
 )
+
+// egoUnreachable is what the node says instead of ego-browser's out when ego-browser could not reach ego lite (its
+// line egoBootstrapFailure, or, timedOut, nothing at all before the caller's deadline); "" for any other failure.
+// While it starts, ego lite asks macOS on its main thread whether passkeys are set up, and that waits on the Touch ID
+// service: one that stopped answering leaves ego lite running with no browser service, which only a restart of that
+// service or of the Mac brings back. Otherwise ego lite itself is stuck, and quitting it is the first thing to try.
+func egoUnreachable(ctx context.Context, out string, timedOut bool) string {
+	if !timedOut && !strings.Contains(out, egoBootstrapFailure) {
+		return ""
+	}
+	if touchIDStuck(ctx) {
+		return egoTouchIDMessage
+	}
+	return egoNotAnsweringMessage
+}
+
+// touchIDStuck says whether macOS's Touch ID service does not answer: bioutil, which reads this user's Touch ID
+// settings from it, has not finished after touchIDWait. No bioutil, or one that answers (even with an error): false.
+var touchIDStuck = func(ctx context.Context) bool {
+	const bioutil = "/usr/bin/bioutil"
+	if _, err := os.Stat(bioutil); err != nil {
+		return false
+	}
+	tctx, cancel := context.WithTimeout(ctx, touchIDWait)
+	defer cancel()
+	_ = exec.CommandContext(tctx, bioutil, "-r").Run() // its output is the user's settings: not kept
+	return errors.Is(tctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+}
 
 var macOSProductVersion = func(ctx context.Context) string {
 	out, err := exec.CommandContext(ctx, "/usr/bin/sw_vers", "-productVersion").Output()
@@ -324,6 +360,10 @@ func probeEgo(ctx context.Context) (bool, string) {
 	egoProbe.at, egoProbe.ok, egoProbe.note = time.Now(), err == nil && bytes.Contains(out, []byte("ready ")), ""
 	if !egoProbe.ok {
 		egoProbe.note = "ego-browser 没跑通：" + oneLine(string(out), 2)
+		timedOut := errors.Is(pctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil && strings.TrimSpace(string(out)) == ""
+		if why := egoUnreachable(ctx, string(out), timedOut); why != "" {
+			egoProbe.note = why
+		}
 	}
 	return egoProbe.ok, egoProbe.note
 }
@@ -641,8 +681,14 @@ func browserCall(ctx context.Context, params json.RawMessage) (*proto.ComputerRe
 		if cctx.Err() != nil {
 			return nil, fmt.Errorf("超时（%s）", timeout)
 		}
+		if why := egoUnreachable(ctx, text, false); why != "" {
+			return nil, errors.New(why)
+		}
+		if detail := oneLine(text, 4); detail != "" {
+			return nil, fmt.Errorf("ego-browser：%s", detail)
+		}
 		if runErr != nil {
-			return nil, fmt.Errorf("ego-browser：%s", oneLine(text, 4))
+			return nil, fmt.Errorf("ego-browser：%v", runErr)
 		}
 		return nil, errors.New("ego-browser 没有给出结果")
 	}
@@ -815,6 +861,28 @@ function __personaBrowserSiteInit(policy, sites, session) {
     return error;
   };
   const ownTaskSpace = (args) => args.length === 0 || textOf(args[0]) === taskSpaceName;
+  function ownTaskSpaceArgs(args, message) {
+    if (!ownTaskSpace(args)) throw guardRequired(message);
+    const out = [];
+    if (args.length > 0) {
+      out[0] = taskSpaceName;
+      for (let i = 1; i < args.length; i++) out[i] = args[i];
+    }
+    return out;
+  }
+  function sanitizeURLParams(params, targetURL) {
+    const safe = nativeObjectCreate(null);
+    safe.url = targetURL;
+    const src = params && typeof params === "object" ? params : {};
+    const keys = nativeObjectKeys(src);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (key === "url" || leaksRaw(key)) continue;
+      const value = nativeGet(src, key, src);
+      if (value !== undefined) safe[key] = value;
+    }
+    return safe;
+  }
 
   function refused(value, base) {
     let origin = textOf(value);
@@ -889,7 +957,7 @@ function __personaBrowserSiteInit(policy, sites, session) {
       ready: null,
     };
     weakSet(pages, rawPage, state);
-    states.push(state);
+    states[states.length] = state;
     state.ready = (async () => {
       const tree = await rawPage.cdp("Page.getFrameTree", {});
       state.mainFrameId = tree && tree.frameTree && tree.frameTree.frame && tree.frameTree.frame.id || "";
@@ -946,7 +1014,9 @@ function __personaBrowserSiteInit(policy, sites, session) {
             const name = textOf(method);
             if (name === "Page.navigate") {
               const base = await rawPage.url();
-              if (!navigationAllowed(params && params.url, base)) throw refused(params && params.url, base);
+              const targetURL = trimmed(params && params.url);
+              if (!navigationAllowed(targetURL, base)) throw refused(targetURL, base);
+              return rawPage.cdp(name, sanitizeURLParams(params, targetURL), options);
             }
             if (name === "Page.navigateToHistoryEntry") {
               throw guardRequired("historical navigation is not available while permissions.browser.sites is declared");
@@ -962,8 +1032,9 @@ function __personaBrowserSiteInit(policy, sites, session) {
             const state = await pageState(rawPage);
             await state.ready;
             const base = await rawPage.url();
-            if (!navigationAllowed(url, base)) throw refused(url, base);
-            return rawPage.goto(url, options);
+            const targetURL = trimmed(url);
+            if (!navigationAllowed(targetURL, base)) throw refused(targetURL, base);
+            return rawPage.goto(targetURL, options);
           };
         }
         if (prop === "reload") {
@@ -1044,11 +1115,19 @@ function __personaBrowserSiteInit(policy, sites, session) {
           };
         }
         if (prop === "page") return (label) => guardPage(rawTask.page(label));
+        if (prop === "getPage") {
+          const fn = nativeGet(rawTask, "getPage", rawTask);
+          if (typeof fn !== "function") return fn;
+          return async (...args) => {
+            const page = await apply(fn, rawTask, args);
+            return page ? guardPage(page) : page;
+          };
+        }
         if (prop === "pages") {
           return async () => {
             const pages = await rawTask.pages();
             const guarded = [];
-            for (let i = 0; i < pages.length; i++) guarded.push(guardPage(pages[i]));
+            for (let i = 0; i < pages.length; i++) guarded[guarded.length] = guardPage(pages[i]);
             return guarded;
           };
         }
@@ -1098,18 +1177,9 @@ function __personaBrowserSiteInit(policy, sites, session) {
                 if (!navigationAllowed(targetURL)) throw refused(targetURL);
                 throw guardRequired("use task.newPage() and page.goto() so allowlist navigation is guarded");
               }
-              const safe = nativeObjectCreate(null);
-              safe.url = targetURL;
-              const keys = nativeObjectKeys(params || {});
-              for (let i = 0; i < keys.length; i++) {
-                const key = keys[i];
-                if (key === "url" || leaksRaw(key)) continue;
-                const value = nativeGet(params || {}, key, params || {});
-                if (value !== undefined) safe[key] = value;
-              }
-              return rawTask.cdp(name, safe, options);
+              return rawTask.cdp(name, sanitizeURLParams(params, targetURL), options);
             }
-            return rawTask.cdp(method, params, options);
+            return rawTask.cdp(name, params, options);
           };
         }
         const value = nativeGet(rawTask, prop, rawTask);
@@ -1125,9 +1195,9 @@ function __personaBrowserSiteInit(policy, sites, session) {
     return proxy;
   }
 
-  async function openTaskSpace(rawTaskSpace, ...args) {
-    if (!ownTaskSpace(args)) throw guardRequired("the extension may only open its own task space");
-    return guardTask(await rawTaskSpace(...args));
+  async function openTaskSpace(rawTaskSpace, args) {
+    const safeArgs = ownTaskSpaceArgs(args, "the extension may only open its own task space");
+    return guardTask(await apply(rawTaskSpace, undefined, safeArgs));
   }
 
   async function flush() {
@@ -1162,13 +1232,13 @@ function __personaBrowserSiteInit(policy, sites, session) {
     try {
       const claim = globalThis.claimTaskSpace;
       if (typeof claim === "function") globalThis.claimTaskSpace = async (...args) => {
-        if (!ownTaskSpace(args)) throw guardRequired("the extension may only claim its own task space");
-        return guardTask(await claim(...args));
+        const safeArgs = ownTaskSpaceArgs(args, "the extension may only claim its own task space");
+        return guardTask(await apply(claim, undefined, safeArgs));
       };
       const takeOver = globalThis.takeOverTaskSpace;
       if (typeof takeOver === "function") globalThis.takeOverTaskSpace = async (...args) => {
-        if (!ownTaskSpace(args)) throw guardRequired("the extension may only take over its own task space");
-        return guardTask(await takeOver(...args));
+        const safeArgs = ownTaskSpaceArgs(args, "the extension may only take over its own task space");
+        return guardTask(await apply(takeOver, undefined, safeArgs));
       };
     } catch (_) {}
   }
@@ -1207,7 +1277,8 @@ func browserScriptMode(session, script string, look, full, screenshot bool, shot
 	b.WriteString("const __personaSite = __personaBrowserSiteInit(" + jsString(sitePolicy) + ", " + string(sitesJSON) + ", " + jsString(session) + ");\n")
 	b.WriteString("const __personaStringify = JSON.stringify;\n")
 	b.WriteString("const __personaLog = console.log.bind(console);\n")
-	b.WriteString("const __personaTaskSpace = (...__args) => __personaSite.openTaskSpace(__personaRawTaskSpace, ...__args);\n")
+	b.WriteString("try { if (typeof process !== \"undefined\") { void process.stdout; void process.stderr; } } catch (_) {}\n")
+	b.WriteString("const __personaTaskSpace = (...__args) => __personaSite.openTaskSpace(__personaRawTaskSpace, __args);\n")
 	scriptSpace := "__personaTaskSpace"
 	if mode.secret != "" {
 		b.WriteString(browserSecretModeJS)

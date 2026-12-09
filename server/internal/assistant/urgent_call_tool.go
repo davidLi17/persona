@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -264,10 +265,16 @@ func (s *Service) urgentFallback(ctx context.Context, machine, self string, a ur
 	if err != nil {
 		return "", err
 	}
-	if !res.Held {
+	if pushgrade.SuppressesCopies(res) {
+		s.logf("assistant: urgent_call fallback suppressed (%s): no copy to the chat channels", res.Reason)
+	} else {
 		s.channelsCopied(machine, self, a.Title, body)
 	}
-	s.recordNotify(ctx, machine, self, notifyMissed(res))
+	s.recordNotify(ctx, machine, self, pushgrade.Missed(res))
+	if pushgrade.SuppressesCopies(res) {
+		return fmt.Sprintf("Did not ring the owner's phone (%s: %s). %s",
+			reason, skipReasonText(reason), pushgrade.DevicesText(i18n.En, res)), nil
+	}
 	return fmt.Sprintf("Did not ring the owner's phone (%s: %s). Sent it as a P0 notification instead; don't send it again.",
 		reason, skipReasonText(reason)), nil
 }

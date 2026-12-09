@@ -164,6 +164,17 @@ func t3codeStreamPayloads(r io.Reader) ([][]byte, error) {
 	return out, sc.Err()
 }
 
+// t3codeRPCError is a JSON-RPC protocol error from T3 Code's /mcp endpoint (e.g. -32602 Invalid params).
+type t3codeRPCError struct {
+	Method  string
+	Code    int
+	Message string
+}
+
+func (e *t3codeRPCError) Error() string {
+	return fmt.Sprintf("T3 Code MCP %s: %s", e.Method, e.Message)
+}
+
 // request sends one JSON-RPC request and answers its result.
 func (m *t3codeMCP) request(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	m.mu.Lock()
@@ -180,7 +191,7 @@ func (m *t3codeMCP) request(ctx context.Context, method string, params any) (jso
 			continue
 		}
 		if e.Error != nil {
-			return nil, fmt.Errorf("T3 Code MCP %s: %s", method, e.Error.Message)
+			return nil, &t3codeRPCError{Method: method, Code: e.Error.Code, Message: e.Error.Message}
 		}
 		return e.Result, nil
 	}
@@ -264,6 +275,48 @@ func (m *t3codeMCP) call(ctx context.Context, tool string, args map[string]any, 
 		return fmt.Errorf("%s: unexpected result: %w", tool, err)
 	}
 	return nil
+}
+
+// t3codeToolPages is the most pages of tools/list toolTakes reads.
+const t3codeToolPages = 10
+
+// toolTakes reports whether the server's tool takes the argument param, as tools/list describes the tool's input. A
+// list that fails or does not describe the tool says no: the caller then does without the argument.
+func (m *t3codeMCP) toolTakes(ctx context.Context, tool, param string) bool {
+	cursor := ""
+	for range t3codeToolPages {
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		res, err := m.request(ctx, "tools/list", params)
+		if err != nil {
+			return false
+		}
+		var page struct {
+			Tools []struct {
+				Name        string `json:"name"`
+				InputSchema struct {
+					Properties map[string]json.RawMessage `json:"properties"`
+				} `json:"inputSchema"`
+			} `json:"tools"`
+			NextCursor string `json:"nextCursor"`
+		}
+		if json.Unmarshal(res, &page) != nil {
+			return false
+		}
+		for _, t := range page.Tools {
+			if t.Name == tool {
+				_, takes := t.InputSchema.Properties[param]
+				return takes
+			}
+		}
+		if page.NextCursor == "" {
+			return false
+		}
+		cursor = page.NextCursor
+	}
+	return false
 }
 
 // close ends the MCP session on the server.

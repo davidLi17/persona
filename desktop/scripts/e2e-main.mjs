@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, nativeTheme, Notification, powerMonitor, shell, Tray } from "electron";
+import { buildViewportProbeScript, waitForTargetInViewport } from "./e2e-viewport.mjs";
 
 /**
  * Development-only end-to-end acceptance smoke for the desktop shell (#6770).
@@ -243,7 +244,11 @@ async function chatAndAgents() {
     await until("light theme", () => page("!matchMedia('(prefers-color-scheme: dark)').matches"));
   });
   // The hub's agents are listed in the page itself (not only the sidebar), each row a link to its session.
-  await screen("Agents list", "/agents", "!!document.querySelector('main [data-tree-branch-row]') && document.querySelectorAll('main a[href*=\"/s/\"], main a[href*=\"/t/\"]').length > 0", "04-agents");
+  // #26611 replaced the /agents in-main tree with the lazy AgentsDirectory: rows are
+  // `li[data-agent-directory-row]` (list `[data-testid="agents-directory-list"]`), not the old
+  // SidebarTree `[data-tree-branch-row]`. Keep the session-link assertion so the row's anchor contract
+  // (`/s/<machine>/<session>` or a `/t/` terminal route) is still exercised (#26692).
+  await screen("Agents list", "/agents", "!!document.querySelector('main [data-agent-directory-row]') && document.querySelectorAll('main a[href*=\"/s/\"], main a[href*=\"/t/\"]').length > 0", "04-agents");
 }
 
 async function rootScenario() {
@@ -284,9 +289,14 @@ async function rootScenario() {
     await go("/settings");
     await until("desktop options entry", () => page("!!document.querySelector('[data-settings-group=\"desktop-options\"] button')"));
     const before = localSettings.length;
-    const entry = "document.querySelector('[data-settings-group=\"desktop-options\"]')";
-    await page(`${entry}.scrollIntoView({block: 'center'}); true`);
-    await until("settings entry in the captured viewport", () => page(`(() => { const r = ${entry}.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`));
+    await waitForTargetInViewport({
+      label: "settings entry in the captured viewport",
+      probe: ({ scroll }) => page(buildViewportProbeScript({
+        targetSelector: '[data-settings-group="desktop-options"]',
+        controlSelector: "button",
+        scroll,
+      })),
+    });
     await page("document.querySelector('[data-settings-group=\"desktop-options\"] button').click(); true");
     const options = await until("local options window", () => localSettings[before]);
     options.show();

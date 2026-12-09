@@ -9,6 +9,7 @@ import { defaultManager, MANAGER_HEADER, messageManager } from "../../lib/manage
 import { onHubEvent, useStore } from "../../lib/store";
 import { Button, Loading } from "../../ui/atoms";
 import { ConfigurationManager } from "./ConfigurationManager";
+import { SourceRuleOverrides } from "./KnowledgeSourceOverrides";
 import { KnowledgeTopicsSwitch } from "./KnowledgeTopics";
 import { Group, Row, RowFailed, settingsInputClass, Switch } from "./SettingsParts";
 
@@ -148,6 +149,7 @@ export function KnowledgeSelectionEditor({ manager, owner }: { manager: string; 
           {picker && <ItemPicker key={picker} kind={picker} request={request} current={current} items={selection.items ?? []} onAdd={add} manager={manager} />}
         </Group>
         {(["messages", "docs"] as const).map((kind) => <RuleEditor key={kind} kind={kind} value={selection[kind]} onChange={(value) => edit((s) => { s[kind] = value; })} />)}
+        <SourceRuleOverrides selection={selection} edit={edit} request={request} current={current} manager={manager} />
       </fieldset>
       {!validSelection(selection) && <p role="alert" className="mb-3 text-[12.5px] text-red">{text("invalid_fields")}</p>}
       <div className="mb-4 flex flex-wrap items-center gap-2">

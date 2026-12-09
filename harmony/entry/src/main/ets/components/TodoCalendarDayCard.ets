@@ -1,10 +1,10 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import {
-  CalendarSystemEvent,
   calendarEventsForDay,
   dayStartMs,
   formatIsoDayKey
 } from '../core/TodoCalendarDayCard';
+import type { CalendarSystemEvent } from '../core/TodoCalendarDayCard';
 import { lunarFullDateLine } from '../core/TodoCalendarLunar';
 import { Colors } from '../design/Colors';
 import { PersonaSheetHeader } from '../design/NormalizedPrimitives';
@@ -36,6 +36,7 @@ export struct TodoCalendarDayCard {
   @Event onClose: () => void = () => {};
   @Event onOpenAgent: (agentRow: ResourceRow) => void = () => {};
   @Event onOpenFullDetail: (todo: TodoWorkspaceItem) => void = () => {};
+  @Event onLink: (address: string) => void = (_address: string) => {};
 
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private detailTodoId: string = '';
@@ -179,7 +180,7 @@ export struct TodoCalendarDayCard {
   }
 
   private async toggleTodoDone(todo: TodoWorkspaceItem): Promise<void> {
-    if (!this.model.connected || this.workspace.saving) return;
+    if (!this.model.connected || this.workspace.saving || todo.scheduleOnly) return;
     const nextDone = !todo.isDone() || !!todo.startError;
     if (nextDone) Haptics.success(); else Haptics.tap();
     const ok = await this.workspace.setDone(todo, nextDone, true);
@@ -240,6 +241,7 @@ export struct TodoCalendarDayCard {
   @Builder todoStatusMenu() {
     Menu() {
       MenuItem({ content: tr(this.workspace.selected.isDone() ? 'reopen' : 'todo_complete') })
+        .enabled(!this.workspace.selected.scheduleOnly)
         .onClick(() => {
           const item = this.activeDetailTodo();
           if (item) void this.toggleTodoDone(item);
@@ -338,7 +340,7 @@ export struct TodoCalendarDayCard {
         .height(Tokens.controlBar)
         .padding(0)
         .backgroundColor(Color.Transparent)
-        .enabled(this.model.connected && !this.workspace.saving)
+        .enabled(this.model.connected && !this.workspace.saving && !todo.scheduleOnly)
         .accessibilityText(tr(todo.isDone() ? 'reopen' : 'todo_complete') + ' · ' + todo.title)
         .onClick(() => { void this.toggleTodoDone(todo); })
         .id('todo.calendar.daycard.tick.' + todo.id)
@@ -387,6 +389,7 @@ export struct TodoCalendarDayCard {
                 .maxFontScale(Tokens.typeMaxScale('caption'))
                 .fontColor(Colors.secondary)
                 .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             if (this.leadAgentSummary(todo)) {
               Text('· ' + this.leadAgentSummary(todo))
@@ -395,6 +398,7 @@ export struct TodoCalendarDayCard {
                 .maxFontScale(Tokens.typeMaxScale('caption'))
                 .fontColor(Colors.secondary)
                 .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
           }
           .width('100%')
@@ -454,6 +458,7 @@ export struct TodoCalendarDayCard {
                 .maxFontScale(Tokens.typeMaxScale('caption'))
                 .fontColor(Colors.secondary)
                 .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
           }
           .layoutWeight(1)
@@ -502,7 +507,8 @@ export struct TodoCalendarDayCard {
           statusMenu: () => { this.todoStatusMenu(); },
           onOpenSubtask: (child: TodoWorkspaceItem) => {
             void this.openTodoInline(child);
-          }
+          },
+          onLink: (address: string) => { this.onLink(address); }
         })
 
         if (todo.activeAgents().length > 0) {

@@ -89,15 +89,18 @@ func (s *Service) cardWakesForRelay(to, delivery string, msg relayMsg) map[strin
 		for _, card := range signal.Cards {
 			p := s.fleet.interactions[card.ID]
 			if p == nil || p.claimed || p.route == nil || p.route.at() != to || p.route.todo != signal.Todo ||
-				(p.ix.Kind != proto.IxQuestion && p.ix.Kind != proto.IxPermission) {
+				(p.ix.Kind != proto.IxQuestion && p.ix.Kind != proto.IxPermission && p.ix.Kind != proto.IxPlan) {
 				continue
 			}
 			if wakes == nil {
 				wakes = make(map[string]cardWake)
 			}
 			src := cardAgentQuestion
-			if p.ix.Kind == proto.IxPermission {
+			switch p.ix.Kind {
+			case proto.IxPermission:
 				src = cardAgentPermission
+			case proto.IxPlan:
+				src = cardAgentPlan
 			}
 			cardMsg := routedCardRelay(p.ix, src, p.route.held, prompts.RoutedCard{Supervisory: true})
 			wakes[delivery+"-"+card.ID] = cardWake{Delivery: delivery, To: to, Msg: cardMsg}
@@ -209,7 +212,8 @@ func cardWakeTurns(items []proto.Item) map[string][]proto.Item {
 			out[id] = items[start:i]
 		}
 		start, id = i+1, ""
-		if input && !item.Queued && item.ClientMsgID == "" {
+		logicalRelay := strings.HasPrefix(item.ClientMsgID, proto.SegmentOnceIDPrefix+"relay-")
+		if input && !item.Queued && (item.ClientMsgID == "" || logicalRelay) {
 			id = prompts.RelayMessageID(item.Text)
 		}
 	}
@@ -604,6 +608,10 @@ func (s *Service) escalateCardWakeWithContext(ctx context.Context, machine strin
 	}
 	r := p.route
 	ix := p.ix
+	if msg.CardRouted && r.onChain {
+		s.escalateChainCardWakeLocked(p, wake.To, now) // up the custody chain, stopping at main; never the owner
+		return true
+	}
 	if msg.CardRouted && !r.parked && r.step+1 < len(r.ladder) {
 		r.step++
 		r.since, r.held, r.delivered = now, now, false

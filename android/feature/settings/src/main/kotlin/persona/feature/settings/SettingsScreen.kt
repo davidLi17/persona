@@ -598,7 +598,8 @@ private fun SettingsPageContent(
             ?: ModelConfigurationPage(services.models.takeUnless { services.demo }, back,
                 onPurpose = { id, owner -> onNavigate?.invoke(persona.core.navigation.ModelPurposeRoute(id, owner)) ?: run { purposeManager = owner; purpose = id } },
                 providers = services.providers.takeUnless { services.demo }, onProviders = { open(SettingsPage.Providers) }, machines = machines,
-                execution = services.execution.takeUnless { services.demo })
+                execution = services.execution.takeUnless { services.demo }, assistant = services.assistant,
+                assistantManagement = services.assistantManagement.takeUnless { services.demo }, events = services.connection.events)
         "plugins" -> extension?.let { id -> ExtensionPage(services.extensions.takeUnless { services.demo }, id, onBack = { extension = null },
                 manager = extensionManager,
                 machines = services.sessions.machines,
@@ -629,6 +630,7 @@ private fun SettingsPageContent(
                 assistant = assistant,
                 assistantRepository = services.assistant,
                 onNavigate = onNavigate,
+                extensions = mine.extensions.takeUnless { services.demo },
             )
             ReadinessScreen(services.sessions, services.diagnostics,
                 backgroundOnly = true, titleOverride = stringResource(R.string.settings_notification_background_title),
@@ -653,6 +655,7 @@ private fun SettingsPageContent(
             if (displaySettings != null) item("hide-agent-introduced-unread") {
                 AgentQuietIntroducedUnreadSetting(displaySettings)
             }
+            services.readSettings?.takeUnless { services.demo }?.let { preferences -> item("manual-read") { ManualReadSection(preferences) } }
         }
         "desktops" -> DesktopsPage(deviceController, services.desktops.takeUnless { services.demo }, paired && services.deviceSettings != null, back)
         "storage" -> StoragePage(back, services.clearCacheFiles, footer = deviceFeedback)

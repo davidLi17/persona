@@ -171,16 +171,50 @@ func TestModelRunCodexWindowsManagedCommand(t *testing.T) {
 }
 
 func TestWindowsBackgroundShellKeepsQuotedPaths(t *testing.T) {
-	if gitBash() == "" {
-		t.Skip("requires Git Bash for the compatibility route")
-	}
-	t.Setenv("HOME", t.TempDir())
-	want := `model_instructions_file="C:\\work space\\system's.md"`
-	cmd := loginShell(t.Context(), "printf '%s' "+shellQuote(want))
+	t.Setenv("PERSONA_PWSH", powerShell7ForTest(t))
+	want := `model_instructions_file="C:\work space\system's.md"`
+	cmd := loginShell(t.Context(), "[Console]::Write("+localShellQuote(want)+")")
 	killGroupOnCancel(cmd)
 	out, err := cmd.Output()
 	if err != nil || string(out) != want {
 		t.Fatalf("background shell output=%q err=%v", out, err)
+	}
+}
+
+func TestModelRunCodexWindowsAliasDiskFallback(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", filepath.Join(root, "empty"))
+	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
+	t.Setenv("LOCALAPPDATA", root)
+	program := filepath.Join(root, "Programs", "OpenAI", "Codex", "bin", "codex.exe")
+	if err := os.MkdirAll(filepath.Dir(program), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(program, []byte("fixture"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, alias := range []string{"codex.exe", "CODEX"} {
+		t.Run(alias, func(t *testing.T) {
+			withCodexLaunchers(t, map[string][]string{"alias": {alias}})
+			cmd, handled, err := (&Node{}).nativeModelRunCodexCommand(t.Context(), "alias", []string{"exec", "-"}, root, nil)
+			if err != nil || !handled || cmd == nil || cmd.Path != program {
+				t.Fatalf("alias=%q handled=%v command=%v err=%v", alias, handled, cmd, err)
+			}
+		})
+	}
+}
+
+func TestModelRunCodexWindowsManagedEmptyBin(t *testing.T) {
+	n := &Node{}
+	n.setManaged([]proto.ManagedLauncher{{Name: "managed", Agent: "codex"}})
+	want, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, handled, err := n.nativeModelRunCodexCommand(t.Context(), "managed", []string{"exec", "-"}, t.TempDir(), nil)
+	if err != nil || !handled || cmd == nil || cmd.Path != want || !slices.Equal(cmd.Args[1:], []string{"launch", "managed", "exec", "-"}) {
+		t.Fatalf("handled=%v command=%v err=%v", handled, cmd, err)
 	}
 }
 

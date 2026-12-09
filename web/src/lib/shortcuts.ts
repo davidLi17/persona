@@ -220,7 +220,8 @@ export type LabeledShortcutDef = ShortcutDef & { label: string };
  * Moshi's keymap, each mapped to the closest Persona action (docs/web/web.md "Keyboard shortcuts"):
  *   Mod+K go to · Mod+Shift+P command palette · Mod+J terminal ⇄ chat · Mod+B right panel · Mod+Alt+B sidebar · Mod+E sidebar groups ·
  *   Mod+Shift+Enter maximize the center area · Mod+I input · Mod+Alt+Shift+↑/↓ collapse / expand · Mod+Alt+↑/↓ previous / next row · Mod+, settings ·
- *   Mod+1–9 computers · Mod+Alt+←/→ previous / next tab on this machine. Persona's own: Mod+Alt+P opens Persona.
+ *   Mod+1–9 computers · Mod+Alt+←/→ previous / next tab on this machine. Persona's own: Mod+Alt+P opens Persona, Mod+Alt+`
+ *   the Terminal page.
  * Not taken over: Moshi's Mod+Alt+1–3 (choose the right panel's tab), which Persona has no single place for.
  */
 export const SHORTCUTS: readonly ShortcutDef[] = [
@@ -231,6 +232,11 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // the sidebar's first row, Persona's main conversation (#5581); not in Moshi's keymap. Mod+Alt+P: P for Persona, free in
   // Chrome / Safari / Firefox and not a terminal's control key (Mod+Shift+P is the palette, Mod+P the browser's print)
   { id: "persona", chord: "Mod+Alt+P", scope: "global", icon: "chat" },
+  // the Terminal page (/shell, docs/web/web.md "Terminal"), a shell on your computer where you left it; not in Moshi's
+  // keymap. Mod+Alt+`: ⌘` alone is macOS's switch between a program's windows, ⌥⌘T is Safari's show / hide toolbar,
+  // Ctrl+Alt+T opens GNOME's own terminal, and Ctrl is never Mod on a Mac (it is the terminal's); the key goes by its
+  // position (Backquote), so ⌥ composing a dead key on a Mac still presses it
+  { id: "open-terminal", chord: "Mod+Alt+`", scope: "global", icon: "terminal" },
   { id: "machine", chord: `Mod+${DIGITS}`, scope: "global", icon: "machine" },
   { id: "left-sidebar", chord: "Mod+Alt+B", scope: "global", icon: "sidebar" },
   { id: "maximize", chord: "Mod+Shift+Enter", scope: "global", icon: "layers" },
@@ -245,6 +251,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "prev-tab", chord: "Mod+Alt+Left", scope: "session", icon: "arrowLeft" },
   { id: "next-tab", chord: "Mod+Alt+Right", scope: "session", icon: "arrowRight" },
   { id: "sidebar-grouping", chord: "Mod+E", scope: "sidebar", icon: "filter" },
+  { id: "locate-in-sidebar", chord: "Mod+Alt+L", scope: "sidebar", icon: "locate" },
   { id: "prev-row", chord: "Mod+Alt+Up", scope: "sidebar", repeat: true, icon: "up" },
   { id: "next-row", chord: "Mod+Alt+Down", scope: "sidebar", repeat: true, icon: "arrowDown" },
   { id: "collapse-tree", chord: "Mod+Alt+Shift+Up", scope: "sidebar", icon: "chevron" },
@@ -370,7 +377,7 @@ function load(): ShortcutPrefs {
 
 const isEmpty = (p: ShortcutPrefs) => !Object.keys(p.overrides).length && !p.disabled.length && !p.off;
 
-let prefs: ShortcutPrefs = typeof localStorage === "undefined" ? { ...EMPTY_PREFS } : load();
+let prefs: ShortcutPrefs = load();
 let configured: Bindings = bindingsOf(prefs.overrides);
 let snapshot: Bindings = activeBindings(prefs);
 const subscribers = new Set<() => void>();
@@ -540,6 +547,11 @@ export function holdShortcuts(): () => void {
     if (!released) recording--;
     released = true;
   };
+}
+
+/** True while a shortcut recorder is active and global key listeners should stand aside. */
+export function isShortcutsHeld(): boolean {
+  return recording > 0;
 }
 
 /** The command a key press is for: the one bound to its chord, and the digit for 1–9. */

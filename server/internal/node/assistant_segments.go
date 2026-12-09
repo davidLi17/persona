@@ -188,6 +188,27 @@ func (n *Node) segmentReceipt(operation string) (string, bool) {
 	}
 	return "", false
 }
+
+// segmentShellAgent resolves the engine of a non-runtime, non-managed, non-external launcher for
+// assistant.segment.check. Unlike assistantAgent, unrecognized launcher names still fail closed (empty agent ->
+// unknown_engine), while discovered shell/PATH Claude and Codex wrappers stay switchable when a shell probe fails or
+// returns no agent.
+func (n *Node) segmentShellAgent(ctx context.Context, launcher string) string {
+	if _, ok := n.codexArgv(launcher); ok {
+		return "codex"
+	}
+	if agent := n.launcherProbeCached(ctx, launcher).Agent; agent != "" {
+		return agent
+	}
+	if !n.knownLauncher(ctx, launcher) {
+		return ""
+	}
+	if _, ok := n.codexArgv(launcher); ok {
+		return "codex"
+	}
+	return n.agentKindOf(launcher, "")
+}
+
 func (n *Node) assistantSegment(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 	var p map[string]any
 	if json.Unmarshal(raw, &p) != nil {
@@ -233,7 +254,10 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 				if provider, known := n.managedLauncher(launcher); known {
 					agent = provider.AgentType()
 				} else if !proto.IsExternalLauncher(launcher) {
-					agent = n.launcherProbeCached(ctx, launcher).Agent
+					agent = n.segmentShellAgent(ctx, launcher)
+					if agent == agyAgent {
+						runtime = n.assistantRuntime(launcher)
+					}
 				} else {
 					var err error
 					agent, err = n.assistantAgent(ctx, launcher)
@@ -377,15 +401,9 @@ func (n *Node) assistantSegmentRetire(ctx context.Context, id string, epoch, sup
 	process := n.procs[id]
 	n.mu.Unlock()
 	if process != nil {
-		process.refreshIdleCodexTasks(ctx)
+		process.refreshCodexTasksForRetire(ctx)
 		if err := ctx.Err(); err != nil {
 			return nil, err
-		}
-		process.mu.Lock()
-		busy := process.workingLocked()
-		process.mu.Unlock()
-		if busy {
-			return nil, refusal(assistantwire.CodeConversationBusy, i18n.T(i18n.From(ctx), "rpc-errors.assistant_supervision_busy"), nil)
 		}
 	}
 	if h, _, _ := n.runtimes.belongs(id); h != nil {
@@ -399,8 +417,42 @@ func (n *Node) assistantSegmentRetire(ctx context.Context, id string, epoch, sup
 	if n.segmentHasInteraction(id) || !n.typing.inputIdle(id, 0) {
 		return nil, refusal(assistantwire.CodeConversationBusy, i18n.T(i18n.From(ctx), "assistant-conversation_segments.busy"), nil)
 	}
+	if err := n.markAssistantSegmentRetired(ctx, id, epoch, process); err != nil {
+		return nil, err
+	}
+	n.cancelAssistantRecovery(id)
+	return map[string]bool{"ok": true}, nil
+}
+
+func (n *Node) markAssistantSegmentRetired(ctx context.Context, id string, epoch int64, process *assistantProc) error {
+	n.state.persistMu.Lock()
+	defer n.state.persistMu.Unlock()
+	st, persist, err := n.retireIdleSegmentState(ctx, id, epoch, process)
+	if persist != nil {
+		persist(id, st)
+	}
+	return err
+}
+
+func (n *Node) retireIdleSegmentState(ctx context.Context, id string, epoch int64, process *assistantProc) (sessionState, func(string, sessionState), error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	idle := n.procs[id] == process
+	if idle && process != nil {
+		process.mu.Lock()
+		defer process.mu.Unlock()
+		idle = !process.workingLocked()
+		if idle && process.cx != nil && process.alive() {
+			process.cx.mu.Lock()
+			defer process.cx.mu.Unlock()
+			idle = process.tasksEmptyLocked() && process.cx.turnID == ""
+		}
+	}
+	if !idle {
+		return sessionState{}, nil, refusal(assistantwire.CodeConversationBusy, i18n.T(i18n.From(ctx), "rpc-errors.assistant_supervision_busy"), nil)
+	}
 	var fenceErr error
-	n.state.update(id, func(st *sessionState) bool {
+	st, persist, _ := n.state.updateRecordLocked(id, nil, func(st *sessionState) bool {
 		if err := segmentEpochRefusalState(ctx, *st, epoch, false); err != nil {
 			fenceErr = err // re-checked atomically under state locks: a seal may have landed meanwhile
 			return false
@@ -409,11 +461,7 @@ func (n *Node) assistantSegmentRetire(ctx context.Context, id string, epoch, sup
 		st.RetiredAtEpoch = max(st.RetiredAtEpoch, epoch)
 		return true
 	})
-	if fenceErr != nil {
-		return nil, fenceErr
-	}
-	n.cancelAssistantRecovery(id)
-	return map[string]bool{"ok": true}, nil
+	return st, persist, fenceErr
 }
 
 func (n *Node) assistantSegmentRestore(ctx context.Context, id string, epoch int64) (any, error) {

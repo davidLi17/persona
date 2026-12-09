@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -22,6 +24,7 @@ func TestTodoViewRoutesKeepCloseoutAndAcceptanceSeparate(t *testing.T) {
 				CreatedAt: old, UpdatedAt: old}); err != nil {
 				t.Fatal(err)
 			}
+			e.f.listSession("server", status)
 			e.must("PUT", "/api/v1/todos/"+id+"/agents/server/"+status, "")
 			if _, _, err := e.s.updateSupervision(ctx, id, func(v *Supervision) bool {
 				v.State = reviewPending

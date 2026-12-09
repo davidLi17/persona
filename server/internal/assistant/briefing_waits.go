@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -86,6 +88,45 @@ func (s *Service) briefDirections(ctx context.Context, now time.Time, l i18n.Lan
 	}
 
 	todos := s.todosOf(ctx, "*")
+	// Originless to-dos never enter directionOf above, but long-stalled unplanned work is exactly what the owner
+	// cannot see in the unchanged-work digest. List only the 72h+ subset in the main direction's wait rows without
+	// changing that direction's Open/Active/Undispatched task counts. Other directions' stale rows are added in their
+	// normal loop after the existing review/card/agent classification.
+	var unownedStale []prompts.BriefWait
+	staleBrief := map[string]bool{}
+	ownerAsks := s.todoAsks(ctx)
+	staleThresholds := staleTodoThresholdsOf(s.settings(ctx))
+	scheduledStale, scheduledErr := s.staleScheduledTodoIDs(ctx, now)
+	if scheduledErr != nil {
+		s.logf("stale todo: briefing scheduled follow-ups unavailable: %v", scheduledErr)
+		scheduledStale = map[string]bool{}
+	}
+	for _, t := range s.staleOpenTodos() {
+		if scheduledErr != nil || scheduledStale[t.ID] {
+			continue
+		}
+		if !staleTodoEnabled(s.settings(ctx)) || t.DoneAt != nil || !staleTodoOlderThan(t, now, staleThresholds.Brief) {
+			continue
+		}
+		if queued[t.ID] != nil || len(cards[t.ID]) > 0 {
+			continue
+		}
+		if _, waitingOwner := ownerAsks[t.ID]; waitingOwner {
+			continue
+		}
+		staleBrief[t.ID] = true
+		w := staleBriefWait(l, t, web, now, loc)
+		if t.Origin != "" {
+			continue // included in the normal direction loop below
+		}
+		if i, ok := directionOf(t); ok {
+			// todosOf("*") excludes originless rows, so an originless to-do with a recorded supervisor never reaches
+			// that loop. Place its stale row in the resolved direction directly.
+			dirs[i].Waits = append(dirs[i].Waits, w)
+		} else {
+			unownedStale = append(unownedStale, w)
+		}
+	}
 	lists := machineSessions{}
 	reachable := map[string]bool{}
 	for _, d := range s.devices(ctx) {
@@ -105,6 +146,9 @@ func (s *Service) briefDirections(ctx context.Context, now time.Time, l i18n.Lan
 		queue := queued[t.ID]
 		if len(t.Agents) == 0 && queue == nil && !parkDueExhausted(todoParking(t), now) {
 			d.Undispatched++
+			if staleBrief[t.ID] {
+				d.Waits = append(d.Waits, staleBriefWait(l, t, web, now, loc))
+			}
 			continue
 		}
 		agents := s.taskAgentsIn(ctx, t, lists)
@@ -128,6 +172,9 @@ func (s *Service) briefDirections(ctx context.Context, now time.Time, l i18n.Lan
 		}
 		w.Line = briefWaitLine(l, w, now, loc)
 		d.Waits = append(d.Waits, w)
+	}
+	if main, ok := byID[cfg.Main]; ok {
+		dirs[main].Waits = append(dirs[main].Waits, unownedStale...)
 	}
 	for _, ix := range loose {
 		i := byID[ix.SessionID]
@@ -159,10 +206,7 @@ func (s *Service) briefTaskWait(ctx context.Context, t Todo, agents []proto.Sess
 			}
 			return base, true
 		case reviewPending:
-			base.Kind, base.WaitingOn, base.Since = "review", "supervisor", v.UpdatedAt
-			if v.PendingSince != nil {
-				base.Since = *v.PendingSince
-			}
+			base.Kind, base.WaitingOn, base.Since = "review", "supervisor", taskapp.ReviewSince(v.PendingSince, v.UpdatedAt)
 			return base, true
 		case reviewParked:
 			if p := v.parking(); p != nil {
@@ -326,23 +370,23 @@ func briefWaitLine(l i18n.Lang, w prompts.BriefWait, now time.Time, loc *time.Lo
 // disabled tasks have no DisabledAt: their line says so, never substituting LastRun. Ordinary one-off follow-ups and
 // unrelated daily reminders stay out.
 func (s *Service) briefDisabledRoutines(ctx context.Context, now time.Time, l i18n.Lang, names map[string]string) []prompts.BriefDisabledRoutine {
-	sc, err := s.lockedSchedule(ctx)
+	sc, err := s.schedule().LockedSchedule(ctx)
 	if err != nil {
 		return nil
 	}
-	defer sc.mu.Unlock()
+	defer sc.Mu.Unlock()
 	cfg := s.settings(ctx)
 	web := s.webBase(ctx)
 	var out []prompts.BriefDisabledRoutine
-	for _, t := range sc.tasks {
-		if t.Enabled || t.Repeat == repeatOnce {
+	for _, t := range sc.Tasks {
+		if t.Enabled || t.Repeat == schedule.RepeatOnce {
 			continue
 		}
 		kind := ""
 		switch {
 		case t.Facts || t.Report:
 			kind = "report"
-		case t.Repeat == repeatInterval || t.Repeat == repeatCron:
+		case t.Repeat == schedule.RepeatInterval || t.Repeat == schedule.RepeatCron:
 			kind = "patrol"
 		default:
 			continue
@@ -355,7 +399,7 @@ func (s *Service) briefDisabledRoutines(ctx context.Context, now time.Time, l i1
 		if name == "" {
 			name = direction
 		}
-		r := prompts.BriefDisabledRoutine{ID: t.ID, Title: t.labelIn(l), Direction: name, Kind: kind,
+		r := prompts.BriefDisabledRoutine{ID: t.ID, Title: t.LabelIn(l), Direction: name, Kind: kind,
 			Link: sessionLink(web, t.RunMachineID, t.RunSessionID, true)}
 		if !t.DisabledAt.IsZero() {
 			at := t.DisabledAt

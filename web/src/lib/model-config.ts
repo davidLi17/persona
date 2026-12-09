@@ -35,6 +35,8 @@ export interface ModelProvider {
   effort?: string;
   model?: string;
   models?: ProviderModel[];
+  /** Exact model efforts the hub's API request encoder knows, keyed by model ID. */
+  model_efforts?: Record<string, string[]>;
   /** Legacy Chat tier aliases resolved to the stored model IDs whose capabilities apply. */
   model_aliases?: Record<string, string>;
   /** Explicit permission modes supported by a runtime launcher when not using the standard set. */
@@ -115,6 +117,8 @@ export interface ModelPurpose {
   usage?: ModelUsage;
   /** A direct API purpose's live circuit breaker (#20353): none before its first call since the hub started. */
   circuit?: PurposeModelHealth;
+  /** Optional node execution pool reference saved on this purpose (#26948), omitted when unset or when pools are off. */
+  pool?: string;
 }
 
 /** What a purpose's last failed call ran into, as the hub tells it from the error (`assistantwire.PurposeFailureKind`). */

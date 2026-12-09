@@ -32,6 +32,9 @@ var (
 // SessionsListReply is a node's answer to sessions.list. Fields a newer node adds are ignored.
 type SessionsListReply struct {
 	Sessions []proto.Session `json:"sessions"`
+	// PersonaFilter is the Persona-only filter's accounting for this inventory (newer nodes); nil on older nodes or
+	// when the node did not attach it.
+	PersonaFilter *PersonaFilterCounts `json:"persona_filter,omitempty"`
 }
 
 // SessionsExistsParams names the session id or alias to find in the node's current visible inventory.
@@ -49,6 +52,19 @@ type SessionsExistsReply struct {
 type SessionWatchParams struct {
 	SessionID wireids.SessionID `json:"session_id"`
 	SinceSeq  int               `json:"since_seq"`
+}
+
+// SessionClearParams identifies the terminal Agent and carries the user's custom title when known.
+type SessionClearParams struct {
+	SessionID wireids.SessionID `json:"session_id"`
+	Title     string            `json:"title,omitempty"`
+}
+
+// SessionClearResult identifies the fresh conversation and the row it replaced.
+type SessionClearResult struct {
+	OK                bool              `json:"ok"`
+	SessionID         wireids.SessionID `json:"session_id"`
+	PreviousSessionID wireids.SessionID `json:"previous_session_id"`
 }
 
 // EngineUseParams carries the single engine for older nodes and the host set with its default.

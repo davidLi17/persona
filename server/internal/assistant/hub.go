@@ -74,6 +74,7 @@ type (
 	MessageCard         = assistantwire.MessageCard
 	DeviceSessions      = assistantwire.DeviceSessions
 	StartEnded          = assistantwire.StartEnded
+	StartedSession      = assistantwire.StartedSession
 	ConversationSent    = assistantwire.ConversationSent
 	PushDeliveryFailed  = assistantwire.PushDeliveryFailed
 	HTTPRequest         = assistantwire.HTTPRequest
@@ -96,6 +97,7 @@ type (
 	ChannelNoted         = assistantwire.ChannelNoted
 	FeishuMessage        = assistantwire.FeishuMessage
 	FeishuAction         = assistantwire.FeishuAction
+	FeishuMenu           = assistantwire.FeishuMenu
 	FeishuView           = assistantwire.FeishuView
 	FeishuAgent          = assistantwire.FeishuAgent
 	FeishuOwner          = assistantwire.FeishuOwner

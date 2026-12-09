@@ -3,9 +3,12 @@ package assistantwire
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"iter"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -26,6 +29,7 @@ var InboxRoutes = []string{
 	"GET /api/v1/inbox/done",
 	"GET /api/v1/inbox/done/days",
 	"GET /api/v1/inbox/scopes",
+	"GET /api/v1/inbox/sources",
 	"GET /api/v1/inbox/{id}",
 	"GET /api/v1/inbox/{id}/senders",
 	"POST /api/v1/inbox/{id}/done",
@@ -47,6 +51,7 @@ var InboxRoutes = []string{
 	"POST /api/v1/inbox/bulk",
 	"POST /api/v1/inbox/merge",
 	"POST /api/v1/inbox/merge/undo",
+	"GET /api/v1/inbox/groups",
 	"POST /api/v1/inbox/todo",
 	"POST /api/v1/inbox/todo/undo",
 	"GET /api/v1/inbox/mutes",
@@ -68,6 +73,8 @@ const (
 	// round older than one it applied is dropped; while it could not read what it keeps it refuses the round
 	// (CodeInboxUnavailable) and the extension manager hands it again.
 	MethodInboxCollected = "inbox.collected"
+	// MethodInboxTwinChanged: a saved AI twin switch invalidates the configuration cache and wakes the assistant.
+	MethodInboxTwinChanged = "inbox.twin_changed"
 	// MethodInboxItem: {id} → {item, ok}: one item as it is stored (JSON), for an extension's inbox_item slot.
 	MethodInboxItem = "inbox.item"
 	// MethodInboxForget: {source} → {deleted}: the user deleted a source's data; its items go too.
@@ -567,7 +574,11 @@ type InboxConfig struct {
 	Translate []string `json:"translate,omitempty"`
 	// Extensions are the connectors a plugin provides (installed, or hub.json's), whether or not a round read them:
 	// their items have no fallback tier (a model sorts them, or they wait), from the manager's start on.
-	Extensions []string `json:"extensions,omitempty"`
+	Extensions              []string `json:"extensions,omitempty"`
+	AgentPrefixes           []string `json:"agent_prefixes,omitempty"`
+	AgentPrefixesUnreadable bool     `json:"agent_prefixes_unreadable,omitempty"`
+	// SourceOptions are registered connectors that can feed the Inbox.
+	SourceOptions []InboxSourceChoice `json:"source_options,omitempty"`
 }
 
 // InboxVisibilityConfig quarantines matching stored items from AI handling. Explicit chat ids work for groups and
@@ -717,9 +728,57 @@ type InboxItemResult struct {
 	OK   bool            `json:"ok"`
 }
 
-// AsksAgent: text posted as the user would come back as their request to start an agent (a plugin's /agent:
-// "/agent", then nothing, a space or a colon; any case).
-func AsksAgent(text string) bool {
-	rest, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(text)), "/agent")
-	return ok && (rest == "" || strings.HasPrefix(rest, " ") || strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, "：") || strings.HasPrefix(rest, "\n"))
+const (
+	// MaxInboxSourceLabel bounds user/extension custom sub-source labels on Inbox items and schedules.
+	MaxInboxSourceLabel = 24
+	inboxFolderMaxDepth = 6
+	inboxFolderMaxSeg   = 40
+	inboxFolderMaxBytes = 200
+)
+
+// CheckInboxSourceLabel validates a trimmed Inbox source label for length and control characters.
+func CheckInboxSourceLabel(label string) error {
+	if utf8.RuneCountInString(label) > MaxInboxSourceLabel || strings.ContainsFunc(label, unicode.IsControl) {
+		return errors.New("inbox source labels must be at most 24 characters and contain no control characters")
+	}
+	return nil
+}
+
+// NormalizeInboxFolder normalizes a slash-delimited folder path (collapsing whitespace, stripping "." / "..",
+// and capping depth, segment runes, and total byte length).
+func NormalizeInboxFolder(s string) string {
+	var segs []string
+	size := 0
+	for _, seg := range strings.Split(strings.ReplaceAll(s, "\\", "/"), "/") {
+		seg = strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return ' '
+			}
+			return r
+		}, seg)
+		seg = strings.Join(strings.Fields(seg), " ")
+		if seg == "" || seg == "." || seg == ".." {
+			continue
+		}
+		if utf8.RuneCountInString(seg) > inboxFolderMaxSeg {
+			seg = strings.TrimSpace(string([]rune(seg)[:inboxFolderMaxSeg]))
+		}
+		if len(segs) == inboxFolderMaxDepth || size+len(seg)+len(segs) > inboxFolderMaxBytes {
+			break
+		}
+		segs = append(segs, seg)
+		size += len(seg)
+	}
+	return strings.Join(segs, "/")
+}
+
+type InboxSourceOptions struct {
+	SourceOptions []InboxSourceChoice `json:"source_options"`
+}
+
+func CompareInboxSourceOptions(a, b InboxSourceChoice) int {
+	if order := strings.Compare(a.Source, b.Source); order != 0 {
+		return order
+	}
+	return strings.Compare(a.SourceLabel, b.SourceLabel)
 }

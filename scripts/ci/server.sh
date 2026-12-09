@@ -2,18 +2,31 @@
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 lane="${1:-all}"
-[ "$#" -le 1 ] || { printf 'Usage: scripts/ci/server.sh [all|node|managers|other|build|core-node|core-managers|core-other]\n' >&2; exit 2; }
-case "$lane" in all|node|managers|other|build|core-node|core-managers|core-other) ;; *) printf 'Unknown server lane: %s\n' "$lane" >&2; exit 2 ;; esac
+usage='Usage: scripts/ci/server.sh [all|compile|build|node|managers|other|core-node|core-managers|core-other]'
+[ "$#" -le 1 ] || { printf '%s\n' "$usage" >&2; exit 2; }
+case "$lane" in all|compile|build|node|managers|other|core-node|core-managers|core-other) ;; *) printf 'Unknown server lane: %s\n%s\n' "$lane" "$usage" >&2; exit 2 ;; esac
 # Go's build cache key holds each package's directory unless -trimpath is set: add it, so checkouts and worktrees
 # share compiled packages (#10614). The helper keeps the caller's GOFLAGS; vet clears -ldflags on its command line.
 GOFLAGS=$(sh scripts/test/go_trimpath.sh)
 export GOFLAGS
 
-if [ "$lane" = all ] || [ "$lane" = build ]; then
+# The first-stage compile precheck: formatting, production compilation/vet and the Windows cross-build/vet. The
+# function is shared by compile, build and all so the two lanes cannot drift. `compile` exits before Postgres and the
+# test shards; it is NOT a substitute for `build`'s build-tag, tunnel, core-only, module-omission, schema/SDK and
+# sample-extension steps, or for any test, privacy, guard or ratchet acceptance (docs/operations/testing.md).
+compile_steps() {
   ci_run 'Go formatting' 120 python3 scripts/ci/gofmt.py server sdk/go
   ci_run 'Server vet' 600 bash -c 'cd server && go vet -ldflags= ./...'
   ci_run 'Server build' 600 bash -c 'cd server && go build ./...'
   ci_run 'Windows node build and vet' 600 bash -c 'cd server && GOOS=windows GOARCH=amd64 go build ./... && GOOS=windows GOARCH=amd64 go vet -ldflags= ./...'
+}
+
+if [ "$lane" = all ] || [ "$lane" = build ] || [ "$lane" = compile ]; then
+  compile_steps
+fi
+if [ "$lane" = compile ]; then exit 0; fi
+
+if [ "$lane" = all ] || [ "$lane" = build ]; then
   # The release's tags (server/build-tags.txt, server/internal/buildtags): the programs build with them on Linux and
   # macOS, and the tunnel works with the tailscale.com subset they leave.
   ci_run 'Server programs with build-tags.txt' 600 bash -c 'cd server && t="$(cat build-tags.txt)" && go build -tags "$t" ./cmd/... && GOOS=darwin GOARCH=arm64 go build -tags "$t" ./cmd/...'
@@ -26,12 +39,17 @@ if [ "$lane" = all ] || [ "$lane" = build ]; then
   ci_run 'Builds without each module' 900 bash -c 'cd server && for m in internal/modules/*/module.json; do id="$(basename "$(dirname "$m")")" && t="persona_without_${id//-/_}" && go build -tags "$t" ./... && go test -tags "$t" -count=1 -timeout=4m ./internal/modules/all/... ./internal/archguard/... || exit 1; done'
   ci_run 'Extension schema and SDK bundle' 300 bash -c 'python3 scripts/test/test_extension_schema.py && python3 scripts/test/test_module_schema.py && python3 scripts/test/test_sdk_bundle.py'
   ci_run 'Go SDK tests' 300 bash -c 'cd sdk/go && go test -count=1 -timeout=4m ./...'
-  # A feature added to Persona Core without changing Core (docs/extensions/core-only-features.md, #16244): the sample
-  # extension's own tests, then the document's steps on a persona_core_only hub with a disposable Postgres: absent,
-  # installed (flag, navigation entry, route, stored value), switched off (entry points gone, stored file unchanged),
-  # on again and uninstalled (entry points gone, data directory explicitly deleted).
-  ci_run 'Sample extension tests' 300 bash -c 'test -z "$(gofmt -l sdk/examples)" && cd sdk/examples/quicknotes && go vet ./... && go test -count=1 -timeout=4m ./...'
+  # The sample extensions' own tests: gofmt over every sample, then go vet and go test in each sample module
+  # (quicknotes: a page/route/flag sample; reminders: scheduled jobs and a switchable alert category, #13402).
+  ci_run 'Sample extension tests' 300 bash -c 'test -z "$(gofmt -l sdk/examples)" && for d in quicknotes reminders; do (cd "sdk/examples/$d" && go vet ./... && go test -count=1 -timeout=4m ./...) || exit 1; done'
+  # The Quick notes sample on a persona_core_only hub with a disposable Postgres: absent, installed (flag, navigation
+  # entry, route, stored value), switched off (entry points gone, stored file unchanged), on again and uninstalled.
   ci_run 'Core-only sample extension' 900 python3 scripts/ci/core-sample.py
+  # The Reminders sample's scheduled jobs and alert categories (#13402): the stretch job runs once per forced
+  # occurrence across a blue-green hub switch and a SIGKILL restart with no duplicate run, the durable check retries
+  # an interrupted mid-run occurrence at attempt 2 with the same run id, a switched-off category answers muted,
+  # uninstall deletes the schedule rows, and start delay / run time / alert handoff are measured into evidence.
+  ci_run 'Scheduled job sample' 900 python3 scripts/ci/schedule-sample.py
 fi
 if [ "$lane" = build ]; then exit 0; fi
 
@@ -121,7 +139,13 @@ if [ "$lane" = all ] || [ "$lane" = node ] || [ "$lane" = core-node ]; then
 fi
 for shard in node managers other; do
   shard_budget=600
-  if [ "$shard" = managers ]; then shard_budget=900; fi
+  # The managers shard carries the three largest partitioned packages (internal/assistant, internal/hub and
+  # internal/modules/voice) plus roughly 166 other packages. On a loaded 8-core gate runner its warm, listing and
+  # partition phases can pass the old 900s outer budget (the lane was killed by run.py --timeout 900 at about
+  # 903-917s, exit 124). 1800s is the portable/gate outer bound; the inner per-partition Go -timeout stays 10m and
+  # the hosted workflow's job-level 20-minute cap is unchanged. The warm phase itself compiles only the non-partitioned
+  # packages, so the giant packages are not compiled twice (scripts/ci/server-shards.py).
+  if [ "$shard" = managers ]; then shard_budget=1800; fi
   if [ "$lane" = all ] || [ "$lane" = "$shard" ]; then
     ci_run "Server $shard tests with Postgres" "$shard_budget" python3 scripts/ci/server-shards.py "$shard" --database-file "$fixture/database.json"
   fi

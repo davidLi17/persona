@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -47,7 +48,7 @@ func TestSettingValueAndCheck(t *testing.T) {
 	if err != nil || string(stored) != `{"stalled_minutes":25,"silent_minutes":150,"orphan_minutes":12,"card_minutes":4,"max_rows":7}` {
 		t.Fatalf("stored %s, %v", stored, err)
 	}
-	if got := describe(value(stored)); got != "stalled=25m, silent=150m, orphan=12m, cards=4m, max_rows=7" {
+	if got := describe(echoPrompts{})(value(stored), "zh-Hans"); got != "zh-Hans:assistant-settings_tool.briefing_waits_line{cards=4,orphan=12,rows=7,silent=150,stalled=25}" {
 		t.Fatalf("describe %q", got)
 	}
 }
@@ -182,7 +183,11 @@ func (h *fakeHost) Schedule() modapi.SchedulePort                              {
 func (h *fakeHost) Feed() modapi.FeedPort                                      { return h.feed }
 func (h *fakeHost) Delivery() modapi.DeliveryPort                              { return h.delivery }
 func (h *fakeHost) DayRecap() modapi.DayRecapPort                              { return h.dayRecap }
+func (h *fakeHost) WebPublish() modapi.WebPublishPort                          { return nil }
+func (h *fakeHost) ReviewShares() modapi.ReviewSharesPort                      { return nil }
 func (h *fakeHost) WeeklyReview() modapi.WeeklyReviewPort                      { return nil }
+func (h *fakeHost) OwnerUtterances() modapi.OwnerUtterancePort                 { return nil }
+func (h *fakeHost) SecondOpinion() modapi.SecondOpinionPort                    { return nil }
 func (h *fakeHost) Prompts() modapi.PromptPort                                 { return h.prompts }
 
 type fakeTasks struct {
@@ -201,6 +206,10 @@ type fakeTasks struct {
 	setupTold    int
 	digestMarked bool
 	digest       []modapi.BriefTask
+	overview     assistantwire.OverviewDigest
+	overviewErr  error
+	charts       bool
+	topicRows    []assistantwire.ConversationTopicProgress
 }
 
 func (f *fakeTasks) BotLang(context.Context) string          { return f.lang }
@@ -211,6 +220,10 @@ func (f *fakeTasks) FeishuPushesOn(context.Context) bool     { return f.feishuPu
 func (f *fakeTasks) BoardRows(context.Context, string, string, time.Time) []modapi.BriefBoardRow {
 	return f.board
 }
+func (f *fakeTasks) OverviewDigest(context.Context, string, int) (assistantwire.OverviewDigest, error) {
+	return f.overview, f.overviewErr
+}
+func (f *fakeTasks) FeishuCardChartsEnabled(context.Context) bool { return f.charts }
 func (f *fakeTasks) AskCopy(id, _ string) (modapi.BriefAsk, bool) {
 	a, ok := f.asks[id]
 	return a, ok
@@ -245,6 +258,9 @@ func (f *fakeTasks) SetupTold(setup *modapi.BriefSetup, _ time.Time) {
 	if setup != nil {
 		f.setupTold++
 	}
+}
+func (f *fakeTasks) TopicProgress(context.Context, string) []assistantwire.ConversationTopicProgress {
+	return append([]assistantwire.ConversationTopicProgress(nil), f.topicRows...)
 }
 
 type fakeTodos struct {
@@ -427,14 +443,18 @@ func (f *fakeDayRecap) TodaysRecordings(context.Context, time.Time, *time.Locati
 	return f.recs
 }
 
-type fakePrompts struct{ modapi.PromptPort }
+type fakePrompts struct {
+	modapi.PromptPort
+	lastBrief modapi.BriefFacts
+}
 
-func (fakePrompts) RenderBriefFacts(b modapi.BriefFacts) string {
+func (f *fakePrompts) RenderBriefFacts(b modapi.BriefFacts) string {
+	f.lastBrief = b
 	return fmt.Sprintf("facts:waiting=%d,done=%d,failed=%d,accept=%d,later=%d",
 		b.WaitingTotal, b.DoneTotal, b.FailedTotal, b.AcceptTotal, b.LaterTotal)
 }
-func (fakePrompts) RenderNorthStarFacts(lines []string) string { return strings.Join(lines, "\n") }
-func (fakePrompts) BriefDayRunes(d *modapi.BriefDay) int {
+func (*fakePrompts) RenderNorthStarFacts(lines []string) string { return strings.Join(lines, "\n") }
+func (*fakePrompts) BriefDayRunes(d *modapi.BriefDay) int {
 	n := 0
 	for _, p := range d.Parts {
 		n += len([]rune(p.Summary))
@@ -447,22 +467,25 @@ func (fakePrompts) BriefDayRunes(d *modapi.BriefDay) int {
 	}
 	return n
 }
-func (fakePrompts) BoardRowMarkdown(_ string, n int, r modapi.BriefBoardRow) string {
+func (*fakePrompts) BoardRowMarkdown(_ string, n int, r modapi.BriefBoardRow) string {
 	return fmt.Sprintf("**%d** %s", n, r.Summary)
 }
-func (fakePrompts) OpenStageBar(_, stage string) string { return stage }
-func (fakePrompts) BoardRowPlain(_ string, n int, r modapi.BriefBoardRow) string {
+func (*fakePrompts) OpenStageBar(_, stage string) string { return stage }
+func (*fakePrompts) BoardRowPlain(_ string, n int, r modapi.BriefBoardRow) string {
 	return fmt.Sprintf("%d. %s", n, r.Summary)
 }
-func (fakePrompts) Translate(_ string, key string, args map[string]any) string {
+func (*fakePrompts) Translate(_ string, key string, args map[string]any) string {
 	if args != nil {
 		if n, ok := args["n"]; ok {
 			return fmt.Sprintf("%s=%v", key, n)
 		}
+		if text, ok := args["text"]; ok {
+			return fmt.Sprintf("%s:%v", key, text)
+		}
 	}
 	return key
 }
-func (fakePrompts) StripContext(s string) string { return s }
+func (*fakePrompts) StripContext(s string) string { return s }
 
 // Register wires the runner; Start/Sent/Claim/Push/Reached/Grace and Body wire JSON work purely over modapi ports.
 func TestRunnerLifecycleAndWireJSON(t *testing.T) {
@@ -740,4 +763,80 @@ type laterFunc func(context.Context, string) (bool, error)
 func (fn laterFunc) Handle(ctx context.Context, id string) (bool, error) { return fn(ctx, id) }
 func (laterFunc) Rows(context.Context, string, string, time.Time, int) ([]modapi.BriefBoardRow, int) {
 	return nil, 0
+}
+
+// echoPrompts echoes what a setting's line asks the host's catalog for: the language, the key and the arguments in
+// key order (the words themselves: assistant/settings's TestModuleSettingCardLinesInTheOwnersLanguage).
+type echoPrompts struct{ modapi.PromptPort }
+
+func (echoPrompts) Translate(lang, key string, args map[string]any) string {
+	var parts []string
+	for _, k := range slices.Sorted(maps.Keys(args)) {
+		parts = append(parts, k+"="+fmt.Sprint(args[k]))
+	}
+	if len(parts) == 0 {
+		return lang + ":" + key
+	}
+	return lang + ":" + key + "{" + strings.Join(parts, ",") + "}"
+}
+
+func TestFollowingMidnightDST(t *testing.T) {
+	ptr := func(ts time.Time) *time.Time { return &ts }
+	for _, tc := range []struct {
+		zone          string
+		prevDayStart  time.Time
+		dstDayStart   time.Time
+		afterDSTStart time.Time
+	}{
+		{
+			zone:          "America/Havana",
+			prevDayStart:  time.Date(2026, 3, 7, 5, 0, 0, 0, time.UTC), // 2026-03-07 00:00 -05:00
+			dstDayStart:   time.Date(2026, 3, 8, 5, 0, 0, 0, time.UTC), // 2026-03-08 01:00 -04:00
+			afterDSTStart: time.Date(2026, 3, 9, 4, 0, 0, 0, time.UTC), // 2026-03-09 00:00 -04:00
+		},
+		{
+			zone:          "America/Santiago",
+			prevDayStart:  time.Date(2026, 9, 5, 4, 0, 0, 0, time.UTC), // 2026-09-05 00:00 -04:00
+			dstDayStart:   time.Date(2026, 9, 6, 4, 0, 0, 0, time.UTC), // 2026-09-06 01:00 -03:00
+			afterDSTStart: time.Date(2026, 9, 7, 3, 0, 0, 0, time.UTC), // 2026-09-07 00:00 -03:00
+		},
+	} {
+		t.Run(tc.zone, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.zone)
+			if err != nil {
+				t.Skipf("timezone %s unavailable: %v", tc.zone, err)
+			}
+			signals := []modapi.BriefInboxSignal{
+				{ID: "before-prev", Open: true, Title: "before-prev", Now: inboxNowWaiting, CheckAt: ptr(tc.prevDayStart.Add(-time.Nanosecond))},
+				{ID: "prev-start", Open: true, Title: "prev-start", Now: inboxNowWaiting, CheckAt: ptr(tc.prevDayStart)},
+				{ID: "prev-noon", Open: true, Title: "prev-noon", Now: inboxNowWaiting, CheckAt: ptr(tc.prevDayStart.Add(12 * time.Hour))},
+				{ID: "prev-end", Open: true, Title: "prev-end", Now: inboxNowWaiting, CheckAt: ptr(tc.dstDayStart.Add(-time.Nanosecond))},
+				{ID: "dst-start", Open: true, Title: "dst-start", Now: inboxNowWaiting, CheckAt: ptr(tc.dstDayStart)},
+				{ID: "dst-late", Open: true, Title: "dst-late", Now: inboxNowWaiting, CheckAt: ptr(tc.afterDSTStart.Add(-30 * time.Minute))},
+				{ID: "after-dst", Open: true, Title: "after-dst", Now: inboxNowWaiting, CheckAt: ptr(tc.afterDSTStart)},
+			}
+
+			// Day before midnight spring-forward must include all items on prevDay and exclude dstDayStart.
+			_, dueBefore := Following(signals, tc.prevDayStart.Add(9*time.Hour), loc)
+			var gotBefore []string
+			for _, f := range dueBefore {
+				gotBefore = append(gotBefore, f.Title)
+			}
+			wantBefore := []string{"prev-start", "prev-noon", "prev-end"}
+			if !slices.Equal(gotBefore, wantBefore) {
+				t.Fatalf("day before DST due = %v, want %v", gotBefore, wantBefore)
+			}
+
+			// Midnight spring-forward day itself must include items from dstDayStart until afterDSTStart.
+			_, dueOn := Following(signals, tc.dstDayStart.Add(9*time.Hour), loc)
+			var gotOn []string
+			for _, f := range dueOn {
+				gotOn = append(gotOn, f.Title)
+			}
+			wantOn := []string{"dst-start", "dst-late"}
+			if !slices.Equal(gotOn, wantOn) {
+				t.Fatalf("on DST day due = %v, want %v", gotOn, wantOn)
+			}
+		})
+	}
 }

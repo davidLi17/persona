@@ -3,6 +3,7 @@ package lark
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -150,7 +151,11 @@ func (s core) postInteractionCard(ctx context.Context, ix proto.Interaction) {
 	fallback := ""
 	switch ix.Kind {
 	case proto.IxQuestion:
-		fallback = "❓ " + clip(firstQuestion(ix), 100)
+		if ix.ToolName == sessionReviewTool && strings.TrimSpace(ix.Summary) != "" {
+			fallback = "❓ " + clip(oneLine(ix.Summary), 100)
+		} else {
+			fallback = "❓ " + clip(firstQuestion(ix), 100)
+		}
 	case proto.IxPermission:
 		fallback = "🔐 " + v.Tool
 	case proto.IxPlan:
@@ -462,7 +467,8 @@ func (s core) feishuCardBack(ix proto.Interaction, grace time.Duration) {
 			return
 		}
 		b.KeepCard(ix.ID, &botCard{MessageID: d.card.MessageID, Thread: d.card.Thread, ChatID: d.card.ChatID, Ix: ix, At: b.Now(),
-			NudgedAt: d.card.NudgedAt, SkippedAt: d.card.SkippedAt, Tries: d.card.Tries, TriedAt: d.card.TriedAt})
+			NudgedAt: d.card.NudgedAt, SkippedAt: d.card.SkippedAt, Tries: d.card.Tries, TriedAt: d.card.TriedAt,
+			DeadlineNudge: d.card.DeadlineNudge})
 		back = true
 	})
 	dc.mu.Unlock()

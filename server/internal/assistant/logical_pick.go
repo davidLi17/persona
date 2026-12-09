@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -37,7 +38,7 @@ func (s *Service) logicalPickConversation(ctx context.Context, machine, session 
 	}
 	return c, nil
 }
-func (s *Service) logicalUpdatePick(ctx context.Context, session string, change func(modelPick, bool) (*modelPick, bool)) (bool, error) {
+func (s *Service) logicalUpdatePick(ctx context.Context, session string, change func(models.ModelPick, bool) (*models.ModelPick, bool)) (bool, error) {
 	st, ok := s.store().(logicalPickStore)
 	if !ok {
 		return false, nil
@@ -55,13 +56,19 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 			return false, nil
 		}
 		route := c.Route(a.ID)
-		old := modelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, Runtime: route.Runtime, Channel: route.Channel}
+		old := models.ModelPick{MachineID: c.MachineID, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, Runtime: route.Runtime, Channel: route.Channel}
 		next, changed := change(old, true)
 		if !changed {
 			return true, nil
 		}
 		if next == nil {
-			next = &modelPick{MachineID: c.MachineID, Launcher: a.Launcher}
+			cfg := s.settings(ctx)
+			follows := cfg.Main != "" && session == cfg.Main && cfg.mainRouteMachine() == c.MachineID || s.isLeader(ctx, session) || s.isBackground(ctx, session) || s.isTaskConversation(ctx, c.MachineID, session) || s.startedByTask(session)
+			r := s.models().ResetLogicalPick(ctx, s.conversationModelPurpose(ctx, c.MachineID, session), follows, c.MachineID, a.MachineID, a.Launcher, a.Engine, route.Runtime, route.Channel, func(l string) (string, error) {
+				t, err := s.logicalTarget(ctx, a.MachineID, l)
+				return t.Engine, err
+			})
+			next = &r
 		}
 		if next.MachineID != c.MachineID {
 			return true, db.ErrConversationEpoch
@@ -79,6 +86,7 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 		}
 		s.logicalChanged()
 		s.publish(ctx)
+		s.resumeSetupRelays(ctx, "", session, true)
 		return true, nil
 	}
 	return false, nil

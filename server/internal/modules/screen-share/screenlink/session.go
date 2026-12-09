@@ -688,6 +688,9 @@ func (s *Session) ageLocked(ch *channel) time.Duration {
 // the stream goes on at a new keyframe; RFB is always sent on exactly from off. A use on the route the node already
 // moved ch to off a flow is a move too: the phone dropped what came there meanwhile (unread).
 func (s *Session) moveLocked(ch *channel, t *transport, off uint64) bool {
+	if t == nil || t.dead || s.ended {
+		return false
+	}
 	if !s.ackedLocked(ch, off) {
 		return false
 	}
@@ -722,6 +725,9 @@ func (s *Session) moveLocked(ch *channel, t *transport, off uint64) bool {
 // movePhoneLocked is a move whose offset came from the phone (a TCP or UDP use). Automatic fallback calls moveLocked
 // directly with the node's base instead; that offset is not delivery evidence.
 func (s *Session) movePhoneLocked(ch *channel, t *transport, off uint64) bool {
+	if t == nil || t.dead || s.ended {
+		return false
+	}
 	if !s.ackedLocked(ch, off) {
 		return false
 	}
@@ -764,8 +770,11 @@ func (s *Session) readFrom(t *transport, r *reader) {
 // handle acts on one message from the phone; false closes the transport.
 func (s *Session) handle(t *transport, typ byte, body []byte) bool {
 	s.mu.Lock()
-	pending := t.pending
+	dead, pending := t.dead || s.ended, t.pending
 	s.mu.Unlock()
+	if dead {
+		return false
+	}
 	if pending {
 		return s.attach(t, typ, body)
 	}
@@ -784,6 +793,14 @@ func (s *Session) handle(t *transport, typ byte, body []byte) bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if ch := s.chans[id]; ch != nil && !ch.finished {
+			if off > ch.base+uint64(len(ch.buf)) {
+				return false
+			}
+			// Ignore stale TCP acknowledgements while a UDP flow carries the channel: a mid-message TCP ack can race
+			// behind udpUse's rewind to a message boundary and move ch.base past marks[0].off.
+			if ch.active != nil && ch.active.flow != nil {
+				return true
+			}
 			return s.phoneAckedLocked(ch, off)
 		}
 		return true
@@ -820,6 +837,10 @@ func (s *Session) handle(t *transport, typ byte, body []byte) bool {
 		}
 		var resumed []byte
 		s.mu.Lock()
+		if t.dead || s.ended {
+			s.mu.Unlock()
+			return false
+		}
 		for id, off := range want {
 			ch := s.chans[id]
 			if ch == nil || ch.finished {
@@ -910,8 +931,10 @@ func (s *Session) receive(t *transport, id byte, off uint64, data []byte) bool {
 	closeAt := ch.closeAt
 	ch.umu.Unlock()
 	s.mu.Lock()
-	t.acks[id] = recv
-	s.cond.Broadcast()
+	if !t.dead && !s.ended {
+		t.acks[id] = recv
+		s.cond.Broadcast()
+	}
 	s.mu.Unlock()
 	if closeAt != nil && recv >= *closeAt {
 		s.finish(ch)
@@ -953,8 +976,10 @@ func (s *Session) dropQueuedCloseLocked(id byte, off uint64) {
 
 func (s *Session) queue(t *transport, msg []byte) {
 	s.mu.Lock()
-	t.ctl = append(t.ctl, msg)
-	s.cond.Broadcast()
+	if !t.dead && !s.ended {
+		t.ctl = append(t.ctl, msg)
+		s.cond.Broadcast()
+	}
 	s.mu.Unlock()
 }
 

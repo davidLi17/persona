@@ -54,10 +54,12 @@ type Service struct {
 	// googleClientID is the iOS OAuth client used for "Sign in with Google" (hub.json google.client_id).
 	googleClientID string
 	// Outlook sign-in (microsoft.go): hub.json's default client ID and redirect, and the one the user entered
-	// (loaded from the settings once).
+	// (loaded from the settings once). msClientMu serializes setting writes and cache updates.
+	msClientMu                    accountCommitMutex
 	msDefaultClientID, msRedirect string
 	msClientID                    string
 	msClientLoaded                bool
+	msClientGen                   uint64
 	usedStates                    map[string]time.Time    // OAuth states already finished, against replays
 	googleProxy                   *url.URL                // hub.json google.proxy for Gmail traffic (proxy.go), nil = direct
 	googleHTTP                    *http.Client            // talks to Google's OAuth and Gmail API endpoints
@@ -170,16 +172,25 @@ func (s *Service) connMaxAge() time.Duration {
 	return defaultMaxConnAge
 }
 
-// sweepOnce closes every cached connection that has been idle past idleTimeout or alive past maxConnAge.
+// sweepOnce closes every idle cached connection that has been unused past idleTimeout or alive past maxConnAge.
+// Connections whose account currently holds its IMAP lock are skipped so in-flight commands are not interrupted.
 func (s *Service) sweepOnce() {
 	now := s.now()
 	maxAge := s.connMaxAge()
 	s.mu.Lock()
 	var stale []*conn
 	for id, c := range s.conns {
-		if now.Sub(c.lastUsed) > idleTimeout || (!c.createdAt.IsZero() && now.Sub(c.createdAt) >= maxAge) {
-			stale = append(stale, c)
-			delete(s.conns, id)
+		if now.Sub(c.lastUsed) <= idleTimeout && !c.aged(now, maxAge) {
+			continue
+		}
+		l := s.opMu[id]
+		if l != nil && !l.tryAcquire() {
+			continue
+		}
+		stale = append(stale, c)
+		delete(s.conns, id)
+		if l != nil {
+			l.release()
 		}
 	}
 	s.mu.Unlock()

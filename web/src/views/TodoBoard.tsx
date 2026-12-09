@@ -10,10 +10,10 @@ import { waitsOnOwner, type OwnerNeed, type Triage, type TriageSection } from ".
 import type { TodoBoardProjection, TodoChildSummary } from "../lib/todo-board-wire";
 import { todoLook, waitOf } from "../lib/todo-wait-reason";
 import { mostUrgentAgent, openAsk, responsibleOf, taskNow, todoStatus, TODO_TONE_CLASS, type SessionLookup, type Todo } from "../lib/todos";
-import { boardRowStatus } from "../features/todos/board-row-status";
-import { pref, setPref, useTodoPreference } from "../features/todos/preferences";
+import { boardRowStatus } from "../features/tasks/board-row-status";
+import { pref, setPref, useTodoPreference } from "../features/tasks/todo-preferences";
 import { boardProjectLabel, boardProjectMembers } from "../features/todos/project-groups";
-import { formatRowRepoGate, formatRowRepoGateTitle, repoGatePRLook, repoGateTone, shouldShowRowRepoGate, type RepoGateTone } from "../features/todos/repo-gate";
+import { formatRowRepoGate, formatRowRepoGateTitle, repoGatePRLook, repoGateTone, shouldShowRowRepoGate, type RepoGateTone } from "../features/tasks/repo-gate";
 import { cx } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { fieldClass, Tag } from "./assistant/parts";
@@ -125,7 +125,7 @@ function latestProgress(todo: Todo, lookup: SessionLookup): Progress | undefined
   // #12712: with no linked-Agent report, an external responsible party's notes are its progress note.
   const external = responsibleOf(todo);
   const externalAt = timestamp(todo.updated_at);
-  const externalNote = firstNoteLine(todo.notes ?? "");
+  const externalNote = firstNoteLine(todo.notes_preview ?? todo.notes ?? "");
   if (external && !linkedProgress && !(reportAt && report) && externalAt && externalNote) candidates.push({ at: externalAt, text: externalNote });
   return candidates.reduce<Progress | undefined>((latest, candidate) => !latest || Date.parse(candidate.at) > Date.parse(latest.at) ? candidate : latest, undefined);
 }

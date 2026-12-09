@@ -20,6 +20,7 @@ struct ShellHome: View {
     @Binding var mode: String
     @Binding var effort: String
     var openInbox: (InboxItem) -> Void
+    var onTokenUsage: (() -> Void)? = nil
     var resend: () -> Void = {}
     var delete: () -> Void = {}
     var send: (String, [ImagePayload]) -> Void
@@ -53,7 +54,7 @@ struct ShellHome: View {
             } else {
                 VStack(alignment: .leading, spacing: Theme.Space.xl) {
                     // Its errors stay over the composer, where the send was.
-                    AssistantWelcome(send: send, openHelp: { route = .help($0, machine: nil) }, cardRows: 2)
+                    AssistantWelcome(send: send, openHelp: { route = .help($0, machine: nil) }, onTokenUsage: onTokenUsage, cardRows: 2)
                 }
                 .padding(.horizontal, Theme.Space.l)
                 .frame(maxWidth: ChatView.readableWidth)
@@ -76,6 +77,7 @@ struct ShellHome: View {
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.error = $0 }
                     }
                     VStack(spacing: Theme.Space.m) {
+                        TabBarNotice() // where the navigation went, the first time the places are along the foot (#24480)
                         PushHealthNotice(group: model.hub?.group ?? "")
                         ReadinessHomeCard(route: $route)
                     }
@@ -519,6 +521,10 @@ struct ShellDestinations: ViewModifier {
                         TodoDetailView(todoID: r.id, openDetail: { (route: TodoDetailRoute) in path.append(route) })
                             .modifier(InboxDestinationEnvironment(chat: chat, openFeishu: openFeishu))
                     }
+                    .navigationDestination(for: MachineListRoute.self) { r in
+                        MachinesView(initialSection: r.section)
+                            .modifier(InboxDestinationEnvironment(chat: chat, openFeishu: openFeishu))
+                    }
                     .navigationDestination(for: MachineDetailRoute.self) { r in
                         MachineDetailView(ref: r.ref)
                             .modifier(InboxDestinationEnvironment(chat: chat, openFeishu: openFeishu))
@@ -529,6 +535,10 @@ struct ShellDestinations: ViewModifier {
                     }
                     .navigationDestination(for: TerminalsRoute.self) { r in
                         TerminalsView(only: r.machine)
+                            .modifier(InboxDestinationEnvironment(chat: chat, openFeishu: openFeishu))
+                    }
+                    .navigationDestination(for: HomeTerminalRoute.self) { r in
+                        HomeTerminalView(initialMachine: r.machine, initialTerminal: r.terminal)
                             .modifier(InboxDestinationEnvironment(chat: chat, openFeishu: openFeishu))
                     }
                     .navigationDestination(for: SessionKey.self) { key in
@@ -554,6 +564,7 @@ struct ShellDestinations: ViewModifier {
     /// A place's page: pushed here, or drawn as the Sidebar layout's root (#8359, `AssistantView.sidebarRootPage`).
     @ViewBuilder static func place(_ route: ShellRoute, path: Binding<NavigationPath>, accounts: InboxAccountState) -> some View {
         switch route {
+        case .overview: OverviewView(onNavigate: { OverviewNavigation.perform($0, path: path) })
         case .inbox: InboxPage(path: path, accountState: accounts, embedded: true)
         case .todos:
             #if os(iOS)
@@ -562,13 +573,14 @@ struct ShellDestinations: ViewModifier {
             TodosView(openDetail: { (route: TodoDetailRoute) in path.wrappedValue.append(route) })
             #endif
         case .machines: MachinesView()
+        case .health: HealthPlacePage()
+        case .terminal: HomeTerminalView()
         case .extensionPage(let r): ExtensionNavPage(route: r)
         case .profile: AssistantProfileView()
         case .routines: AssistantRoutinesView()
         case .knowledge: KnowledgeView()
         #if os(iOS)
         case .starred: StarredMessagesPage()
-        case .notifications: AssistantNotificationsPage()
         #endif
         case .recordings:
             #if os(iOS) || os(visionOS)
@@ -576,6 +588,7 @@ struct ShellDestinations: ViewModifier {
             #else
             KnowledgeView() // the Mac records nothing: its Knowledge lists the hub's recordings
             #endif
+        case .publishedPages: PublishedPagesView()
         }
     }
 }

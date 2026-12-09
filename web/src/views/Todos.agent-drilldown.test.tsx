@@ -31,7 +31,7 @@ vi.mock("../lib/api", async (orig) => ({
 const { getState } = await import("../lib/store");
 const { handoffFrom } = await import("../lib/handoff");
 const { TodosView } = await import("./Todos");
-const { HandoverDialog } = await import("../features/todos/dialogs/lazy-dialogs");
+const { HandoverDialog } = await import("../features/tasks/lazy-task-dialog");
 await HandoverDialog.preload();
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -59,7 +59,11 @@ const before = { ...getState() };
 beforeEach(() => {
   api.mockReset();
   // the hub still lists the to-do after the hand-off (refreshTodos), so the page stays on it
-  api.mockImplementation(async (path: string) => (path.endsWith("/launchers") ? { launchers: [] } : path === "/todos" ? { todos: getState().todos } : {}));
+  api.mockImplementation(async (path: string) => {
+    if (path.endsWith("/launchers")) return { launchers: [] };
+    const { todos } = getState();
+    return path === "/todos" ? { todos } : { todo: todos.find((row) => path === `/todos/${row.id}`) };
+  });
   seed({
     todos: [todo],
     todosLoaded: true,

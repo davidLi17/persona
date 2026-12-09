@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Hub todo_view projection in the To-dos status list (#10226, #14583, features/todos/model): preferred by default
+// Hub todo_view projection in the To-dos status list (#10226, #14583, features/tasks/todo-view-legacy.ts): preferred by default
 // whenever the hub lists `todo_view` (independent of Developing Persona), with `persona.todos.viewDraw=0` as explicit
 // browser rollback and row-level fallback when a row lacks a readable view.
 import { act } from "react";
@@ -32,7 +32,7 @@ vi.mock("../lib/api", async (orig) => ({
 const { getState, putTodo, reset } = await import("../lib/store");
 const { TodosView } = await import("./Todos");
 const { DEV_MODE_KEY } = await import("../lib/dev-probe");
-const { VIEW_DRAW_KEY } = await import("../features/todos/model/view-gates");
+const { VIEW_DRAW_KEY } = await import("../features/tasks/todo-view-gates");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const NOW = Date.parse("2026-11-16T12:00:00.000Z");
@@ -93,11 +93,12 @@ const placed = () =>
 const view = (section: string, reason: string, phase: string, more: Partial<TodoSummary> = {}): TodoSummary => ({ phase, section, reason, rank: 0, ...more }) as TodoSummary;
 const task = (id: string, fields: Partial<Todo> = {}): Todo => ({ id, title: `Errand ${id}`, created_at: iso(5 * HOUR), updated_at: iso(4 * HOUR), ...fields });
 
-// Today's triage files all three in Other open; the hub's view puts the first two elsewhere.
+// Today's triage files all three in Other open; the hub's view puts the first two elsewhere. (Today's status reads an
+// agentless row's Working view as working, but not one still starting, #23160: the second row is starting.)
 const plain = [task("todo_ask"), task("todo_run"), task("todo_old")];
 const withViews = [
   { ...plain[0], view: view("needs_you", "owner_decides", "needs_you") },
-  { ...plain[1], view: view("working", "agent_running", "working") },
+  { ...plain[1], view: view("working", "starting", "working") },
   plain[2], // an older manager's row: no view
 ];
 
@@ -158,7 +159,7 @@ describe("To-dos sections from the hub's view", () => {
     });
   }
 
-  it("applies due filter before placement and narrows display on search without shrinking filtered header counts", async () => {
+  it("applies due filter before placement and narrows the displayed sections on search", async () => {
     const dueToday = "2026-11-16";
     const list = [
       task("todo_alpha", { title: "Alpha release", due_date: dueToday, view: view("needs_you", "owner_decides", "needs_you", { rank: 0 }) }),
@@ -169,11 +170,8 @@ describe("To-dos sections from the hub's view", () => {
     await render(list);
     expect(sections()?.dataset.todoSource).toBe("view");
     expect(placed()).toEqual({ waiting: ["todo_alpha"], working: ["todo_beta"] });
-    const headerCount = () => host.querySelector<HTMLElement>('[data-testid="todos-open-count"]')?.textContent ?? host.querySelector("header")?.textContent ?? "";
-    const beforeSearch = headerCount();
-    expect(beforeSearch).toContain("2");
+    expect(host.querySelector("[data-testid=todos-summary]")).toBeNull();
 
-    // Search narrows displayed rows to Alpha, while filtered header counts still reflect both filtered items.
     const input = host.querySelector<HTMLInputElement>('input[type="search"], input[placeholder]');
     if (input) {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -183,7 +181,6 @@ describe("To-dos sections from the hub's view", () => {
       });
       await flush();
       expect(placed()).toEqual({ waiting: ["todo_alpha"] });
-      expect(headerCount()).toBe(beforeSearch);
     }
   });
 

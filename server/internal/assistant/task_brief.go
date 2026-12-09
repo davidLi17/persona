@@ -1061,6 +1061,7 @@ func (s *Service) linkTaskBrief(ctx context.Context, id, todoID, continues, reas
 	b.mu.Lock()
 	if _, linked := b.links[todoID]; !linked {
 		b.links[todoID] = l
+		s.trevision.changed()
 	}
 	b.mu.Unlock()
 	return nil
@@ -1101,7 +1102,10 @@ func (s *Service) unlinkTaskBrief(ctx context.Context, todoID, eventID string) e
 		}
 	}
 	b.mu.Lock()
-	delete(b.links, todoID)
+	if _, linked := b.links[todoID]; linked {
+		delete(b.links, todoID)
+		s.trevision.changed()
+	}
 	b.mu.Unlock()
 	return nil
 }
@@ -1150,6 +1154,7 @@ func (s *Service) changeBriefLocked(ctx context.Context, id string, change func(
 	if err != nil {
 		tb.st = before
 		tb.revision++
+		s.trevision.changed()
 	}
 	if tb.pending == 0 && b.cond != nil {
 		b.cond.Broadcast()
@@ -1196,6 +1201,18 @@ func (s *Service) backfillBriefs(ctx context.Context, tasks []Todo) {
 		}
 		n++
 	}
+}
+
+// briefExternalSupervision opens a message sent in the owner's name by an outside supervisor, not typed by the owner.
+// TEMPORARY: matching this text prefix is a stopgap. The lasting fix (to-do todo_f9448c3be5103da6) is for the outside
+// supervisor to send a structured Source{Kind:"supervision"} with the message, and ownerAsked to read that instead.
+const briefExternalSupervision = "<外部督办>" // i18n-ignore: the literal prefix of that message
+
+// ownerAsked: the owner themselves started this work. Their message is the request and it is not an outside
+// supervisor's relay.
+func ownerAsked(b TaskBrief) bool {
+	return b.StartedBy == briefByOwner && b.Request != nil &&
+		!strings.HasPrefix(strings.TrimSpace(b.Request.Text), briefExternalSupervision)
 }
 
 // ---- who asked ----
@@ -1284,6 +1301,11 @@ func (s *Service) callerOrigin(ctx context.Context, conversation string) briefRe
 	c, ok := ctx.Value(toolCallerKey{}).(toolCaller)
 	if !ok || c.conversation != conversation {
 		return briefRecord{StartedBy: briefByHub, Conversation: conversation}
+	}
+	if aside, ok := ctx.Value(asideCallerKey{}).(asideCallerRef); ok && aside.source == conversation {
+		rec := s.briefOrigin(ctx, c.machine, aside.session)
+		rec.Conversation = conversation
+		return rec
 	}
 	return s.briefOrigin(ctx, c.machine, conversation)
 }

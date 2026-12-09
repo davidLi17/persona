@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -561,7 +562,7 @@ func TestAutomaticReversibleSettingFailsClosedWithoutHistory(t *testing.T) {
 
 func TestAutomaticReversibleSettingHistoryRecordsSaveFailure(t *testing.T) {
 	s, st := newReversibleSettingService(t, true)
-	st.setFailPut(errors.New("disk full"))
+	st.FailPuts(errors.New("disk full"))
 	r := callReversibleSetting(context.Background(), s, "assistant.recent_task_chats", `true`)
 	if !r.IsError || !strings.Contains(reversibleResultText(r), "disk full") {
 		t.Fatalf("settings failure result = %+v %q", r, reversibleResultText(r))
@@ -663,6 +664,7 @@ func TestSensitiveSettingsStillRequireApprovalWhenSwitchOn(t *testing.T) {
 		{key: "assistant.idle_auto_compact", value: `false`},
 		{key: "assistant.idle_auto_compact_minutes", value: `31`},
 		{key: "assistant.idle_auto_compact_tokens", value: `300001`},
+		{key: "assistant.main_auto_compact_turn_end", value: `true`},
 		{key: "assistant.idle_release_minutes", value: `21`},
 		{key: "assistant.readonly_mode", value: `"prompt"`},
 		{key: "assistant.task_workspace_preference", value: `"prefer-new"`},
@@ -689,6 +691,7 @@ func TestSensitiveSettingsStillRequireApprovalWhenSwitchOn(t *testing.T) {
 		{key: "assistant.auto_supervision_messages", value: `false`},
 		{key: "assistant.main_supervises_own_tasks", value: `false`},
 		{key: "assistant.supervision_batch_minutes", value: `45`},
+		{key: "assistant.question_timeout_minutes", value: `30`},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			s, _ := newReversibleSettingService(t, true)
@@ -718,7 +721,7 @@ func TestSpecialSensitiveSettingsStillRequireApprovalWhenSwitchOn(t *testing.T) 
 		f.hello.Assistant.AutoApproveReversibleSettings = true
 		f.launcherList = []proto.Launcher{{Name: "claude"}, {Name: "fast", Model: "m-fast"}}
 		s := newTestService(t, f)
-		putTierProfiles(t, s, "economy", map[string]ModelTier{"standard": {Launcher: "claude"}}, nil)
+		putTierProfiles(t, s, "economy", map[string]models.ModelTier{"standard": {Launcher: "claude"}}, nil)
 		requireReversibleApproval(t, s, "model_profiles.tiers", `{"tier":"review","launcher":"claude"}`, false)
 	})
 	t.Run("assistant.admission", func(t *testing.T) {

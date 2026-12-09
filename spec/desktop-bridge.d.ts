@@ -132,6 +132,107 @@ export type DesktopMeetingTranscriptionEvent =
   | { readonly type: "error"; readonly code: DesktopMeetingTranscriptionErrorCode; readonly message?: string }
   | { readonly type: "ended" };
 
+/** Display modes supported by the detached Tier 1 WebContentsView host. */
+export type DesktopHtmlSandboxDisplayMode = "side_panel" | "fullscreen";
+
+/** Bounds of a detached Tier 1 HTML sandbox view in CSS pixels relative to the hub window's content area. */
+export interface DesktopHtmlSandboxBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Input to open a detached Tier 1 HTML card inside the non-persistent memory partition. */
+export interface DesktopHtmlSandboxOpenOptions {
+  /** Caller-chosen unique identifier for this detached view. */
+  readonly id: string;
+  readonly displayMode: DesktopHtmlSandboxDisplayMode;
+  /** Self-contained HTML document rendered in the isolated partition. */
+  readonly html: string;
+  /** Per-instance nonce echoed on every bridge and lifecycle event from this view. */
+  readonly nonce: string;
+  readonly bounds: DesktopHtmlSandboxBounds;
+  readonly dark?: boolean;
+}
+
+/** Incremental update for an already open detached Tier 1 HTML view. */
+export interface DesktopHtmlSandboxUpdateOptions {
+  readonly id: string;
+  readonly html?: string;
+  readonly bounds?: DesktopHtmlSandboxBounds;
+  readonly displayMode?: DesktopHtmlSandboxDisplayMode;
+  readonly dark?: boolean;
+  readonly visible?: boolean;
+}
+
+export interface DesktopHtmlSandboxResult {
+  readonly ok: boolean;
+  readonly error?: string;
+}
+
+/** Bridge and lifecycle events emitted by a detached Tier 1 HTML view back to the hub renderer. */
+export type DesktopHtmlSandboxEvent =
+  | { readonly id: string; readonly nonce: string; readonly kind: "reply"; readonly text: string }
+  | { readonly id: string; readonly nonce: string; readonly kind: "open"; readonly url: string }
+  | { readonly id: string; readonly nonce: string; readonly kind: "resize"; readonly height: number }
+  | { readonly id: string; readonly nonce: string; readonly kind: "crashed"; readonly reason: string }
+  | { readonly id: string; readonly nonce: string; readonly kind: "closed" };
+
+/** Verification status of the Electron Tier 1 native HTML sandbox (ADR-2). */
+export interface DesktopHtmlSandboxStatus {
+  readonly mode: "electron-webrequest";
+  readonly verified: boolean;
+  /** Prefix for inline sandboxed iframe `name` attributes (complementing `about:srcdoc` detection). */
+  readonly frameMarker: string;
+  /** Non-persistent memory-only partition isolated from the hub's persistent session. */
+  readonly partition: "persona-assistant-html";
+}
+
+/** Electron Tier 1 native HTML sandbox capability and detached `side_panel` / `fullscreen` view lifecycle. */
+export interface DesktopHtmlSandbox extends DesktopHtmlSandboxStatus {
+  openDetached(options: DesktopHtmlSandboxOpenOptions): Promise<DesktopHtmlSandboxResult>;
+  updateDetached(options: DesktopHtmlSandboxUpdateOptions): Promise<DesktopHtmlSandboxResult>;
+  closeDetached(id?: string): Promise<void>;
+  onEvent(callback: (event: DesktopHtmlSandboxEvent) => void): () => void;
+}
+
+export interface DesktopTerminalLocalTarget {
+  /** The canonical ID of the machine running the terminal. */
+  machineId: string;
+  /** The exact Hub subscription ID, including the `pane:` prefix for a standalone pane. */
+  sessionId: string;
+  /** When supplied for a standalone pane, this must match the address after the `pane:` prefix. */
+  paneAddress?: string;
+}
+
+/** Output for the handle's session. Data is standard base64 of the VT bytes. */
+export interface DesktopTerminalLocalFrame {
+  epoch: string;
+  seq: number;
+  full: boolean;
+  cols: number;
+  rows: number;
+  data: string;
+}
+
+export interface DesktopTerminalLocal {
+  /** Reserves a Node socket. Use the nonce and machine ID for the existing Hub terminal authorization. */
+  prepare(target: DesktopTerminalLocalTarget): Promise<
+    | { ok: true; handle: string; nonce: string; machineId: string }
+    | { ok: false; reason: "not_local" | "unavailable" | "unsupported" | "denied" | "timeout" }
+  >;
+  /** The Hub's unpadded base64url SHA-256 commitment for this reservation. */
+  confirm(handle: string, commitment: string): Promise<
+    | { ok: true }
+    | { ok: false; reason: "mismatch" | "denied" | "closed" | "timeout" | "invalid_handle" }
+  >;
+  /** Waits for a bounded batch. A second outstanding read is refused without consuming the first read. */
+  read(handle: string): Promise<{ frames: DesktopTerminalLocalFrame[]; closed?: boolean; reason?: string }>;
+  /** Releases a handle. Repeated calls have no effect. */
+  close(handle: string): Promise<void>;
+}
+
 export interface DesktopBridge {
   dictationSupported?(): boolean;
   startDictation?(options?: { readonly lang?: string }): Promise<{ readonly ok: boolean; readonly error?: DesktopDictationErrorCode }>;
@@ -148,6 +249,8 @@ export interface DesktopBridge {
   readonly version: 1;
   readonly platform: string;
   readonly deviceName: string;
+  /** Triggered from the macOS View menu to locate the active conversation in the sidebar. Absent in older shells. */
+  onLocateInSidebar?(callback: () => void): () => void;
   notificationPermission(): string;
   setBadge(count: number): void;
   /** false keeps the existing browser notification fallback. */
@@ -193,4 +296,12 @@ export interface DesktopBridge {
   stopRing?(id: string): void;
   /** What the person did with a ringing call's notification, for the page to answer or decline as its own buttons do. */
   onRingAction?(callback: (id: string, action: DesktopRingAction) => void): () => void;
+  /**
+   * Electron Tier 1 native HTML sandbox (ADR-2): exposed only when main-process `will-frame-navigate` and
+   * `webRequest.onBeforeRequest` guards are installed and verified. When absent (or `verified !== true`), the web
+   * renderer falls back automatically to Lane 2A.
+   */
+  readonly htmlSandbox?: DesktopHtmlSandbox;
+  /** Read-only terminal output for a local Node. Available on macOS shells that support the bridge. */
+  readonly terminalLocal?: DesktopTerminalLocal;
 }

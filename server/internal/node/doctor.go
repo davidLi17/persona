@@ -15,19 +15,20 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeclient"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // `personad node doctor` looks at what a node on this machine needs for the sessions Persona starts to reach the
-// phone: the sockets hooks and MCP dial, the files claude loads (compared with what this binary would write now, the
-// same bytes the node writes at startup) and the programs those files run. --fix writes Persona's
-// own generated files again (writeGeneratedConfig, the startup path) and, on a Mac and outside the node, the resident
-// node's LaunchAgent's ProcessType (launchagent.go), disables legacy standalone Antigravity agents, and installs,
-// updates or enables Persona's Claude plugin.
+// phone: the sockets hooks and MCP dial, the files claude loads (compared with what this binary would generate)
+// and the programs those files run. --fix repairs Persona's own generated files and, on a Mac and outside the
+// node, the resident node's LaunchAgent's ProcessType (launchagent.go), disables legacy standalone Antigravity
+// agents, and installs, updates or enables Persona's Claude plugin.
 // The path-access check (preflight.go) reads what a claude start reads, in a child it kills when a read
 // hangs. Background: a redeploy once deleted node.sock and every hook and MCP call fell back to the terminal without a
 // word (docs/lessons/server.md).
@@ -109,6 +110,9 @@ type DoctorOptions struct {
 	CodexHooksFix func(context.Context) (bool, error)
 	// ClaudePlugin returns the check, whether to include it, and whether --fix repaired it; nil omits it.
 	ClaudePlugin func(context.Context, i18n.Lang, bool) (DoctorCheck, bool, bool)
+	// MCPContracts is the in-node doctor's snapshot of whether the hub announced persona_contracts_v1.
+	// Standalone doctor leaves it nil, accepting either generated mcp.json and using dual registration for repairs.
+	MCPContracts *bool
 	// Fix repairs the Claude plugin and stale or missing generated files, and (outside the node) disables legacy
 	// Antigravity agents and writes ProcessType=Interactive into the LaunchAgent and loads it again.
 	Fix bool
@@ -122,18 +126,22 @@ func DefaultDoctorOptions() (DoctorOptions, error) {
 	}
 	dir := identity.DataDir(home)
 	// The node's own spelling of this program (selfprogram.go): the generated files name it, and another one would
-	// read as stale here and --fix would write them back the other way.
+	// read as stale here and --fix would write them back the other way. On split-binary installs where persona-node
+	// serves the node while the user invokes `personad node doctor`, resolve the active node program so doctor checks
+	// and fixes against persona-node rather than fighting it.
 	_, bin, err := selfProgram(home, dir)
 	if err != nil {
 		return DoctorOptions{}, err
 	}
+	nodeSock := nodeclient.SocketPath()
+	bin = nodeProgramForDir(context.Background(), nodeSock, home, dir, bin)
 	opts := DoctorOptions{
 		Dir: dir, Bin: bin,
-		NodeSock: nodeclient.SocketPath(), RuntimeSock: RuntimeSocketPath(), HerdrSock: herdr.SocketPath(),
+		NodeSock: nodeSock, RuntimeSock: RuntimeSocketPath(), HerdrSock: herdr.SocketPath(),
 		ClaudeConfigDir: claudeDirOf(home), ClaudeVersion: claudeVersion, ClaudeProbe: claudeProbe,
 		Orca:          doctorOrca,
-		SessionRoutes: sessionRoutesCheckFromNode(nodeclient.SocketPath()),
-		CodexHooks:    codexHooksCheckFromNode(nodeclient.SocketPath(), home),
+		SessionRoutes: sessionRoutesCheckFromNode(nodeSock),
+		CodexHooks:    codexHooksCheckFromNode(nodeSock, home),
 		CodexHooksFix: codexHooksFixFor(home, dir, bin),
 		ClaudePlugin:  doctorClaudePlugin,
 	}
@@ -148,6 +156,103 @@ func DefaultDoctorOptions() (DoctorOptions, error) {
 		opts.Preflight = preflightFromNode(opts.NodeSock, home, opts.ClaudeConfigDir)
 	}
 	return opts, nil
+}
+
+type nodeSockPing struct {
+	OK      bool   `json:"ok"`
+	Program string `json:"program"`
+	Bin     string `json:"bin"`
+}
+
+func pingNodeSocket(ctx context.Context, nodeSock string) (nodeSockPing, bool) {
+	if nodeSock == "" {
+		return nodeSockPing{}, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, doctorDialTimeout)
+	defer cancel()
+	line, err := nodeclient.DialAt(ctx, nodeSock, sockRequest{Kind: "ping"})
+	if err != nil {
+		return nodeSockPing{}, false
+	}
+	var pong nodeSockPing
+	if json.Unmarshal(line, &pong) != nil || !pong.OK {
+		return nodeSockPing{}, false
+	}
+	return pong, true
+}
+
+func splitProgramsDisabled() bool {
+	return strings.TrimSpace(identity.Getenv("PERSONA_SPLIT_PROGRAMS")) == "0"
+}
+
+func execName(program string) string {
+	if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(program), ".exe") {
+		return program + ".exe"
+	}
+	return program
+}
+
+func isExecutableFileInfo(st os.FileInfo) bool {
+	return st != nil && st.Mode().IsRegular() && (runtime.GOOS == "windows" || st.Mode().Perm()&0o111 != 0)
+}
+
+func isRunnableRegularFile(path string) bool {
+	if path == "" {
+		return false
+	}
+	st, err := os.Stat(path)
+	return err == nil && isExecutableFileInfo(st)
+}
+
+func isDaemonProgram(bin string) bool {
+	if bin == "" {
+		return false
+	}
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(bin)), ".exe")
+	return name == nodeproto.ProgramPersonad || name == compat.DaemonBinary
+}
+
+func siblingNodeProgram(home, dir, selfBin, program string) string {
+	name := execName(program)
+	var candidates []string
+	if dir != "" {
+		candidates = append(candidates, filepath.Join(dir, "bin", name))
+	}
+	if selfBin != "" {
+		candidates = append(candidates, filepath.Join(filepath.Dir(selfBin), name))
+	}
+	for _, candidate := range candidates {
+		if isRunnableRegularFile(candidate) {
+			return agentProgram(candidate, home, dir)
+		}
+	}
+	return ""
+}
+
+// nodeProgramForDir resolves the executable path that owns the node's generated config on this machine.
+// On split-binary installs where `persona-node` serves node.sock while the user runs `personad node doctor [--fix]`,
+// it resolves to `persona-node` (via ping's reported bin path, or a sibling executable when ping reports
+// program=="persona-node" or when offline with a sibling persona-node beside personad).
+func nodeProgramForDir(ctx context.Context, nodeSock, home, dir, selfBin string) string {
+	if pong, ok := pingNodeSocket(ctx, nodeSock); ok {
+		if pong.Bin != "" && filepath.IsAbs(pong.Bin) && isRunnableRegularFile(pong.Bin) {
+			return pong.Bin
+		}
+		switch pong.Program {
+		case nodeproto.ProgramPersonaNode:
+			if sibling := siblingNodeProgram(home, dir, selfBin, nodeproto.ProgramPersonaNode); sibling != "" {
+				return sibling
+			}
+		case nodeproto.ProgramPersonad:
+			return selfBin
+		}
+	}
+	if !splitProgramsDisabled() && isDaemonProgram(selfBin) {
+		if sibling := siblingNodeProgram(home, dir, selfBin, nodeproto.ProgramPersonaNode); sibling != "" {
+			return sibling
+		}
+	}
+	return selfBin
 }
 
 // withLaunchd configures the resident node and legacy Antigravity LaunchAgent checks on a Mac only.
@@ -197,7 +302,7 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 	fixed := slices.Clone(rep.Fixed)
 	var failed []DoctorCheck
 	var stale []string
-	if fixAgyHooks(opts) {
+	if !opts.InsideNode && fixAgyHooks(opts) {
 		fixed = append(fixed, agyHooksCheck)
 	}
 	for _, c := range rep.Checks {
@@ -214,7 +319,7 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 		}
 	}
 	if len(stale) > 0 {
-		if err := writeGeneratedConfig(opts.Dir, opts.Bin); err != nil {
+		if err := fixGenerated(opts); err != nil {
 			failed = append(failed, DoctorCheck{Name: "fix", Status: DoctorFail,
 				Detail: i18n.T(opts.Lang, "node-doctor.fix_regenerate_failed", i18n.Args{"error": err.Error()}),
 				Hint:   i18n.T(opts.Lang, "node-doctor.fix_regenerate_hint", i18n.Args{"dir": opts.Dir}), Items: []string{}})

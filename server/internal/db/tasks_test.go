@@ -70,6 +70,32 @@ func TestFeedMarkSent(t *testing.T) {
 	}
 }
 
+func TestTodayFeedSelectsLocalDateAndConversationOrder(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	at := time.Date(2026, 11, 9, 22, 0, 0, 0, time.UTC) // Nov 10 in the original time zone
+	for _, f := range []FeedRow{
+		{ID: "first", Conversation: "old", Kind: "today", Ref: "2026-11-10", At: at},
+		{ID: "second", Conversation: "middle", Kind: "today", Ref: "2026-11-10", At: at.Add(time.Hour)},
+		{ID: "unrelated", Conversation: "side", Kind: "today", Ref: "2026-11-10", At: at},
+		{ID: "deleted", Conversation: "deleted", Kind: "today", Ref: "2026-11-10", At: at},
+		{ID: "different-kind", Conversation: "main", Kind: "notice", Ref: "2026-11-10", At: at},
+	} {
+		if err := d.AppendFeed(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.PutConversationDeletion(ctx, "demo", "deleted", json.RawMessage(`{"session_id":"deleted"}`)); err != nil {
+		t.Fatal(err)
+	}
+	order := []string{"main", "deleted", "middle", "old"}
+	if row, err := d.TodayFeed(ctx, order, "2026-11-10"); err != nil || row == nil || row.ID != "second" {
+		t.Fatalf("same local date: %+v, %v", row, err)
+	}
+	if row, err := d.TodayFeed(ctx, order, "2026-11-11"); err != nil || row != nil {
+		t.Fatalf("next local date: %+v, %v", row, err)
+	}
+}
+
 // MarkFeedSent finds the unsent cards through assistant_feed_unsent rather than scanning the whole feed (#2617).
 // Which index the planner takes is only worth checking on a feed shaped like a real one: on the few rows other tests
 // leave behind, a full scan of the small assistant_feed_sent costs about as little and wins once their leftovers tip
@@ -437,6 +463,63 @@ func TestTaskPlansByID(t *testing.T) {
 	}
 	if rows, err := d.TaskPlansByID(ctx, []string{prefix + "_nope"}); err != nil || len(rows) != 0 {
 		t.Fatalf("unknown ids: %+v, %v", rows, err)
+	}
+}
+
+func TestEditStartedPlanTaskSkipsEqualJSON(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	const id = "plan_edit"
+	at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	original := json.RawMessage(`[{"title":"Check the build","estimate":1},{"title":"Sibling task"}]`)
+	if err := d.CreateTaskPlan(ctx, TaskPlanRow{
+		ID: id, Conversation: "c1", State: "started", Tasks: original, CreatedAt: at, UpdatedAt: at,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := d.TaskPlan(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	xmin := func(t *testing.T) string {
+		t.Helper()
+		var version string
+		if err := d.pool.QueryRow(ctx, `SELECT xmin::text FROM task_plans WHERE id = $1`, id).Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		return version
+	}
+	originalVersion := xmin(t)
+	for _, tc := range []struct {
+		name string
+		edit func(json.RawMessage) (json.RawMessage, error)
+	}{
+		{"identical", func(task json.RawMessage) (json.RawMessage, error) { return task, nil }},
+		{"equivalent", func(json.RawMessage) (json.RawMessage, error) {
+			return json.RawMessage(`{ "estimate": 1.0, "title": "Check the build" }`), nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row, changed, err := d.EditStartedPlanTask(ctx, id, 0, tc.edit)
+			if err != nil || changed || !reflect.DeepEqual(row, before) {
+				t.Fatalf("equal edit = %+v, changed %t, error %v, want %+v with changed false", row, changed, err, before)
+			}
+			if version := xmin(t); version != originalVersion {
+				t.Fatalf("equal edit created row version %s, was %s", version, originalVersion)
+			}
+		})
+	}
+
+	row, changed, err := d.EditStartedPlanTask(ctx, id, 0, func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"title":"Run the tests","estimate":1}`), nil
+	})
+	if err != nil || !changed || row == nil || !row.UpdatedAt.After(before.UpdatedAt) {
+		t.Fatalf("changed edit = %+v, changed %t, error %v", row, changed, err)
+	}
+	if want := `[{"title":"Run the tests","estimate":1},{"title":"Sibling task"}]`; !jsonEqual(t, string(row.Tasks), want) {
+		t.Fatalf("tasks = %s, want %s", row.Tasks, want)
+	}
+	if persisted, err := d.TaskPlan(ctx, id); err != nil || !reflect.DeepEqual(persisted, row) {
+		t.Fatalf("persisted plan = %+v, %v, want %+v", persisted, err, row)
 	}
 }
 

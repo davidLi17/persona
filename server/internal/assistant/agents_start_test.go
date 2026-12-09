@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -6,24 +8,22 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func TestTabSlug(t *testing.T) {
-	cases := map[string]string{
-		"duo-sidebar":                          "duo-sidebar",
-		"  Fix Login\n(because the task…)":     "fix-login",
-		"`inbox_agent`":                        "inbox-agent",
-		"修复 Duo 侧边栏":                           "duo",
-		"--release--notes--":                   "release-notes",
-		"a-very-long-name-that-keeps-going-on": "a-very-long-name-that-ke",
-		"名字":                                   "",
-	}
-	for in, want := range cases {
-		if got := tabSlug(in); got != want {
-			t.Errorf("tabSlug(%q) = %q, want %q", in, got, want)
+func TestLocalTabName(t *testing.T) {
+	for _, tc := range []struct{ prompt, want string }{
+		{"Fix login", "fix-login"}, {"Fix PR #13875", "fix-pr-13875"}, {"修登录", "persona"}, {"[体验测试] 只读列出 ~/persona-test-hub 的文件", "persona"},
+	} {
+		tab := localTabName(tc.prompt)
+		wantDue := tc.want == "persona"
+		c := proto.Session{SessionID: "s1", SpaceKind: "herdr", TabID: "t1", SlotName: tab}
+		if tab != tc.want || unchosenTabName(c) != wantDue || agentNameDue(Settings{}, agentNameRecord{}, c, time.Now(), c.HerdrTabName()) != wantDue {
+			t.Fatalf("localTabName(%q) = %q (want %q), unchosen=%v due=%v", tc.prompt, tab, tc.want, unchosenTabName(c), agentNameDue(Settings{}, agentNameRecord{}, c, time.Now(), c.HerdrTabName()))
 		}
 	}
 }
@@ -46,9 +46,9 @@ func TestDefaultTabName(t *testing.T) {
 
 func TestGoldenTabName(t *testing.T) {
 	f := newFakeHub()
-	f.tabReply = "Fix-Login\n(the task)"
+	f.tabReply = "修复登录页报错\n(说明)"
 	s := newTestService(t, f)
-	if got := s.tabName(context.Background(), "  修一下登录页的报错  "); got != "fix-login" {
+	if got := s.tabName(context.Background(), "  修一下登录页的报错  "); got != "修复登录页报错" {
 		t.Fatalf("%q", got)
 	}
 	if len(f.tabAsked) != 1 {
@@ -91,7 +91,7 @@ func TestAgentStartParams(t *testing.T) {
 	// A configuration that cannot run: Agents on a direct API connection that speaks Responses (a Messages one starts
 	// Claude on its gateway, #2455).
 	s2 := newTestService(t, newFakeHub())
-	if err := s2.putSetting(ctx, launchersManagedKey, []storedLauncher{{ManagedLauncher: proto.ManagedLauncher{Name: "direct", Kind: "api",
+	if err := s2.models().PutSetting(ctx, models.LaunchersManagedKey, []models.StoredLauncher{{ManagedLauncher: proto.ManagedLauncher{Name: "direct", Kind: "api",
 		API: "responses", BaseURL: "https://api.example.com", Model: "m"}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestAgentStartParamsExplicitLauncherDefaultEffort(t *testing.T) {
 func TestAgentStartParamsKeepsPinWhenLauncherDefaultChanges(t *testing.T) {
 	const pin = "gpt-6.2-sol"
 	s, _, _ := modelService(t)
-	launcher := storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx", Agent: "codex", Model: pin}}
+	launcher := models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cx", Agent: "codex", Model: pin}}
 	check := func(params map[string]any, model, explicit any) {
 		t.Helper()
 		got, err := s.AgentStartParams(t.Context(), AgentStartParams{MachineID: "server", Params: params})
@@ -190,8 +190,8 @@ func TestAgentStartParamsKeepsExplicitPresetModelAndEffort(t *testing.T) {
 			f := newFakeHub().withMachine()
 			f.launcherList = []proto.Launcher{{Name: tc.launcher, Agent: tc.agent, Source: "zshrc"}}
 			s := newTestService(t, f)
-			setModel(t, s, "agent.new", ModelBinding{Provider: launcherProvider(tc.launcher), Model: tc.model, Effort: "max"})
-			saveTier(t, s, tc.preset, ModelTier{Launcher: tc.launcher, Model: tc.model, Effort: tc.effort})
+			setModel(t, s, "agent.new", ModelBinding{Provider: models.LauncherProvider(tc.launcher), Model: tc.model, Effort: "max"})
+			saveTier(t, s, tc.preset, models.ModelTier{Launcher: tc.launcher, Model: tc.model, Effort: tc.effort})
 
 			presets, err := s.machinePresets(t.Context(), "server", "")
 			if err != nil || len(presets) != 1 || presets[0].Name != tc.canonical || presets[0].Model != tc.model || presets[0].Effort != tc.effort {
@@ -243,7 +243,7 @@ func TestAgentStartClaudeBypassesPermissions(t *testing.T) {
 // POST /api/v1/tabs/autoname renames the tabs nobody named after their sessions' titles, one name per space.
 func TestAutonameTabs(t *testing.T) {
 	f := newFakeHub()
-	f.tabReply = "fix-login"
+	f.tabReply = "修复登录"
 	f.setSessions("box",
 		proto.Session{SessionID: "a", Title: "修登录", SpaceKind: "herdr", SpaceID: "w1", TabID: "t1", SlotName: "2", Status: proto.StatusIdle},
 		proto.Session{SessionID: "b", Title: "修登录页", SpaceKind: "herdr", SpaceID: "w1", TabID: "t2", SlotName: "agent-3", Status: proto.StatusIdle},
@@ -251,7 +251,7 @@ func TestAutonameTabs(t *testing.T) {
 		proto.Session{SessionID: "d", Title: "gone", SpaceKind: "herdr", SpaceID: "w1", TabID: "t4", SlotName: "4", Status: proto.StatusOffline})
 	s := newTestService(t, f)
 	w := serve(s, "POST", "/api/v1/tabs/autoname", `{"dry_run":true}`)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"to":"fix-login"`) || !strings.Contains(w.Body.String(), `"to":"fix-login-2"`) ||
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"to":"修复登录"`) || !strings.Contains(w.Body.String(), `"to":"修复登录-2"`) ||
 		strings.Contains(w.Body.String(), `"leader"`) {
 		t.Fatalf("dry run: %d %s", w.Code, w.Body)
 	}
@@ -267,15 +267,15 @@ func TestAutonameTabs(t *testing.T) {
 // nobody chose; a tab someone named is left as it is.
 func TestAutonameOrcaTabs(t *testing.T) {
 	f := newFakeHub()
-	f.tabReply = "fix-login"
+	f.tabReply = "Fix login"
 	f.setSessions("box",
 		proto.Session{SessionID: "a", Title: "Fix the login", SpaceKind: "orca", SpaceID: "repo::/work/app", TabID: "tab1", SlotName: "Terminal", Status: proto.StatusIdle},
 		proto.Session{SessionID: "b", Title: "Review", SpaceKind: "orca", SpaceID: "repo::/work/app", TabID: "tab2", SlotName: "persona", Status: proto.StatusDone},
 		proto.Session{SessionID: "c", Title: "named", SpaceKind: "orca", SpaceID: "repo::/work/app", TabID: "tab3", SlotName: "leader", Status: proto.StatusIdle})
 	s := newTestService(t, f)
 	w := serve(s, "POST", "/api/v1/tabs/autoname", `{"dry_run":true}`)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"from":"Terminal","to":"fix-login"`) ||
-		!strings.Contains(w.Body.String(), `"from":"persona","to":"fix-login-2"`) || strings.Contains(w.Body.String(), `"leader"`) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"from":"Terminal","to":"Fix login"`) ||
+		!strings.Contains(w.Body.String(), `"from":"persona","to":"Fix login-2"`) || strings.Contains(w.Body.String(), `"leader"`) {
 		t.Fatalf("dry run: %d %s", w.Code, w.Body)
 	}
 	if w := serve(s, "POST", "/api/v1/tabs/autoname", `{}`); w.Code != 200 || f.sent() != 2 {

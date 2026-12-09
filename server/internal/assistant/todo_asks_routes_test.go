@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -7,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -102,18 +103,6 @@ func ryokanDecision() map[string]any {
 		"cost_of_waiting": "Rooms for that weekend sell out"}
 }
 
-// viewRound is the time in the id of the ask to-do id's row lists with prefix: the round the replay answers.
-func viewRound(t *testing.T, s *Service, id, prefix string) string {
-	t.Helper()
-	for _, ask := range rowAsks(t, s, id) {
-		if round, ok := strings.CutPrefix(ask, prefix); ok {
-			return round
-		}
-	}
-	t.Fatalf("to-do %s lists no %s ask: %v", id, prefix, rowAsks(t, s, id))
-	return ""
-}
-
 // todoAskScene sets up what state names (spec/fixtures/todo-asks/README.md "States").
 func todoAskScene(t *testing.T, state string) askScene {
 	t.Helper()
@@ -182,30 +171,6 @@ func todoAskScene(t *testing.T, state string) askScene {
 		t.Fatalf("no state %q", state)
 	}
 	return sc
-}
-
-// answerTodoAsk posts body to the answer route of ask (one path segment, encoded) on to-do row's row.
-func answerTodoAsk(s *Service, row, ask, body string) *httptest.ResponseRecorder {
-	rec := httptest.NewRecorder()
-	path := "/api/v1/todos/" + url.PathEscape(row) + "/asks/" + url.PathEscape(ask) + "/answer"
-	s.ServeHTTP(rec, httptest.NewRequest("POST", path, strings.NewReader(body)))
-	return rec
-}
-
-// rowAsks are the ids of the asks to-do id's row lists in its view.
-func rowAsks(t *testing.T, s *Service, id string) []string {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/todos/"+id, nil))
-	var out struct{ Todo listedTodo }
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Todo.View == nil {
-		t.Fatalf("GET /api/v1/todos/%s: %d %s", id, rec.Code, rec.Body)
-	}
-	var ids []string
-	for _, a := range out.Todo.View.Asks {
-		ids = append(ids, a.ID)
-	}
-	return ids
 }
 
 // drainAskScene stops background supervise/quiet timers and waits for in-flight starts before
@@ -318,8 +283,8 @@ func TestTodoAskAnswersOnce(t *testing.T) {
 	}
 }
 
-// The conversation route keeps its guards: words for another conversation's task are 409 route_no_task, and words
-// no Agent can receive still take nothing there (the asks route records them), as before the asks route.
+// The conversation route keeps its conversation guard (409 route_no_task for another conversation), while a decision
+// answer with no live Agent is recorded before delivery and handed to the supervisor (#24952).
 func TestConversationRouteAnswerUnchanged(t *testing.T) {
 	sc := todoAskScene(t, "decision")
 	post := func(conversation string) *httptest.ResponseRecorder {
@@ -333,12 +298,20 @@ func TestConversationRouteAnswerUnchanged(t *testing.T) {
 		t.Fatalf("another conversation: %d %s", rec.Code, rec.Body)
 	}
 	sc.f.setSessions("box")
-	if rec := post("conv1"); rec.Code != http.StatusConflict {
+	sc.s.stopSuperviseTimers()
+	sent := len(sentToAgent(sc.f))
+	if rec := post("conv1"); rec.Code != http.StatusOK {
 		t.Fatalf("no Agent: %d %s", rec.Code, rec.Body)
 	}
 	rows, err := sc.s.todoDB().ListTodoDecisions(context.Background(), sc.row, true)
-	if err != nil || len(rows) != 0 || !slices.Contains(rowAsks(t, sc.s, sc.row), "todo:decision@"+sc.values[fixtureRound]) {
-		t.Fatalf("the conversation route took words no Agent received: %+v, %v", rows, err)
+	got := askOf(sc.s, sc.row)
+	if err != nil || len(rows) != 1 || rows[0].Choice != "Hanami" || len(sentToAgent(sc.f)) != sent ||
+		got == nil || got.Answer == nil || got.Answer.Delivery != decisionAnswerNone ||
+		slices.Contains(rowAsks(t, sc.s, sc.row), "todo:decision@"+sc.values[fixtureRound]) {
+		t.Fatalf("no-Agent conversation decision answer: rows=%+v err=%v ask=%+v", rows, err, got)
+	}
+	if !slices.ContainsFunc(pendingFor(sc.s, sc.row), func(g superviseSignal) bool { return g.Kind == sigIdle && strings.Contains(g.Detail, "Hanami") }) {
+		t.Fatalf("supervisor handoff missing: %+v", pendingFor(sc.s, sc.row))
 	}
 	drainAskScene(t, sc.s)
 }
@@ -644,6 +617,7 @@ func TestTodoAskAnswerErrorCodes(t *testing.T) {
 		{fmt.Errorf("%w: %w", errAcceptStore, context.DeadlineExceeded), http.StatusServiceUnavailable, "", "none"},
 		{errAskStale, http.StatusConflict, "ask_stale", "none"},
 		{errNotDeclinable, http.StatusConflict, "not_declinable", "none"},
+		{errAnswerRecorded(&acceptAsk{Answer: &decisionAnswerReceipt{Choice: "Kaede"}}), http.StatusConflict, "answer_recorded", "none"},
 		{errAnswerNeeded, http.StatusBadRequest, "", "none"},
 		{db.ErrTodoNotFound, http.StatusNotFound, "todo_not_found", "none"},
 		{errors.New("the link dropped"), http.StatusBadGateway, "accept_not_taken", "none"},

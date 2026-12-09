@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // finalState waits for recording id's state to be want.
@@ -405,5 +406,133 @@ func TestLiveJobSeekOverLargeGapDoesNotMarkBehind(t *testing.T) {
 	j.feedLocked(j.sentS, frame)                    // must now observe > liveAhead and trip behind
 	if !j.behind {
 		t.Fatal("live job failed to trip behind after actual unacknowledged audio exceeded liveAhead")
+	}
+}
+
+// The hub transcript says whose times its sentences carry (docs/assistant/meeting-minutes.md "Speakers (#17674)"): the
+// live sentences are exact while every live job declared exact_times; the final transcript is exact when the windows
+// the pass did not keep came from a job that declared it and every live sentence left in it was exact.
+func TestFinalPassTiming(t *testing.T) {
+	exactFeatures := []string{extwire.TranscriptionLive, extwire.TranscriptionReplay, extwire.TranscriptionInterim, extwire.TranscriptionExactTimes}
+	both := []fakeWindow{{0, 3, false, []fakeLine{{0.5, 1.5, "Replay one."}}}, {3, 6, false, []fakeLine{{4.2, 5.0, "Replay two."}}}}
+	keptSecond := []fakeWindow{{0, 3, false, []fakeLine{{0.5, 1.5, "Replay one."}}}, {3, 6, true, nil}}
+	for _, c := range []struct {
+		name                   string
+		liveExact, replayExact bool
+		windows                []fakeWindow
+		wantLive, wantFinal    recordingwire.TranscriptTiming
+		wantTexts              []string
+	}{
+		{"both exact", true, true, both, recordingwire.TimingExact, recordingwire.TimingExact, []string{"Replay one.", "Replay two."}},
+		{"live sentence left, exact", true, true, keptSecond, recordingwire.TimingExact, recordingwire.TimingExact, []string{"Replay one.", "Live two."}},
+		{"live sentence left, spread", false, true, keptSecond, recordingwire.TimingSpread, recordingwire.TimingSpread, []string{"Replay one.", "Live two."}},
+		{"no live sentence left", false, true, both, recordingwire.TimingSpread, recordingwire.TimingExact, []string{"Replay one.", "Replay two."}},
+		{"pass not exact", true, false, both, recordingwire.TimingExact, recordingwire.TimingSpread, []string{"Replay one.", "Replay two."}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHubFixture(t)
+			live := jobScript{lines: liveTwo}
+			if c.liveExact {
+				live.features = exactFeatures
+			}
+			h.meetingAudioWith(meetingRec, live)
+			if ht, err := h.engine().HubTranscript(meetingRec); err != nil || ht.Timing != c.wantLive {
+				t.Fatalf("the live sentences' timing %q (%v), want %q", ht.Timing, err, c.wantLive)
+			}
+			h.tr.set(func(f *fakeTranscriber) {
+				f.replay = jobScript{windows: c.windows}
+				if c.replayExact {
+					f.replay.features = exactFeatures
+				}
+			})
+			h.s.finalLook(context.Background(), h.engine(), meetingRec, time.Now().Add(2*h.s.tmNow().finalGapWait))
+			waitFor(t, "final", func() bool { return h.transcription(meetingRec)["state"] == "final" })
+			ht, err := h.engine().HubTranscript(meetingRec)
+			if err != nil || ht.Timing != c.wantFinal || ht.Pass != recordingwire.HubPassFinal {
+				t.Fatalf("the final transcript's timing %q, pass %q (%v), want %q", ht.Timing, ht.Pass, err, c.wantFinal)
+			}
+			if got := h.hubTexts(meetingRec); !slices.Equal(got, c.wantTexts) {
+				t.Fatalf("the final transcript %q", got)
+			}
+		})
+	}
+}
+
+// A final transcript stored before a crash (before the state said final) is taken as it is on the next try, its
+// timing kept: no replay runs again.
+func TestFinalPassAfterACrashKeepsItsTiming(t *testing.T) {
+	for _, timing := range []recordingwire.TranscriptTiming{recordingwire.TimingExact, recordingwire.TimingSpread} {
+		t.Run(string(timing), func(t *testing.T) {
+			h := newHubFixture(t)
+			h.meetingAudio(meetingRec)
+			stored := []kbwire.RecordingSegment{{Start: 0.5, End: 1.5, Text: "Stored one.", Source: recordingwire.SourceHub}}
+			if _, err := writersOf(h.engine()).HubTranscriptPutWithTiming(meetingRec, recordingwire.HubPassFinal, timing, stored); err != nil {
+				t.Fatal(err)
+			}
+			h.s.finalLook(context.Background(), h.engine(), meetingRec, time.Now().Add(2*h.s.tmNow().finalGapWait))
+			waitFor(t, "final", func() bool { return h.transcription(meetingRec)["state"] == "final" })
+			ht, err := h.engine().HubTranscript(meetingRec)
+			if err != nil || ht.Timing != timing || !slices.Equal(h.hubTexts(meetingRec), []string{"Stored one."}) {
+				t.Fatalf("after the crash: %+v %v", ht, err)
+			}
+			if jobs := h.tr.jobsOf(extwire.TranscriptionReplay); len(jobs) != 0 {
+				t.Fatalf("a replay ran again: %d", len(jobs))
+			}
+		})
+	}
+}
+
+// A completed hub-mode recording with no stored audio (such as a bot session whose audio stream never
+// delivered PCM) does not wait finalGapWait (30 minutes): finalRound finishes it immediately so
+// minutes can start promptly from captions, while a phone recording with partial audio and a gap still waits.
+func TestFinalPassNoAudioStartsMinutesPromptlyWithoutGapWait(t *testing.T) {
+	h := newHubFixture(t)
+	recTimings(h.s, map[string]time.Duration{"finalGapWait": 30 * time.Minute}, nil)
+
+	// 1. Bot recording with 0 bytes of hub audio and Lark captions: completes -> immediately marked failed -> minutes start at once.
+	capPort := h.s.Capture()
+	ctx := t.Context()
+	started := time.Now().UTC().Add(-15 * time.Minute)
+	ended := time.Now().UTC()
+	botRec := meetingRec
+	u := recordingwire.RecordingUpload{
+		Revision:      1,
+		StartedAt:     started,
+		EndedAt:       &ended,
+		Duration:      900,
+		Device:        recordingwire.DeviceLark,
+		Title:         "No-Audio Bot Sync",
+		Kind:          recordingwire.RecordingMeeting,
+		Complete:      true,
+		Segments:      []kbwire.RecordingSegment{{Start: 1, End: 5, Text: "We agreed to ship the fix today."}},
+		Transcription: recordingwire.TranscriptionHub,
+		Capture: &recordingwire.MeetingCapture{
+			Kind:      recordingwire.CaptureKindLark,
+			MeetingID: "7000999",
+			MeetingNo: "999000111",
+			BotOpenID: "ou_bot",
+			JoinedAt:  started,
+		},
+	}
+	u.SetRoom(recordingwire.AttendanceListener)
+	if _, err := capPort.Put(ctx, botRec, u); err != nil {
+		t.Fatalf("Capture.Put: %v", err)
+	}
+	// Verify gap [0, 900] was recorded in meeting.json, yet finalRound does NOT hold 30 minutes.
+	m, _, err := writersOf(h.engine()).MeetingRead(botRec)
+	if err != nil || len(m.Transcription.Gaps) == 0 {
+		t.Fatalf("expected initial no-audio gap in meeting.json, got %+v %v", m.Transcription, err)
+	}
+	h.finalState(botRec, "failed")
+	h.minutesFor(botRec, `{"title":"No-Audio Bot Sync","decisions":[{"text":"Ship the fix today","line":1}]}`)
+	if rec := h.stored(botRec); rec.MinutesState != recordingwire.MinutesReady {
+		t.Fatalf("MinutesState = %q, want ready", rec.MinutesState)
+	}
+
+	// 2. Phone recording with partial stored audio and a gap still waits finalGapWait (30 minutes).
+	h.meetingAudio(meetingOther)
+	h.s.finalRound(context.Background())
+	if tr := h.transcription(meetingOther); tr["state"] != "finishing" || len(tr["gaps"].([]any)) != 1 {
+		t.Fatalf("phone recording with partial audio did not wait for gap upload: %v", tr)
 	}
 }

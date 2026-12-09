@@ -171,7 +171,7 @@ func (r *Registry) applyPlan(ctx context.Context, id, previewID, digest string, 
 			if plan.preview.RenameFrom != "" {
 				kind = "renamed"
 			}
-			detail = map[string]any{"from": plan.row.PreviousVersion, "to": plan.row.Version, "permissions": plan.row.Granted}
+			detail = map[string]any{"from": plan.preview.From, "to": plan.row.Version, "permissions": plan.row.Granted}
 			if unlock, err := r.beginOperation(); err == nil {
 				if current := r.Snapshot(plan.row.ID); current != nil && current.Record.Version == plan.row.Version {
 					r.prune(plan.row.StorageKey(), plan.row.Version, plan.row.PreviousVersion)
@@ -217,7 +217,7 @@ func (r *Registry) commitPlan(ctx context.Context, id, previewID, digest string,
 			}
 		}
 		if plan.row.Enabled {
-			if err = r.canEnable(ctx, SourceInstalled, plan.preview.Manifest); err != nil {
+			if err = r.canEnable(ctx, plan.row, plan.preview.Manifest); err != nil {
 				return nil, nil, &PlanError{"校验", err}
 			}
 		}
@@ -341,6 +341,7 @@ func (r *Registry) commitPlan(ctx context.Context, id, previewID, digest string,
 	for i := range plans {
 		plan := &plans[i]
 		plan.next = r.fromRow(plan.row)
+		plan.next.webBundles = plan.preview.webBundles
 		if plan.preview.builtinHandoff || r.yielding(r.extensions[plan.row.ID]) {
 			r.yielded[plan.row.ID] = r.extensions[plan.row.ID]
 		}
@@ -409,11 +410,11 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		if _, err := CheckEngines(m, r.build); err != nil {
 			return nil, err
 		}
-		if err := CheckTriageRules(m); err != nil {
+		if err := r.checkTriageRules(m, pv.source, pv.source.Kind == "market" && IsOfficialMarket(pv.marketSpec) && pv.verifiedMarketKey == Official.SigningKey); err != nil {
 			return nil, err
 		}
 		if pv.source.Kind != "remote" {
-			fingerprint, err := packageFingerprint(pv.root)
+			fingerprint, err := packageFingerprint(pv.root, pv.webBundles)
 			if err != nil {
 				return nil, err
 			}
@@ -459,7 +460,8 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 					return nil, err
 				}
 			}
-			if old == nil || (!pv.builtinHandoff && old.Record.Source != SourceInstalled) || old.Record.Version != pv.From {
+			if old == nil || (!pv.builtinHandoff && old.Record.Source != SourceInstalled) || old.Record.Version != pv.From ||
+				(pv.marketRebind && (pv.source.Kind != "market" || pv.Market == "" || FromMarket(old.Record.Origin) != "" || m.Version != old.Record.Version)) {
 				return nil, errors.New("扩展在预览之后变了，重新预览一次")
 			}
 			if old.Record.AttachedPackage() {
@@ -485,9 +487,17 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 				row.PreviousID = old.Record.ID
 			}
 			row.DisabledContributions = m.StartsOff(old.Full, row.DisabledContributions)
-			row.PreviousVersion, row.Version, row.UpdatedAt = row.Version, m.Version, r.now()
-			// The replaced version's provenance goes with it, for a rollback to restore.
-			row.PreviousOrigin, row.PreviousMarketKey = old.Record.Origin, old.Record.MarketKey
+			if pv.marketRebind {
+				// Same-version rebind swaps installed/<slot>/<version> in place via backupRoot, so the
+				// replaced non-market copy has no distinct directory left on disk. Clear rollback fields
+				// instead of pointing rollback at the active directory with stale provenance.
+				row.PreviousID, row.PreviousVersion, row.PreviousOrigin, row.PreviousMarketKey = "", "", "", ""
+			} else {
+				row.PreviousVersion = row.Version
+				// The replaced version's provenance goes with it, for a rollback to restore.
+				row.PreviousOrigin, row.PreviousMarketKey = old.Record.Origin, old.Record.MarketKey
+			}
+			row.Version, row.UpdatedAt = m.Version, r.now()
 			row.Origin = pv.source.String()
 			row.Granted, row.GrantedDigest = m.Permissions, pv.Digest
 			if pv.builtinHandoff {
@@ -522,6 +532,7 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		}
 		// Overwrite on every install/upgrade, including a return to unsigned code.
 		row.MarketKey = pv.verifiedMarketKey
+		row.WebBundleLineage = nextWebBundleLineage(old, row.MarketKey, pv.webBundles)
 		row.Manifest, _ = json.Marshal(m)
 		if pv.source.Kind == "remote" {
 			row.Remote = &Remote{RPCSocket: pv.source.RPCSocket, HTTPSocket: pv.source.HTTPSocket}
@@ -586,6 +597,9 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 	for _, plan := range plans {
 		m := plan.preview.Manifest
 		if errs := claimClashes(m, owners); len(errs) > 0 {
+			return nil, errors.Join(errs...)
+		}
+		if errs := r.mcpToolFamilyClashes(m); len(errs) > 0 {
 			return nil, errors.Join(errs...)
 		}
 		for point, ids := range m.Contributions() {

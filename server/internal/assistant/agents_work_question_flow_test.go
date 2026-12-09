@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_fleet
+
 package assistant
 
 import (
@@ -94,6 +96,7 @@ func TestWorkQuestionCancelAndPauseThroughPhoneLifecycle(t *testing.T) {
 			waitWorkQuestionDelivered(t, s, ix.ID)
 			ft.waitPending(0)
 			s.askOnPhone(nil)
+			s.fleet.resolvedRuns.Wait()
 			s.waitWorkEvents()
 			s = newServiceOn(t, f, store)
 			s.workTick(context.Background(), time.Now())
@@ -123,6 +126,7 @@ func TestWorkQuestionCancelAndPauseThroughPhoneLifecycle(t *testing.T) {
 				t.Fatal("normal answer did not reach the agent exactly once")
 			}
 			s.askOnPhone(nil)
+			s.fleet.resolvedRuns.Wait()
 			s.waitWorkEvents()
 		})
 	}

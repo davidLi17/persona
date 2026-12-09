@@ -104,7 +104,10 @@ type Pusher struct {
 	withdrawals withdrawals
 	// todoPushes: when each to-do's push to the owner about one reason last rang (push_todo_dedup.go).
 	todoPushes todoPushBook
-	saveMu     sync.Mutex // one device row write at a time, always the latest state (register, setPrefsBy, renewal, forget, maintenance)
+	// notifyCooldowns: atomic keyless notify_user reservations and delivered ten-minute cooldowns
+	// (push_todo_dedup.go), bounded independently of the twelve-hour structured-key rule.
+	notifyCooldowns notifyCooldownBook
+	saveMu          sync.Mutex // one device row write at a time, always the latest state (register, setPrefsBy, renewal, forget, maintenance)
 	// storeTimeout bounds each device row write, which never runs under mu; tests shorten it.
 	storeTimeout time.Duration
 	// prefsEdit holds one change of a device's settings from its read to its write (editPrefs); taken before saveMu
@@ -117,6 +120,7 @@ type Pusher struct {
 	gradingSwitchMu   sync.Mutex
 	gradingMu         sync.Mutex
 	gradingCached     *bool
+	gradingExplicit   bool
 	gradingCachedAt   time.Time
 	gradingRefreshing bool
 	gradingVersion    uint64 // bumped by setPushGrading, so a refresh that read before it does not undo it
@@ -328,7 +332,7 @@ func (p *Pusher) registerContext(ctx context.Context, d Device) error {
 	defer p.changed() // after mu is let go
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if d.APNSToken != cur.APNSToken || d.RelayURL != cur.RelayURL {
+	if !samePushTarget(d, cur) {
 		delete(p.failed, d.DeviceID)
 	}
 	for id, old := range p.devices {
@@ -399,9 +403,13 @@ func (p *Pusher) routed(id string) bool {
 	return false
 }
 
+func samePushTarget(a, b Device) bool {
+	return a.APNSToken == b.APNSToken && a.RelayURL == b.RelayURL && a.PushKey == b.PushKey && a.Topic == b.Topic && a.APNSEnv == b.APNSEnv
+}
+
 func (p *Pusher) currentPushTarget(d Device) bool {
 	cur, ok := p.device(d.DeviceID)
-	return ok && cur.APNSToken == d.APNSToken && cur.RelayURL == d.RelayURL && cur.PushKey == d.PushKey && cur.Topic == d.Topic && cur.APNSEnv == d.APNSEnv
+	return ok && samePushTarget(cur, d)
 }
 
 func (p *Pusher) device(id string) (Device, bool) {
@@ -550,6 +558,51 @@ func (p *Pusher) prefs(id string) NotifyPrefs {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return devicePrefs(p.devices[id].Prefs)
+}
+
+// notifyPrefs resolves the identities used by notification transports to their push registration. Web Push names its
+// DeviceID directly; WebSockets and offline rings name the authenticated credential. Prefer an exact DeviceID for
+// compatibility with devices whose registration and credential IDs are the same. Credential matches prefer a configured
+// row, then the newest update and finally DeviceID order, so settings-only and replacement rows cannot randomize selection.
+func (p *Pusher) notifyPrefs(device, credential string) NotifyPrefs {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if device != "" {
+		if d, ok := p.devices[device]; ok {
+			return devicePrefs(d.Prefs)
+		}
+	}
+	if credential != "" {
+		if d, ok := p.devices[credential]; ok {
+			return devicePrefs(d.Prefs)
+		}
+		var best Device
+		found := false
+		for _, d := range p.devices {
+			if d.CredentialID != credential && d.Credential != credential {
+				continue
+			}
+			configured, bestConfigured := len(d.Prefs) > 0, len(best.Prefs) > 0
+			take := !found
+			if found {
+				switch {
+				case configured != bestConfigured:
+					take = configured
+				case d.UpdatedAt.After(best.UpdatedAt):
+					take = true
+				case d.UpdatedAt.Equal(best.UpdatedAt) && d.DeviceID < best.DeviceID:
+					take = true
+				}
+			}
+			if take {
+				best, found = d, true
+			}
+		}
+		if found {
+			return devicePrefs(best.Prefs)
+		}
+	}
+	return devicePrefs(nil)
 }
 
 // setPrefsBy stores a device's notification settings (also for a device that has not registered a token yet),

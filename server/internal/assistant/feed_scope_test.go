@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_inbox
+
 package assistant
 
 import (
@@ -10,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/views"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -131,7 +136,7 @@ func TestConversationFeedToAnExtension(t *testing.T) {
 
 		words := []string{providerSection, told, summary, scopeReport, scopeAsk, scopeAnswer, formAnswer, clinicDraft, hidden, "Chart the readings",
 			health, "Sort the sleep diary", "plan_hidden", "plan_in_space", "ix_sleep", "A private task's launcher changed"}
-		for _, q := range []string{"", "?paginate=1"} {
+		for _, q := range []string{"", "?paginate=1", "?plans=ref"} {
 			path := "/api/v1/assistant/conversations/conv1/feed" + q
 			device := e.must("GET", path, "").Body.Bytes()
 			for _, w := range append(slices.Clone(words), shown, renew, notice, "plan_shown", "routine_morning", `"today"`) {
@@ -153,9 +158,15 @@ func TestConversationFeedToAnExtension(t *testing.T) {
 				t.Errorf("%s: the message card about the to-do it is shown is gone: %s", path, w.Body)
 			}
 			var out struct {
+				Items     []FeedItem `json:"items"`
 				TaskCards []TaskCard `json:"task_cards"`
 			}
 			_ = json.Unmarshal(w.Body.Bytes(), &out)
+			if q == "?plans=ref" && !slices.ContainsFunc(out.Items, func(item FeedItem) bool {
+				return item.Kind == feedPlan && item.Ref == "plan_shown" && len(item.Body) == 0
+			}) {
+				t.Errorf("%s: extension should see the visible plan by reference: %s", path, w.Body)
+			}
 			cards := map[string]bool{}
 			for _, c := range out.TaskCards {
 				cards[c.TodoID] = true
@@ -238,7 +249,7 @@ func TestFeedPlanRefreshChecksStoredVisibilityBeforeProjection(t *testing.T) {
 	if moved, err := e.s.movePlan(ctx, plan, planOpen); err != nil || !moved {
 		t.Fatalf("update plan: %v %v", moved, err)
 	}
-	for _, query := range []string{"", "?paginate=1"} {
+	for _, query := range []string{"", "?paginate=1", "?plans=ref", "?paginate=1&plans=ref"} {
 		path := "/api/v1/assistant/conversations/conv1/feed" + query
 		device := e.must("GET", path, "").Body.Bytes()
 		if !bytes.Contains(device, []byte(item.ID)) || bytes.Contains(device, []byte("Check the private diary")) {
@@ -306,121 +317,7 @@ func TestFeedOfNeverNotedChatIsNotToldByAnotherComputersAssistantRow(t *testing.
 	})
 }
 
-type feedScopeViewsStore struct {
-	memStore
-	views   []db.AssistantViewRow
-	actions []db.AssistantViewActionRow
-	blocks  []string
-	feed    []db.FeedRow
-}
-
-func (f *feedScopeViewsStore) AppendFeed(_ context.Context, r db.FeedRow) error {
-	f.feed = append(f.feed, r)
-	return nil
-}
-
-func (f *feedScopeViewsStore) Feed(_ context.Context, c string, since time.Time, limit int) ([]db.FeedRow, error) {
-	out := []db.FeedRow{}
-	for _, r := range f.feed {
-		if r.Conversation == c && r.At.After(since) && len(out) < limit {
-			out = append(out, r)
-		}
-	}
-	return out, nil
-}
-
-func (f *feedScopeViewsStore) FeedPage(_ context.Context, c string, since, until, afterAt time.Time, afterID string, limit int) ([]db.FeedRow, error) {
-	out := []db.FeedRow{}
-	for _, r := range f.feed {
-		if r.Conversation != c {
-			continue
-		}
-		if !since.IsZero() && !r.At.After(since) {
-			continue
-		}
-		if !until.IsZero() && r.At.After(until) {
-			continue
-		}
-		if !afterAt.IsZero() && !(r.At.After(afterAt) || r.At.Equal(afterAt) && r.ID > afterID) {
-			continue
-		}
-		out = append(out, r)
-		if len(out) >= limit {
-			break
-		}
-	}
-	return out, nil
-}
-
-func (f *feedScopeViewsStore) CreateAssistantView(context.Context, db.AssistantViewRow, db.FeedRow) error {
-	return nil
-}
-
-func (f *feedScopeViewsStore) AssistantView(context.Context, string, string) (*db.AssistantViewRow, error) {
-	return nil, db.ErrAssistantViewNotFound
-}
-
-func (f *feedScopeViewsStore) AssistantViews(_ context.Context, c string) ([]db.AssistantViewRow, error) {
-	out := []db.AssistantViewRow{}
-	for _, v := range f.views {
-		if v.Conversation == c {
-			out = append(out, v)
-		}
-	}
-	return out, nil
-}
-
-func (f *feedScopeViewsStore) UpdateAssistantView(context.Context, string, string, int64, json.RawMessage, time.Time) (*db.AssistantViewRow, error) {
-	return nil, db.ErrAssistantViewNotFound
-}
-
-func (f *feedScopeViewsStore) AssistantCard(context.Context, string, string) (*db.AssistantViewRow, error) {
-	return nil, db.ErrAssistantViewNotFound
-}
-
-func (f *feedScopeViewsStore) BeginAssistantViewAction(context.Context, db.AssistantViewActionRow, int64) (*db.AssistantViewActionRow, bool, error) {
-	return nil, false, nil
-}
-
-func (f *feedScopeViewsStore) AssistantViewAction(context.Context, string, string) (*db.AssistantViewActionRow, error) {
-	return nil, nil
-}
-
-func (f *feedScopeViewsStore) AssistantViewActions(_ context.Context, c string) ([]db.AssistantViewActionRow, error) {
-	out := []db.AssistantViewActionRow{}
-	for _, a := range f.actions {
-		if a.Conversation == c {
-			out = append(out, a)
-		}
-	}
-	return out, nil
-}
-
-func (f *feedScopeViewsStore) ClaimAssistantViewDelivery(context.Context, string, string, time.Time) (*db.AssistantViewActionRow, error) {
-	return nil, nil
-}
-
-func (f *feedScopeViewsStore) SettleAssistantViewDelivery(context.Context, string, string, time.Time, string, string) error {
-	return nil
-}
-
-func (f *feedScopeViewsStore) PendingAssistantViewActions(context.Context, int) ([]db.AssistantViewActionRow, error) {
-	return nil, nil
-}
-
-func (f *feedScopeViewsStore) RegisterAssistantViewBlock(context.Context, db.AssistantViewBlockRow) (bool, error) {
-	return false, nil
-}
-
-func (f *feedScopeViewsStore) AssistantViewBlockKeys(context.Context, string) ([]string, error) {
-	return slices.Clone(f.blocks), nil
-}
-
-func (f *feedScopeViewsStore) RecordAssistantViewErrors(context.Context, string, string, string, []string, time.Time) error {
-	return nil
-}
-
-// #12216 item 16: an extension's feed of a visible conversation keeps non-health feedView items
+// #12216 item 16: an extension's feed of a visible conversation keeps non-health views.FeedView items
 // aligned with its views, view_actions and view_blocks snapshot, while omitting empty-ref and
 // health-prefixed view items/views/view_actions defensively. A health conversation's feed stays 404.
 func TestConversationFeedViewsToAnExtension(t *testing.T) {
@@ -463,7 +360,7 @@ func TestConversationFeedViewsToAnExtension(t *testing.T) {
 		{"conv1", "", map[string]any{"view": map[string]any{"title": "Missing ref view"}}},
 		{"h0", healthChatID, map[string]any{"view": map[string]any{"id": healthChatID, "title": "Sleep review"}}},
 	} {
-		if _, err := e.s.appendFeedAt(ctx, entry.conv, feedView, entry.ref, entry.body, at); err != nil {
+		if _, err := e.s.appendFeedAt(ctx, entry.conv, views.FeedView, entry.ref, entry.body, at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -490,7 +387,7 @@ func TestConversationFeedViewsToAnExtension(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 				t.Fatalf("%s (%s): unmarshal: %v", path, role, err)
 			}
-			if !slices.ContainsFunc(out.Items, func(it FeedItem) bool { return it.Kind == feedView && it.Ref == shownViewID }) {
+			if !slices.ContainsFunc(out.Items, func(it FeedItem) bool { return it.Kind == views.FeedView && it.Ref == shownViewID }) {
 				t.Errorf("%s (%s): missing %s feedView item: %+v", path, role, shownViewID, out.Items)
 			}
 			if _, ok := out.Views[shownViewID]; !ok {
@@ -605,16 +502,15 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 	e.s.fleet.mu.Unlock()
 
 	// Seed scheduled routines: one on visible conv1, one on hidden health h0.
-	sc := e.s.loadSchedule(ctx)
-	sc.mu.Lock()
-	sc.tasks = []Task{
+	sc := e.s.schedule().LoadSchedule(ctx)
+	sc.Mu.Lock()
+	sc.Tasks = []schedule.Task{
 		{ID: "routine_shown", Title: "Morning digest", SessionID: "conv1"},
 		{ID: "routine_health", Title: "Health check-in", SessionID: "h0"},
 	}
-	sc.loaded = true
-	sc.mu.Unlock()
+	sc.Loaded = true
+	sc.Mu.Unlock()
 
-	// Seed later queue: one for shownTodo, one for hiddenTodo, plus an ask_todo without machine/session.
 	e.s.later.mu.Lock()
 	e.s.later.loaded = true
 	e.s.later.asks = []laterAsk{
@@ -628,15 +524,15 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 	today := todayBody{
 		Date:          "2026-12-03",
 		Working:       2,
-		Done:          []todayTask{{ID: shownTodo, Title: "Renew passport"}, {ID: hiddenTodo, Title: "Track blood pressure"}, {ID: "", Title: "Unidentified done"}},
-		PendingReview: []todayTask{{ID: shownTodo, Title: "Review passport form"}, {ID: hiddenTodo, Title: "Review lab panel"}},
-		Waiting:       []todayTask{{ID: shownTodo, Title: "Passport signature"}, {ID: hiddenTodo, Title: "Clinic follow-up"}},
+		Done:          []todayTask{{ID: wireids.TodoID(shownTodo), Title: "Renew passport"}, {ID: wireids.TodoID(hiddenTodo), Title: "Track blood pressure"}, {ID: "", Title: "Unidentified done"}},
+		PendingReview: []todayTask{{ID: wireids.TodoID(shownTodo), Title: "Review passport form"}, {ID: wireids.TodoID(hiddenTodo), Title: "Review lab panel"}},
+		Waiting:       []todayTask{{ID: wireids.TodoID(shownTodo), Title: "Passport signature"}, {ID: wireids.TodoID(hiddenTodo), Title: "Clinic follow-up"}},
 		Meetings:      []todayMeeting{{Start: at, End: at.Add(time.Hour), Title: "Design sync"}},
 		AtMe:          []todayChat{{Name: "Team", Unread: 1, Preview: "See you at 10"}},
 		Unread:        3,
 		Failed: []todayFailed{
-			{Kind: "task", ID: shownTodo, Title: "Visible task failure", At: at},
-			{Kind: "task", ID: hiddenTodo, Title: "Hidden task failure", At: at},
+			{Kind: "task", ID: assistantwire.TodayFailureID(shownTodo), Title: "Visible task failure", At: at},
+			{Kind: "task", ID: assistantwire.TodayFailureID(hiddenTodo), Title: "Hidden task failure", At: at},
 			{Kind: "routine", ID: "routine_shown", Title: "Visible routine failure", At: at},
 			{Kind: "routine", ID: "routine_health", Title: "Hidden routine failure", At: at},
 			{Kind: "routine", ID: "routine_unknown", Title: "Unknown routine failure", At: at},
@@ -737,7 +633,7 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 			},
 		},
 	}
-	if _, err := e.s.appendFeedAt(ctx, "conv1", modapi.FeedKindBrief, "routine_shown", brief, at.Add(time.Second)); err != nil {
+	if _, err := e.s.appendFeedAt(ctx, "conv1", modapi.FeedKindBrief, "routine_shown", json.RawMessage(append(mustMarshal(brief)[:len(mustMarshal(brief))-1], []byte(`,"topic_progress":[{"conversation_id":"conv1","topic_id":"topic-private","title":"Private topic","changed":"Private topic delta"}]}`)...)), at.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	// A brief whose ref belongs to a hidden-space routine must be omitted whole.
@@ -766,14 +662,14 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 		"Health check-in disabled", "Missing routine disabled",
 		"Hidden dir todo wait", "Private dir card wait", "Empty dir wait",
 		"Health direction", "Inside hidden direction",
-		"Health routine brief title", "bad_brief", "2026-12-04",
+		"Health routine brief title", "bad_brief", "2026-12-04", "Private topic delta",
 	}
 
 	for _, q := range []string{"", "?paginate=1"} {
 		path := "/api/v1/assistant/conversations/conv1/feed" + q
 		// Full device still sees every item and hidden word.
 		device := e.must("GET", path, "").Body.Bytes()
-		for _, want := range []string{"Track blood pressure", "Secret provider summary", "Private just-me pending", "Health direction"} {
+		for _, want := range []string{"Track blood pressure", "Secret provider summary", "Private just-me pending", "Health direction", "Private topic delta"} {
 			if !bytes.Contains(device, []byte(want)) {
 				t.Fatalf("%s: device missing %q", path, want)
 			}
@@ -812,13 +708,13 @@ func TestConversationFeedDigestsFilteredForExtension(t *testing.T) {
 		if gotToday == nil {
 			t.Fatalf("%s: missing filtered today item", path)
 		}
-		if len(gotToday.Done) != 1 || gotToday.Done[0].ID != shownTodo {
+		if len(gotToday.Done) != 1 || gotToday.Done[0].ID.String() != shownTodo {
 			t.Errorf("%s: today.Done = %+v, want [%s]", path, gotToday.Done, shownTodo)
 		}
-		if len(gotToday.PendingReview) != 1 || gotToday.PendingReview[0].ID != shownTodo {
+		if len(gotToday.PendingReview) != 1 || gotToday.PendingReview[0].ID.String() != shownTodo {
 			t.Errorf("%s: today.PendingReview = %+v", path, gotToday.PendingReview)
 		}
-		if len(gotToday.Waiting) != 1 || gotToday.Waiting[0].ID != shownTodo {
+		if len(gotToday.Waiting) != 1 || gotToday.Waiting[0].ID.String() != shownTodo {
 			t.Errorf("%s: today.Waiting = %+v", path, gotToday.Waiting)
 		}
 		if len(gotToday.Failed) != 2 || gotToday.FailedTotal != 2 {

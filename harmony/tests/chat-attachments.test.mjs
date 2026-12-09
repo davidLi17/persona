@@ -18,7 +18,7 @@ registerHooks({
     if (context.parentURL?.endsWith('/Compatibility.ets') && specifier === '../core/ChatForwardWire')
       return {url:new URL('../core/ChatForwardWire.ts',context.parentURL).href,shortCircuit:true};
     if(specifier==='../platform/HubTransport')return {url:'persona-test:transport',shortCircuit:true};
-    if (specifier.endsWith('/core/StorageOwnership') || specifier.endsWith('/core/AttachmentTypes')) return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
+    if (specifier.endsWith('/core/StorageOwnership') || specifier.endsWith('/core/AttachmentTypes') || specifier === '../core/OutboundSenders') return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
     if (specifier === '@kit.AbilityKit') return { url: 'persona-test:ability', shortCircuit: true };
     if (specifier === '@kit.ArkTS') return { url: 'persona-test:arkts', shortCircuit: true };
     if (specifier === '@kit.ArkData') return { url: 'persona-test:arkdata', shortCircuit: true };
@@ -27,7 +27,7 @@ registerHooks({
     if (specifier === '@kit.PerformanceAnalysisKit') return { url: 'persona-test:log', shortCircuit: true };
     if (specifier === '@kit.MediaLibraryKit') return { url: 'persona-test:media', shortCircuit: true };
     if (specifier.endsWith('/platform/LocalStore')) return { url: 'persona-test:local', shortCircuit: true };
-    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.'))
+    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.') && !specifier.endsWith('.ts'))
       return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };
     return next(specifier, context);
   },

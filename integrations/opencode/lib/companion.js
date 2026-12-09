@@ -29,6 +29,7 @@ import {
   acpToolRawName,
   contextTokens,
   fromRow,
+  hydrateSessionParts,
   imageOf,
   lastText,
   loadBlobImage,
@@ -254,6 +255,7 @@ export function createOpencodeCompanion(options = {}) {
 
   const rt = createRuntime({
     listSessions,
+    listHistory,
     items,
     cursor,
     item,
@@ -505,6 +507,9 @@ export function createOpencodeCompanion(options = {}) {
 
   // ---- read-only database (supports both 1.x session/message/part and 2.x session_v2/session_message) ----
 
+  let partsFor
+  let partsPresent = false
+
   async function database() {
     if (db) return db
     if (dbFailedAt && now() - dbFailedAt < 60_000) return null
@@ -512,11 +517,22 @@ export function createOpencodeCompanion(options = {}) {
       db = await openDb()
       dbFailedAt = 0
       schemaKind = ''
+      partsFor = undefined
+      partsPresent = false
     } catch (err) {
       dbFailedAt = now()
       log(`persona: opencode db: ${err.message}`)
     }
     return db ?? null
+  }
+
+  function resetDbIfClosed(err) {
+    if (/not an? (database|open)|closed/i.test(String(err?.message))) {
+      db = undefined
+      schemaKind = ''
+      partsFor = undefined
+      partsPresent = false
+    }
   }
 
   async function queryRows(sql, ...params) {
@@ -526,10 +542,7 @@ export function createOpencodeCompanion(options = {}) {
       return d.all(sql, ...params)
     } catch (err) {
       log(`persona: opencode query: ${err.message}`)
-      if (/not an? (database|open)|closed/i.test(String(err.message))) {
-        db = undefined
-        schemaKind = ''
-      }
+      resetDbIfClosed(err)
       return []
     }
   }
@@ -537,9 +550,26 @@ export function createOpencodeCompanion(options = {}) {
   async function detectSchema() {
     if (schemaKind) return schemaKind
     const tables = new Set((await queryRows("select name from sqlite_master where type = 'table'")).map((r) => r.name))
-    if (tables.has('session_v2') && tables.has('session_message')) schemaKind = 'v2'
-    else if (tables.has('session') && tables.has('message') && tables.has('part')) schemaKind = 'v1'
+    if (tables.has('session_v2') && tables.has('session_message')) {
+      schemaKind = 'v2'
+      if (db && tables.has('session_part')) {
+        partsFor = db
+        partsPresent = true
+      }
+    } else if (tables.has('session') && tables.has('message') && tables.has('part')) {
+      schemaKind = 'v1'
+    }
     return schemaKind
+  }
+
+  async function hasSessionPartTable() {
+    const d = await database()
+    if (!d) return false
+    if (partsFor === d && partsPresent) return true
+    const found = await queryRows("select 1 as ok from sqlite_master where type = 'table' and name = 'session_part'")
+    partsPresent = found.length > 0
+    if (partsPresent) partsFor = d
+    return partsPresent
   }
 
   async function readDbSessionMeta(id) {
@@ -572,11 +602,13 @@ export function createOpencodeCompanion(options = {}) {
     if (!meta) return null
     if (meta._schema === 'v2') {
       const rows = await queryRows('select id, seq, type, data, time_updated from session_message where session_id = ? order by seq', id)
+      const hydrated = await hydrateSessionParts(queryRows, id, rows.map(fromRow), hasSessionPartTable, { wholeSession: true })
       let userOrdinal = 0
       const all = []
       const msgs = []
-      for (const r of rows) {
-        const msg = fromRow(r)
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i]
+        const msg = hydrated[i]
         msgs.push({ ...msg, seq: r.seq })
         if (msg.type === 'user') userOrdinal++
         all.push(...messageItems(msg, r.seq, { clientMsgIdFor, userOrdinal }))
@@ -909,6 +941,106 @@ export function createOpencodeCompanion(options = {}) {
       id: (r) => r.session_id,
       updatedAt: (r) => Date.parse(r.updated_at) || 0,
     })
+  }
+
+  // #24036 wave 2: windowed history over the FULL opencode.db catalog. Unlike dbRows/listSessions this is not bounded
+  // by ROOTS (200), the 7-day listDays window or maxSessions, and it keeps archived root sessions (time_archived set)
+  // with archived:true. The shared rt.history helper applies the request window, ordering and cursor paging; the real
+  // persisted epoch times (time_updated/time_created) are preserved instead of replayed as the read moment.
+  function epochMs(value) {
+    const n = Number(value)
+    return Number.isFinite(n) && n > 0 ? n : 0
+  }
+
+  function historyRowFromDb(r) {
+    const directory = typeof r.directory === 'string' ? r.directory : ''
+    const updatedMs = epochMs(r.time_updated) || epochMs(r.time_created)
+    const createdMs = epochMs(r.time_created)
+    const row = {
+      session_id: r.id,
+      title: (typeof r.title === 'string' && r.title.trim()) || basename(directory) || 'opencode',
+      cwd: directory,
+      status: 'offline',
+      rev: 0,
+      space_id: directory,
+      space_name: basename(directory),
+      space_kind: 'opencode',
+    }
+    if (updatedMs) row.updated_at = new Date(updatedMs).toISOString()
+    if (createdMs) row.started_at = new Date(createdMs).toISOString()
+    if (epochMs(r.time_archived) > 0) row.archived = true
+    const model = parseSessionModelJson(r.model)
+    if (model) row.model = model
+    return row
+  }
+
+  // Every root session of the detected schema, archived ones included, newest first. Queries run directly on `d` so
+  // SQLite failures propagate to listHistory and produce complete:false with cached/live fallback rather than [] + complete:true.
+  function historyDbRows(d) {
+    let kind = schemaKind
+    if (!kind) {
+      const tables = new Set(d.all("select name from sqlite_master where type = 'table'").map((r) => r.name))
+      if (tables.has('session_v2') && tables.has('session_message')) {
+        schemaKind = 'v2'
+        if (db === d && tables.has('session_part')) {
+          partsFor = d
+          partsPresent = true
+        }
+        kind = 'v2'
+      } else if (tables.has('session') && tables.has('message') && tables.has('part')) {
+        schemaKind = 'v1'
+        kind = 'v1'
+      }
+    }
+    if (kind === 'v2') {
+      return d.all(
+        'select id, title, directory, model, time_created, time_updated, time_archived from session_v2 where parent_id is null order by time_updated desc',
+      )
+    }
+    if (kind === 'v1') {
+      return d.all(
+        'select id, title, directory, model, time_created, time_updated, time_archived from session where parent_id is null order by time_updated desc',
+      )
+    }
+    return []
+  }
+
+  async function listHistory(params) {
+    const rows = []
+    const seenIds = new Set()
+    let complete = true
+    try {
+      const d = await database()
+      if (!d) {
+        // No readable opencode.db (missing file, no sqlite binding or a repeated open failure): the only history this
+        // companion can know is the ACP sessions it drives in memory. The disk catalog is not proven complete.
+        complete = false
+      } else {
+        for (const r of historyDbRows(d)) {
+          if (!r?.id || seenIds.has(r.id)) continue
+          seenIds.add(r.id)
+          rows.push(historyRowFromDb(r))
+        }
+      }
+    } catch (err) {
+      resetDbIfClosed(err)
+      log(`persona: opencode list history: ${err.message}`)
+      complete = false
+      // Degrade to the last capped live catalog rather than answering an empty source.
+      for (const r of listCache.rows) {
+        if (!r?.id || seenIds.has(r.id)) continue
+        seenIds.add(r.id)
+        rows.push(historyRowFromDb(r))
+      }
+    }
+    // Sessions this companion drives over ACP may not be flushed into opencode.db yet (or opencode.db may be
+    // unavailable); always merge live in-memory sessions as listSessions does.
+    for (const [id, s] of live) {
+      if (closedSessions.has(id) || seenIds.has(id)) continue
+      seenIds.add(id)
+      rows.push(liveRow(s))
+    }
+    return rt.history(rows, params, { complete })
   }
 
   async function sessionContent(id) {

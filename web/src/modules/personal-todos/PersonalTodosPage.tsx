@@ -11,6 +11,11 @@ import { useShownManager } from "../../lib/manager-choice";
 import { href, navigate, onLinkClick } from "../../lib/router";
 import { Button, Dialog, IconButton, Loading, Menu, Pill, cx, toast, useMenu, useNow, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { dayKey, type CalendarMode, type DuePatch } from "../../lib/todo-calendar";
+import type { TodoBoardDue } from "../../lib/todo-board-wire";
+import { useDueBoundary } from "../../features/tasks/due-groups";
+import type { CalendarSlot } from "../../views/TodoCalendar";
+import { SearchField } from "../../ui/SearchField";
 import { Empty, Field, Segmented, fieldClass, inputClass, textareaClass } from "../../views/assistant/parts";
 import {
   PERSONAL_TODO_SECTION_MAX,
@@ -28,7 +33,7 @@ import {
   isItemReminding,
   isItemSomeday,
   linkedTaskPhaseTone,
-  listPersonalTodos,
+  listPersonalTodosPage,
   markPersonalTodoSomeday,
   parseRemindersImportInput,
   restorePersonalTodo,
@@ -44,6 +49,7 @@ import { PersonalTodoBoardView } from "./PersonalTodoBoardView";
 import { PersonalTodoDrawer } from "./PersonalTodoDrawer";
 import { PersonalTodoHandOffToasts } from "./PersonalTodoHandOff";
 import {
+  buildDueGroups,
   buildListSectionGroups,
   buildSectionColumns,
   dedupeSections,
@@ -55,6 +61,10 @@ import {
   saveView,
   validateSectionName,
   type PersonalTodoViewMode,
+  matchesPersonalSearch,
+  calendarDayAt,
+  calendarModeAt,
+  saveCalendarMode,
 } from "./sections";
 import "./personal-todos.css";
 
@@ -85,13 +95,22 @@ function formatShortDateTime(iso: string | null | undefined): string {
   return formatDate(ms, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
-  const manager = useShownManager();
+export function PersonalTodosPage({ path, manager: routeManager, onToggleSidebar }: ModulePageProps) {
+  const shown = useShownManager();
+  const manager = routeManager ?? shown;
   const now = useNow(60_000);
   const pathSegment = path[0];
+  const linkedItemId = pathSegment === "items" ? path[1] : undefined;
   const [view, setView] = useState<PersonalTodoViewMode>(() => resolveInitialView(path));
+  // the calendar's level and day (D3): from the address, else the level last used and today
+  const calendarMode = calendarModeAt(path);
+  const calendarAnchor = calendarDayAt(path);
   const [filter, setFilter] = useState<ListFilter>("active");
+  // The search (D2, #24893): kept on this page only, never saved, as the other search fields
+  const [query, setQuery] = useState("");
   const [items, setItems] = useState<PersonalTodo[]>([]);
+  /** Active by when it is due (#25804), from the read that gave `items`; absent from a module without it. */
+  const [due, setDue] = useState<TodoBoardDue | undefined>(undefined);
   const [savedSections, setSavedSections] = useState<string[]>(() => readSavedSections(manager));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -111,7 +130,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
   const quickInputRef = useRef<HTMLInputElement>(null);
 
   // Drawer & deletion state
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(linkedItemId ?? null);
   const [fetchedSelected, setFetchedSelected] = useState<PersonalTodo | null>(null);
   const [focusHandoffSeq, setFocusHandoffSeq] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -142,11 +161,12 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
           module: "personal-todos",
           base: "personal-todos",
           path: next === "list" ? [] : [next],
+          manager: routeManager,
         },
         true,
       );
     }
-  }, []);
+  }, [routeManager]);
 
   const updateSavedSections = useCallback(
     (updater: (prev: string[]) => string[]) => {
@@ -159,34 +179,38 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     [manager],
   );
 
-  const load = useCallback(async () => {
+  /** Reads the list (and its due buckets) again. `quiet`: no loading state and no error shown, for the read after a
+   *  write moved an item between buckets or the module's next due boundary came. */
+  const load = useCallback(async (quiet = false) => {
     loadAbort.current?.abort();
     const controller = new AbortController();
     loadAbort.current = controller;
     const seq = ++loadSeq.current;
-    setLoading(true);
-    setError("");
-    setUnavailable(false);
+    if (!quiet) {
+      setLoading(true);
+      setError("");
+      setUnavailable(false);
+    }
     try {
-      const list = await listPersonalTodos(controller.signal);
+      const page = await listPersonalTodosPage(controller.signal, manager);
       if (seq !== loadSeq.current || controller.signal.aborted) return;
-      setItems(list);
+      setItems(page.items);
+      setDue(page.due);
     } catch (e) {
-      if (seq !== loadSeq.current || controller.signal.aborted) return;
+      if (seq !== loadSeq.current || controller.signal.aborted || quiet) return;
       // A direct visit can reach the collection before the roster arrives.
       if (e instanceof ApiError && e.status === 404 && !e.isJson) setUnavailable(true);
       else setError(errorText(e));
     } finally {
       if (seq === loadSeq.current && !controller.signal.aborted) setLoading(false);
     }
-  }, []);
+  }, [manager]);
 
   useEffect(() => {
     setItems([]);
+    setDue(undefined);
     setSavedSections(readSavedSections(manager));
     setError("");
-    setSelectedId(null);
-    setFetchedSelected(null);
     setConfirmDeleteId(null);
     setDeletingId(null);
     setCreating(false);
@@ -201,6 +225,11 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     };
   }, [load, manager]);
 
+  useEffect(() => {
+    setSelectedId(linkedItemId ?? null);
+    setFetchedSelected(null);
+  }, [linkedItemId, manager]);
+
   const bumpRefresh = useCallback(() => {
     setRefreshSeq((n) => n + 1);
   }, []);
@@ -211,18 +240,36 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     bumpRefresh();
   };
 
+  // A write that changes where an item is due (its due, done or Someday) reads the list again quietly, so the module
+  // buckets it (#25804); several in a row make one read.
+  const dueReadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const readDueAgain = useCallback(() => {
+    clearTimeout(dueReadTimer.current);
+    dueReadTimer.current = setTimeout(() => void load(true), 400);
+  }, [load]);
+  useEffect(() => () => clearTimeout(dueReadTimer.current), []);
+
   const upsertItem = useCallback((updated: PersonalTodo) => {
+    let moved = false;
     setItems((prev) => {
       const idx = prev.findIndex((x) => x.id === updated.id);
       if (idx < 0) {
+        moved = !updated.schedule_only;
         return updated.schedule_only ? prev : [updated, ...prev];
       }
+      const was = prev[idx];
+      moved =
+        was.due_at !== updated.due_at ||
+        was.due_date !== updated.due_date ||
+        Boolean(was.done_at) !== Boolean(updated.done_at) ||
+        was.someday_until !== updated.someday_until;
       const next = [...prev];
       next[idx] = updated;
       return next;
     });
     setFetchedSelected((cur) => (cur?.id === updated.id ? updated : cur));
-  }, []);
+    if (moved) readDueAgain();
+  }, [readDueAgain]);
 
   const currentScopeGen = scopeGen.current;
 
@@ -256,11 +303,33 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
 
   const visibleItems = useMemo(() => {
     return items.filter((item) => {
+      if (!matchesPersonalSearch(item, query)) return false;
       if (filter === "done") return isItemDone(item);
       if (filter === "someday") return isItemSomeday(item, now);
       return !isItemDone(item) && !isItemSomeday(item, now);
     });
-  }, [items, filter, now]);
+  }, [items, filter, now, query]);
+
+  // the search field beside the filter: on a phone a row of its own; the same field as the To-dos page's search
+  const searchField = (
+    <SearchField
+      tone="inset"
+      value={query}
+      onChange={setQuery}
+      placeholder={t("personal-todos.search_placeholder")}
+      className="w-full sm:w-60"
+    />
+  );
+  // nothing the search found: said in the results' place, with the way back
+  const searchMissed = query.trim() !== "" && visibleItems.length === 0 && items.length > 0 ? (
+    <div className="rounded-card bg-surface shadow-card" data-testid="personal-todos-search-empty">
+      <Empty
+        icon="search"
+        title={t("personal-todos.search_empty_title", { query: query.trim() })}
+        action={<Button size="sm" tone="secondary" onClick={() => setQuery("")}>{t("personal-todos.search_clear")}</Button>}
+      />
+    </div>
+  ) : null;
 
   const defaultSectionLabel = t("personal-todos.section_default");
 
@@ -274,6 +343,15 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     [visibleItems, existingSections, defaultSectionLabel],
   );
 
+  // Active by when it is due (#25804), the iPhone's sections: the module's buckets as it sends them, nothing bucketed
+  // here. A list they leave nothing of stays as it was.
+  const dueGroups = useMemo(() => {
+    if (filter !== "active" || !due) return null;
+    const joined = buildDueGroups(due, visibleItems, query.trim() !== "");
+    return joined.groups.length ? joined : null;
+  }, [filter, due, visibleItems, query]);
+  useDueBoundary(dueGroups ? due?.next_boundary : undefined, readDueAgain);
+
   const openDrawerFor = useCallback((item: PersonalTodo, focusHandoff = false) => {
     setSelectedId(item.id);
     if (item.schedule_only) setFetchedSelected(item);
@@ -283,7 +361,16 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
   const closeDrawer = useCallback(() => {
     setSelectedId(null);
     setFetchedSelected(null);
-  }, []);
+    if (linkedItemId) {
+      navigate({
+        name: "module",
+        module: "personal-todos",
+        base: "personal-todos",
+        path: view === "list" ? [] : [view],
+        manager: routeManager,
+      }, true);
+    }
+  }, [linkedItemId, routeManager, view]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -302,7 +389,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
         ...due,
         ...(remindIso ? { remind_at: remindIso } : {}),
         ...(quickPriority ? { priority: quickPriority } : {}),
-      });
+      }, manager);
       if (scopeGen.current !== gen) return;
       upsertItem(created);
       setQuickTitle("");
@@ -330,7 +417,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     // Optimistic local feedback before network round-trip
     upsertItem({ ...item, done_at: nextDone ? new Date().toISOString() : null });
     try {
-      const saved = await editPersonalTodo(item.id, { done: nextDone });
+      const saved = await editPersonalTodo(item.id, { done: nextDone }, manager);
       if (scopeGen.current !== gen) return;
       upsertItem(saved);
       bumpRefresh();
@@ -341,7 +428,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
           label: t("personal-todos.undo"),
           run: () => {
             if (scopeGen.current !== gen) return;
-            void editPersonalTodo(item.id, { done: !nextDone })
+            void editPersonalTodo(item.id, { done: !nextDone }, manager)
               .then((reverted) => {
                 if (scopeGen.current !== gen) return;
                 upsertItem(reverted);
@@ -365,8 +452,8 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     const currentlySomeday = isItemSomeday(item, now);
     try {
       const saved = currentlySomeday
-        ? await clearPersonalTodoSomeday(item.id)
-        : await markPersonalTodoSomeday(item.id);
+        ? await clearPersonalTodoSomeday(item.id, manager)
+        : await markPersonalTodoSomeday(item.id, undefined, manager);
       if (scopeGen.current !== gen) return;
       upsertItem(saved);
       bumpRefresh();
@@ -379,14 +466,14 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
   const handleRestore = async (item: PersonalTodo) => {
     const gen = scopeGen.current;
     try {
-      let saved = await restorePersonalTodo(item.id);
+      let saved = await restorePersonalTodo(item.id, manager);
       if (scopeGen.current !== gen) return;
       if (isItemSomeday(saved, Date.now())) {
-        saved = await clearPersonalTodoSomeday(saved.id);
+        saved = await clearPersonalTodoSomeday(saved.id, manager);
         if (scopeGen.current !== gen) return;
       }
       if (isItemDone(saved) && !saved.schedule_only) {
-        saved = await editPersonalTodo(saved.id, { done: false });
+        saved = await editPersonalTodo(saved.id, { done: false }, manager);
         if (scopeGen.current !== gen) return;
       }
       upsertItem(saved);
@@ -403,12 +490,11 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     const gen = scopeGen.current;
     setDeletingId(item.id);
     try {
-      await deletePersonalTodo(item.id);
+      await deletePersonalTodo(item.id, manager);
       if (scopeGen.current !== gen) return;
       setItems((prev) => prev.filter((x) => x.id !== item.id));
       if (selectedId === item.id) {
-        setSelectedId(null);
-        setFetchedSelected(null);
+        closeDrawer();
       }
       setConfirmDeleteId(null);
       bumpRefresh();
@@ -428,7 +514,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     }
     const gen = scopeGen.current;
     try {
-      const fetched = await getPersonalTodo(entry.id);
+      const fetched = await getPersonalTodo(entry.id, undefined, manager);
       if (scopeGen.current !== gen) return;
       setFetchedSelected(fetched);
       setSelectedId(fetched.id);
@@ -437,7 +523,8 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     }
   };
 
-  const handleToggleCalendarEntryDone = async (entry: PersonalCalendarEntry) => {
+  /** A calendar tick: the list's own (optimistic, Undo in its toast); an item the list has not read, through the module. */
+  const handleToggleCalendarEntryDone = async (entry: PersonalCalendarEntry, done: boolean) => {
     if (entry.schedule_only) return;
     const existing = items.find((x) => x.id === entry.id);
     if (existing) {
@@ -446,7 +533,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     }
     const gen = scopeGen.current;
     try {
-      const saved = await editPersonalTodo(entry.id, { done: !entry.done });
+      const saved = await editPersonalTodo(entry.id, { done }, manager);
       if (scopeGen.current !== gen) return;
       upsertItem(saved);
       bumpRefresh();
@@ -455,12 +542,38 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
     }
   };
 
-  const handleAddForCalendarDay = (day: string) => {
+  /** A to-do dragged to another time or day (D3): its due date through the module, the other one cleared. True once
+   *  saved; a failure is said, and the calendar puts it back. */
+  const handleMoveCalendarEntry = async (entry: PersonalCalendarEntry, patch: DuePatch): Promise<boolean> => {
+    const gen = scopeGen.current;
+    try {
+      const saved = await editPersonalTodo(entry.id, { due_at: patch.due_at ?? null, due_date: patch.due_date ?? null }, manager);
+      if (scopeGen.current !== gen) return false;
+      if (items.some((x) => x.id === saved.id)) upsertItem(saved);
+      return true;
+    } catch (err) {
+      if (scopeGen.current === gen) toast(t("personal-todos.move_failed", { error: errorText(err) }), "error");
+      return false;
+    }
+  };
+
+  /** A click on an empty slot: the quick add, due there (its time in a day or a week). */
+  const handleAddForCalendarSlot = (slot: CalendarSlot) => {
     handleChangeView("list");
     setFilter("active");
-    setQuickDueDate(day);
+    setQuickDueDate(dayKey(slot.day));
+    if (slot.at !== undefined) {
+      const at = new Date(slot.at);
+      setQuickDueTime(`${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`);
+    }
     setShowQuickDetails(true);
     requestAnimationFrame(() => quickInputRef.current?.focus());
+  };
+
+  /** The calendar's level and day, in the address (/personal-todos/calendar/<mode>/<day>); a new day replaces it. */
+  const showCalendarAt = (mode: CalendarMode, day: number, replace = false) => {
+    saveCalendarMode(mode);
+    navigate({ name: "module", module: "personal-todos", base: "personal-todos", path: ["calendar", mode, dayKey(day)], manager: routeManager }, replace);
   };
 
   const handleInlineCreate = useCallback(
@@ -473,7 +586,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
         const created = await createPersonalTodo({
           title: trimmed,
           ...(sec ? { section: sec } : {}),
-        });
+        }, manager);
         if (scopeGen.current !== gen) return false;
         upsertItem(created);
         setFilter("active");
@@ -488,7 +601,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
         return false;
       }
     },
-    [bumpRefresh, openDrawerFor, upsertItem],
+    [bumpRefresh, manager, openDrawerFor, upsertItem],
   );
 
   const handleMoveSection = useCallback(
@@ -512,7 +625,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
       upsertItem(optimistic);
 
       try {
-        const saved = await editPersonalTodo(item.id, { section: toSection });
+        const saved = await editPersonalTodo(item.id, { section: toSection }, manager);
         if (scopeGen.current !== gen || moveSeqRef.current.get(item.id) !== seq) return;
         upsertItem(saved);
         toast(
@@ -530,7 +643,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
         toast(t("personal-todos.board_move_failed", { error: errorText(err) }), "error");
       }
     },
-    [existingSections, updateSavedSections, upsertItem],
+    [existingSections, manager, updateSavedSections, upsertItem],
   );
 
   const handleCreateSection = useCallback(
@@ -570,7 +683,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
       }
 
       const settled = await Promise.allSettled(
-        affected.map((it) => editPersonalTodo(it.id, { section: nextName })),
+        affected.map((it) => editPersonalTodo(it.id, { section: nextName }, manager)),
       );
       if (scopeGen.current !== gen) return false;
 
@@ -618,7 +731,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
       toast(t("personal-todos.section_rename_failed", { error: errorText(firstError) }), "error");
       return false;
     },
-    [existingSections, items, updateSavedSections],
+    [existingSections, items, manager, updateSavedSections],
   );
 
   const handleDeleteEmptySection = useCallback(
@@ -710,7 +823,8 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
         <div
           className={cx(
             "flex min-h-0 min-w-0 flex-1 flex-col px-4 py-4 sm:px-6",
-            view === "board" ? "overflow-hidden" : "overflow-y-auto",
+            // the board and the calendar scroll inside themselves (the calendar's axis, #27121), the list as a page
+            view === "board" || view === "calendar" ? "overflow-hidden" : "overflow-y-auto",
           )}
           onClick={(e) => {
             if (selectedItem && e.target === e.currentTarget) {
@@ -724,7 +838,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
               view === "board"
                 ? "min-h-0 max-w-none"
                 : view === "calendar"
-                  ? "max-w-5xl"
+                  ? "min-h-0 max-w-5xl"
                   : "max-w-3xl",
             )}
           >
@@ -732,9 +846,16 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
               <PersonalCalendarView
                 manager={manager}
                 refreshSeq={refreshSeq}
-                onSelectEntry={(entry) => void handleSelectCalendarEntry(entry)}
-                onToggleEntryDone={(entry) => void handleToggleCalendarEntryDone(entry)}
-                onAddForDay={handleAddForCalendarDay}
+                mode={calendarMode}
+                anchor={calendarAnchor}
+                selectedId={selectedItem?.id}
+                onMode={(m, day) => showCalendarAt(m, day ?? calendarAnchor)}
+                onAnchor={(day) => showCalendarAt(calendarMode, day, true)}
+                onOpen={(entry) => void handleSelectCalendarEntry(entry)}
+                onToggleDone={(entry, done) => void handleToggleCalendarEntryDone(entry, done)}
+                onMove={handleMoveCalendarEntry}
+                onAdd={handleAddForCalendarSlot}
+                onShowList={() => handleChangeView("list")}
               />
             ) : view === "board" ? (
               <>
@@ -750,6 +871,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
                     ]}
                     onChange={setFilter}
                   />
+                  {searchField}
                 </div>
 
                 {error && (
@@ -765,6 +887,8 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
                   <div className="flex flex-1 items-center justify-center rounded-card bg-surface py-12 shadow-card">
                     <Loading />
                   </div>
+                ) : searchMissed ? (
+                  searchMissed
                 ) : (
                   <PersonalTodoBoardView
                     columns={boardColumns}
@@ -923,6 +1047,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
                     ]}
                     onChange={setFilter}
                   />
+                  {searchField}
                 </div>
 
                 {error && (
@@ -938,6 +1063,8 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
                   <div className="flex items-center justify-center rounded-card bg-surface py-12 shadow-card">
                     <Loading />
                   </div>
+                ) : searchMissed ? (
+                  searchMissed
                 ) : visibleItems.length === 0 ? (
                   <div className="rounded-card bg-surface shadow-card">
                     <Empty
@@ -956,6 +1083,66 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
                           ? t("personal-todos.empty_someday_body")
                           : t("personal-todos.empty_active_body")}
                     </Empty>
+                  </div>
+                ) : dueGroups ? (
+                  <div className="flex flex-col gap-3.5" data-testid="personal-todos-list">
+                    {dueGroups.groups.map((group) => (
+                      <section key={group.key} data-testid="personal-todos-due-section" data-due={group.key} className="flex flex-col gap-1.5">
+                        <div className="flex items-center gap-1.5 px-1">
+                          <h2 className={cx("truncate text-label font-semibold", group.key === "overdue" ? "text-red" : "text-ink-2")}>
+                            {t(`personal-todos.due_group_${group.key}`)}
+                          </h2>
+                          <span className={cx("text-submeta tabular-nums", group.key === "overdue" ? "text-red" : "text-ink-3")}>
+                            {group.count}
+                          </span>
+                        </div>
+                        <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
+                          {group.items.map((item) => (
+                            <PersonalTodoRow
+                              key={item.id}
+                              item={item}
+                              overdue={group.key === "overdue"}
+                              now={now}
+                              manager={manager}
+                              selected={selectedItem?.id === item.id}
+                              confirmingDelete={confirmDeleteId === item.id}
+                              deleting={deletingId === item.id}
+                              onToggleDone={() => void handleToggleDone(item)}
+                              onOpenDetails={() => openDrawerFor(item, false)}
+                              onOpenHandOff={() => openDrawerFor(item, true)}
+                              onSomedayToggle={() => void handleSomedayToggle(item)}
+                              onRestore={() => void handleRestore(item)}
+                              onRequestDelete={() => setConfirmDeleteId(item.id)}
+                              onCancelDelete={() => setConfirmDeleteId(null)}
+                              onConfirmDelete={() => void handleDelete(item)}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    ))}
+                    {dueGroups.rest.length > 0 && (
+                      <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card" data-testid="personal-todos-due-rest">
+                        {dueGroups.rest.map((item) => (
+                          <PersonalTodoRow
+                            key={item.id}
+                            item={item}
+                            now={now}
+                            manager={manager}
+                            selected={selectedItem?.id === item.id}
+                            confirmingDelete={confirmDeleteId === item.id}
+                            deleting={deletingId === item.id}
+                            onToggleDone={() => void handleToggleDone(item)}
+                            onOpenDetails={() => openDrawerFor(item, false)}
+                            onOpenHandOff={() => openDrawerFor(item, true)}
+                            onSomedayToggle={() => void handleSomedayToggle(item)}
+                            onRestore={() => void handleRestore(item)}
+                            onRequestDelete={() => setConfirmDeleteId(item.id)}
+                            onCancelDelete={() => setConfirmDeleteId(null)}
+                            onConfirmDelete={() => void handleDelete(item)}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ) : listGroups ? (
                   <div className="flex flex-col gap-3.5" data-testid="personal-todos-list">
@@ -1070,6 +1257,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
 
       {importOpen && (
         <ImportRemindersDialog
+          manager={manager}
           onClose={() => setImportOpen(false)}
           onImported={() => {
             void load();
@@ -1084,6 +1272,7 @@ export function PersonalTodosPage({ path, onToggleSidebar }: ModulePageProps) {
 function PersonalTodoRow({
   item,
   now,
+  overdue: overdueBucket,
   manager,
   selected,
   confirmingDelete,
@@ -1099,6 +1288,8 @@ function PersonalTodoRow({
 }: {
   item: PersonalTodo;
   now: number;
+  /** In the module's overdue bucket (#25804); undefined without the module's buckets, which reads its own due. */
+  overdue?: boolean;
   manager: string;
   selected: boolean;
   confirmingDelete: boolean;
@@ -1115,7 +1306,7 @@ function PersonalTodoRow({
   const menu = useMenu();
   const done = isItemDone(item);
   const someday = isItemSomeday(item, now);
-  const overdue = isItemOverdue(item, now);
+  const overdue = overdueBucket ?? isItemOverdue(item, now);
   const reminding = isItemReminding(item);
   const dueText = formatDueBadge(item);
   const progress = checklistProgress(item.checklist);
@@ -1365,9 +1556,11 @@ function PersonalTodoRow({
 }
 
 function ImportRemindersDialog({
+  manager,
   onClose,
   onImported,
 }: {
+  manager: string;
   onClose: () => void;
   onImported: () => void;
 }) {
@@ -1411,7 +1604,7 @@ function ImportRemindersDialog({
     setBusy(true);
     setError("");
     try {
-      const res = await importAppleReminders(parsed.items);
+      const res = await importAppleReminders(parsed.items, manager);
       if (!mounted.current) return;
       setResult(res);
       onImported();

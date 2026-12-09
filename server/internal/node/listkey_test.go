@@ -15,6 +15,9 @@ func listKeyFmt(list []proto.Session) string {
 	for _, s := range list {
 		fmt.Fprintf(&b, "%s|%s|%s|%s|%s|%s|%s|%s|%d|%q|%s|%s\n", s.SessionID, s.Status, s.Title, s.PaneID, s.SpaceName, s.ParentSpaceID, s.SlotName, s.LastText, s.UpdatedAt.Unix()/10, s.Queued, s.Suggestion, s.SpawnFrom)
 		fmt.Fprintf(&b, "hierarchy:%q/%q/%q/%q/%v/%q/%q/%q/%q/%q\n", s.ParentThreadID, s.ParentSessionID, s.ParentAgentID(), s.RootSessionID, s.IsSubagent, s.RepoRoot, s.Worktree, s.Branch, s.SpaceID, s.SpaceKind)
+		if h := s.Hierarchy; h != nil && (h.CurrentCwd != "" || h.CurrentWorktree != "" || h.CurrentBranch != "") {
+			fmt.Fprintf(&b, "current-place:%q/%q/%q\n", h.CurrentCwd, h.CurrentWorktree, h.CurrentBranch)
+		}
 		if h := s.Hierarchy; h != nil {
 			fmt.Fprintf(&b, "lineage:%q/%d\n", h.AskingParentSessionID, unixOf(&h.StartedAt))
 		}
@@ -22,7 +25,7 @@ func listKeyFmt(list []proto.Session) string {
 			fmt.Fprintf(&b, "aliases:%q\n", a)
 		}
 		if s.Activity != "" {
-			fmt.Fprintf(&b, "activity:%s/%d\n", s.Activity, unixOf(s.ActivityAt))
+			fmt.Fprintf(&b, "activity:%s/%s/%d\n", s.Activity, s.ActivityOriginal(), unixOf(s.ActivityAt))
 		}
 		if s.SourceKind == "runtime" {
 			fmt.Fprintf(&b, "runtime-state:%q/%q/%v/%q\n", s.Cwd, s.Launcher, s.StartedByPersona, s.WorkspaceID)
@@ -57,6 +60,9 @@ func listKeyFmt(list []proto.Session) string {
 		}
 		b.WriteString(fmt.Sprint(s.BackgroundWaiting) + ",")
 		b.WriteString(fmt.Sprint(uint32(s.BackgroundStalledSince)) + "\n")
+		if s.ForegroundStalledSince != 0 {
+			fmt.Fprintf(&b, "foreground-stalled:%d\n", s.ForegroundStalledSince)
+		}
 		for _, t := range s.BackgroundEnded() {
 			fmt.Fprintf(&b, "ended:%s/%s/%d\n", t.ID, t.Status, unixOf(t.EndedAt))
 		}
@@ -238,6 +244,7 @@ func listKeyVariants() (proto.Session, map[string]proto.Session) {
 		"activity_none":           func(s *proto.Session) { s.Activity = "" },
 		"activity_at":             func(s *proto.Session) { later := act.Add(3 * time.Second); s.ActivityAt = &later },
 		"activity_nil":            func(s *proto.Session) { s.ActivityAt = nil },
+		"activity_words":          func(s *proto.Session) { s.SetActivityParts("", "Send the group message") },
 		"attention":               func(s *proto.Session) { s.AttentionReason = "等你\"确认\"" },
 		"failure":                 func(s *proto.Session) { s.FailureReason = "" },
 		"external_url":            func(s *proto.Session) { s.ExternalURL = "https://example.com/u" },
@@ -308,6 +315,7 @@ func listKeyVariants() (proto.Session, map[string]proto.Session) {
 		"subagent_new":       func(s *proto.Session) { s.Subagents = append(s.Subagents, proto.Subagent{ID: "a2"}) },
 		"background_waiting": func(s *proto.Session) { s.BackgroundWaiting = !s.BackgroundWaiting },        // #6045
 		"background_stalled": func(s *proto.Session) { s.BackgroundStalledSince = proto.UnixTime32Of(at) }, // #13744
+		"foreground_stalled": func(s *proto.Session) { s.ForegroundStalledSince = proto.UnixTime32Of(at) },
 		// a new call shows at once (#5602), not with the next 10 s of updated_at
 		"subagent_step": func(s *proto.Session) {
 			s.Subagents = []proto.Subagent{{ID: "a1", Running: true, UpdatedAt: at, Steps: 1, LastTool: &proto.WorkflowTool{ID: "toolu_1", Name: "Read"}}}

@@ -9,22 +9,25 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/modules/engines-extra/rexcli"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type fakeRex struct {
-	mu      sync.Mutex
-	ls      string
-	views   map[string]string
-	procs   map[string]string
-	titles  map[string]string
-	clients map[string]string
-	capture string
-	errs    map[string]error
-	calls   []fakeRexCall
+	mu       sync.Mutex
+	ls       string
+	views    map[string]string
+	procs    map[string]string
+	titles   map[string]string
+	statuses map[string]string
+	clients  map[string]string
+	capture  string
+	errs     map[string]error
+	calls    []fakeRexCall
 }
 
 type fakeRexCall struct {
@@ -87,6 +90,11 @@ func (f *fakeRex) run(_ context.Context, _ string, stdin []byte, args ...string)
 				return []byte(t), nil
 			}
 			return []byte(`{"title":""}`), nil
+		case "program_status":
+			if statuses, ok := f.statuses[bid]; ok {
+				return []byte(statuses), nil
+			}
+			return []byte(`{"records":[]}`), nil
 		}
 	case "api":
 		// api call [-s S] METHOD [-]
@@ -510,6 +518,628 @@ func TestRexHostRememberInvalidatesStaleViewAndPreservesMappingAcrossInflightLoo
 		}
 		if a.PaneID != "rex:block:new" || a.Agent != "claude" {
 			t.Fatalf("Agent = %+v, want rex:block:new claude", a)
+		}
+	})
+}
+
+func TestRexLookCancellationDoesNotPoisonCacheOrReturnPartial(t *testing.T) {
+	oldRead := readRexProcArgv
+	readRexProcArgv = func(int) []string { return nil }
+	defer func() { readRexProcArgv = oldRead }()
+
+	t.Run("first call canceled does not cache failErr", func(t *testing.T) {
+		f := sampleRex()
+		cctx, cancel := context.WithCancel(context.Background())
+		var cancelFirst sync.Once
+		client := rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			if slices.Contains(args, "ls") {
+				hit := false
+				cancelFirst.Do(func() {
+					hit = true
+					cancel()
+				})
+				if hit {
+					return nil, errors.New("signal: killed")
+				}
+			}
+			return f.run(ctx, bin, stdin, args...)
+		})
+		h := New(client)
+
+		// Pre-canceled context returns context.Canceled without caching failErr.
+		preCtx, preCancel := context.WithCancel(context.Background())
+		preCancel()
+		if _, err := h.Snapshot(preCtx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("pre-canceled Snapshot = %v, want context.Canceled", err)
+		}
+
+		// Mid-Sessions cancellation returns context.Canceled without caching failErr.
+		if _, err := h.Snapshot(cctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled Sessions Snapshot = %v, want context.Canceled", err)
+		}
+
+		// Immediate healthy call succeeds (failErr was not cached).
+		l, err := h.Snapshot(context.Background())
+		if err != nil {
+			t.Fatalf("healthy Snapshot after canceled call failed: %v", err)
+		}
+		if len(l.Panes) != 4 {
+			t.Fatalf("panes = %d, want 4", len(l.Panes))
+		}
+	})
+
+	t.Run("mid-session-view cancel returns ctx.Err and preserves cache and remembered", func(t *testing.T) {
+		f := sampleRex()
+		f.ls = `{"sessions":[{"session_id":"session:s1","label":"workspace-1"},{"session_id":"session:s2","label":"workspace-2"}]}`
+		f.views["session:s2"] = `{"revision":1,"session_id":"session:s2","label":"workspace-2","windows":[
+			{"window_id":"window:w3","label":"w3","layers":[{"layer_id":"layer:l3","kind":"tiled","blocks":[
+				{"block_id":"block:b5","label":"shell","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell"}
+			]}]}
+		]}`
+		f.procs["block:b5"] = `{"foreground":{"pid":501,"name":"claude","argv0":"claude","cwd":"/home/me/s2"}}`
+		f.titles["block:b5"] = `{"title":"s2"}`
+
+		cctx, cancel := context.WithCancel(context.Background())
+		var armMu sync.Mutex
+		var armed bool
+		h := New(rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			armMu.Lock()
+			isArmed := armed
+			armMu.Unlock()
+			if isArmed && slices.Contains(args, "session.view") && slices.Contains(args, "session:s2") {
+				cancel()
+				return nil, context.Canceled
+			}
+			return f.run(ctx, bin, stdin, args...)
+		}))
+
+		if _, err := h.Snapshot(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		h.remember("session:s2", "window:new", "block:new")
+		h.mu.Lock()
+		prevView := h.view
+		prevViewAt := time.Now()
+		h.viewAt = prevViewAt
+		h.mu.Unlock()
+
+		armMu.Lock()
+		armed = true
+		armMu.Unlock()
+		if l, err := h.Snapshot(cctx); !errors.Is(err, context.Canceled) || l != nil {
+			t.Fatalf("mid-session canceled Snapshot = (%v, %v), want (nil, context.Canceled)", l, err)
+		}
+
+		h.mu.Lock()
+		gotView := h.view
+		gotViewAt := h.viewAt
+		gotRem := h.remembered["block:new"]
+		gotFail := h.failErr
+		h.mu.Unlock()
+		if gotView != prevView || !gotViewAt.Equal(prevViewAt) {
+			t.Fatalf("existing cached view was overwritten by canceled Snapshot")
+		}
+		if gotRem != "session:s2" {
+			t.Fatalf("remembered[block:new] = %q, want session:s2", gotRem)
+		}
+		if gotFail != nil {
+			t.Fatalf("failErr = %v, want nil", gotFail)
+		}
+		armMu.Lock()
+		armed = false
+		armMu.Unlock()
+		agents, err := h.Agents(context.Background())
+		if err != nil || len(agents) != 2 {
+			t.Fatalf("Agents after canceled Snapshot = (%d, %v), want (2, nil)", len(agents), err)
+		}
+	})
+
+	t.Run("mid-process-query cancel returns ctx.Err and preserves cache and remembered", func(t *testing.T) {
+		f := sampleRex()
+		cctx, cancel := context.WithCancel(context.Background())
+		var armMu sync.Mutex
+		var armed bool
+		var cancelOnce sync.Once
+		h := New(rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			armMu.Lock()
+			isArmed := armed
+			armMu.Unlock()
+			if isArmed && slices.Contains(args, "process") {
+				cancelOnce.Do(cancel)
+				return nil, context.Canceled
+			}
+			return f.run(ctx, bin, stdin, args...)
+		}))
+
+		if _, err := h.Snapshot(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		h.remember("session:s1", "window:tab2", "block:tab2")
+		h.mu.Lock()
+		prevView := h.view
+		h.viewAt = time.Now()
+		h.mu.Unlock()
+
+		armMu.Lock()
+		armed = true
+		armMu.Unlock()
+		if l, err := h.Snapshot(cctx); !errors.Is(err, context.Canceled) || l != nil {
+			t.Fatalf("mid-process canceled Snapshot = (%v, %v), want (nil, context.Canceled)", l, err)
+		}
+
+		h.mu.Lock()
+		gotView := h.view
+		gotRem := h.remembered["block:tab2"]
+		gotFail := h.failErr
+		h.mu.Unlock()
+		if gotView != prevView || gotRem != "session:s1" || gotFail != nil {
+			t.Fatalf("cache mutated after mid-process cancel: sameView=%v rem=%q failErr=%v", gotView == prevView, gotRem, gotFail)
+		}
+	})
+
+	t.Run("mid-title cancel skips program_status and preserves cache and remembered", func(t *testing.T) {
+		f := sampleRex()
+		f.statuses = map[string]string{
+			"block:b1": `{"records":[{"app":"claude-code","state":"working","owner":{"pid":101,"name":"2.1.329"}}]}`,
+		}
+		cctx, cancel := context.WithCancel(context.Background())
+		var armMu sync.Mutex
+		var armed bool
+		var cancelOnce sync.Once
+		h := New(rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			armMu.Lock()
+			isArmed := armed
+			armMu.Unlock()
+			if isArmed && slices.Contains(args, "title") && slices.Contains(args, "block:b1") {
+				cancelOnce.Do(cancel)
+				return nil, context.Canceled
+			}
+			return f.run(ctx, bin, stdin, args...)
+		}))
+
+		if _, err := h.Snapshot(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		h.remember("session:s1", "window:tab2", "block:tab2")
+		h.mu.Lock()
+		prevView := h.view
+		h.viewAt = time.Now()
+		h.mu.Unlock()
+		statusBefore := len(f.calledMethod("program_status"))
+
+		armMu.Lock()
+		armed = true
+		armMu.Unlock()
+		if l, err := h.Snapshot(cctx); !errors.Is(err, context.Canceled) || l != nil {
+			t.Fatalf("mid-title canceled Snapshot = (%v, %v), want (nil, context.Canceled)", l, err)
+		}
+
+		// Canceled block:b1 must not issue a redundant program_status call after title cancellation.
+		for _, call := range f.calledMethod("program_status")[statusBefore:] {
+			if slices.Contains(call.args, "block:b1") {
+				t.Fatalf("program_status called for block:b1 after title cancellation: %v", call.args)
+			}
+		}
+		h.mu.Lock()
+		gotView := h.view
+		gotRem := h.remembered["block:tab2"]
+		gotFail := h.failErr
+		h.mu.Unlock()
+		if gotView != prevView || gotRem != "session:s1" || gotFail != nil {
+			t.Fatalf("cache mutated after mid-title cancel: sameView=%v rem=%q failErr=%v", gotView == prevView, gotRem, gotFail)
+		}
+	})
+
+	t.Run("mid-program-status cancel preserves cached OSC7501 view and remembered", func(t *testing.T) {
+		f := sampleRex()
+		f.statuses = map[string]string{
+			"block:b1": `{"records":[{"app":"claude-code","state":"blocked","kind":"permission","msg":"Approve?","owner":{"pid":101,"name":"2.1.329"}}]}`,
+		}
+		cctx, cancel := context.WithCancel(context.Background())
+		var armMu sync.Mutex
+		var armed bool
+		var cancelOnce sync.Once
+		h := New(rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			armMu.Lock()
+			isArmed := armed
+			armMu.Unlock()
+			if isArmed && slices.Contains(args, "program_status") && slices.Contains(args, "block:b1") {
+				cancelOnce.Do(cancel)
+				return nil, context.Canceled
+			}
+			return f.run(ctx, bin, stdin, args...)
+		}))
+
+		l0, err := h.Snapshot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l0.Panes[0].OSC7501 == nil || l0.Panes[0].OSC7501.State != dialogwire.OSC7501Blocked {
+			t.Fatalf("initial OSC7501 = %+v, want blocked", l0.Panes[0].OSC7501)
+		}
+		h.remember("session:s1", "window:tab2", "block:tab2")
+		h.mu.Lock()
+		prevView := h.view
+		prevViewAt := time.Now()
+		h.viewAt = prevViewAt
+		h.mu.Unlock()
+
+		armMu.Lock()
+		armed = true
+		armMu.Unlock()
+		if l, err := h.Snapshot(cctx); !errors.Is(err, context.Canceled) || l != nil {
+			t.Fatalf("mid-program-status canceled Snapshot = (%v, %v), want (nil, context.Canceled)", l, err)
+		}
+
+		h.mu.Lock()
+		gotView := h.view
+		gotViewAt := h.viewAt
+		gotRem := h.remembered["block:tab2"]
+		gotFail := h.failErr
+		h.mu.Unlock()
+		if gotView != prevView || !gotViewAt.Equal(prevViewAt) || gotRem != "session:s1" || gotFail != nil {
+			t.Fatalf("cache mutated after mid-program-status cancel: sameView=%v sameViewAt=%v rem=%q failErr=%v", gotView == prevView, gotViewAt.Equal(prevViewAt), gotRem, gotFail)
+		}
+		armMu.Lock()
+		armed = false
+		armMu.Unlock()
+		agents, err := h.Agents(context.Background())
+		if err != nil || len(agents) != 1 || agents[0].OSC7501 == nil || agents[0].OSC7501.State != dialogwire.OSC7501Blocked {
+			t.Fatalf("cached Agents after canceled Snapshot = (%+v, %v), want preserved OSC7501 blocked", agents, err)
+		}
+	})
+
+	t.Run("Agent mid-program-status cancel returns ctx.Err instead of degraded row", func(t *testing.T) {
+		f := sampleRex()
+		f.statuses = map[string]string{
+			"block:b1": `{"records":[{"app":"claude-code","state":"blocked","kind":"permission","msg":"Approve?","owner":{"pid":101,"name":"2.1.329"}}]}`,
+		}
+		actx, acancel := context.WithCancel(context.Background())
+		var agentArmMu sync.Mutex
+		var agentArmed bool
+		h := New(rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			agentArmMu.Lock()
+			isAgentArmed := agentArmed
+			agentArmMu.Unlock()
+			if isAgentArmed && slices.Contains(args, "program_status") && slices.Contains(args, "block:b1") {
+				acancel()
+				return nil, context.Canceled
+			}
+			return f.run(ctx, bin, stdin, args...)
+		}))
+		if _, err := h.Snapshot(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		agentArmMu.Lock()
+		agentArmed = true
+		agentArmMu.Unlock()
+		if a, err := h.Agent(actx, host.PaneRef{Kind: host.Rex, ID: "block:b1"}); !errors.Is(err, context.Canceled) || a != nil {
+			t.Fatalf("mid-program-status canceled Agent = (%+v, %v), want (nil, context.Canceled)", a, err)
+		}
+	})
+
+	t.Run("inflight stale look does not clear newer generation failErr", func(t *testing.T) {
+		f := sampleRex()
+		inLook := make(chan struct{})
+		releaseLook := make(chan struct{})
+		var gateOnce sync.Once
+		client := rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			if slices.Contains(args, "session.view") {
+				gateOnce.Do(func() {
+					close(inLook)
+					<-releaseLook
+				})
+			}
+			return f.run(ctx, bin, stdin, args...)
+		})
+		h := New(client)
+
+		snapDone := make(chan error, 1)
+		go func() {
+			_, err := h.Snapshot(context.Background())
+			snapDone <- err
+		}()
+		<-inLook
+
+		// Advance generation via remember, then record a newer generation failure.
+		h.remember("session:s1", "window:tab2", "block:tab2")
+		f.mu.Lock()
+		f.errs = map[string]error{"ls": errors.New("exit status 1: Error: no Rex server is running, and autostart is disabled")}
+		f.mu.Unlock()
+		if _, err := h.Snapshot(context.Background()); !errors.Is(err, host.ErrNotRunning) {
+			t.Fatalf("newer generation Snapshot = %v, want host.ErrNotRunning", err)
+		}
+
+		// Finish stale gen-0 Snapshot; it must not clear gen-1's cached failErr.
+		close(releaseLook)
+		if err := <-snapDone; err != nil {
+			t.Fatalf("stale Snapshot = %v", err)
+		}
+		h.mu.Lock()
+		gotFail := h.failErr
+		h.mu.Unlock()
+		if !errors.Is(gotFail, host.ErrNotRunning) {
+			t.Fatalf("failErr = %v, want host.ErrNotRunning preserved", gotFail)
+		}
+	})
+}
+
+func TestRexHostStaleSessionAndAgentRefresh(t *testing.T) {
+	ctx := context.Background()
+	paneB1 := host.PaneRef{Kind: host.Rex, ID: "block:b1"}
+
+	// newSessionScopedRex builds a fake Rex where every session-scoped CLI/API call verifies that
+	// the target block or window belongs to the session passed in -s.
+	newSessionScopedRex := func() (*fakeRex, *rexcli.Client, map[string]string) {
+		f := sampleRex()
+		f.capture = "from session\n"
+		owner := map[string]string{
+			"window:w1": "session:s1",
+			"block:b1":  "session:s1",
+			"window:w2": "session:s1",
+			"block:b2":  "session:s1",
+			"block:b3":  "session:s1",
+			"block:b4":  "session:s1",
+		}
+		client := rexcli.NewWith(func() string { return "rex" }, func(ctx context.Context, bin string, stdin []byte, args ...string) ([]byte, error) {
+			rest := args
+			if len(rest) > 0 && rest[0] == "--autostart=false" {
+				rest = rest[1:]
+			}
+			var sid, bid string
+			for i := 0; i < len(rest); i++ {
+				if rest[i] == "-s" && i+1 < len(rest) {
+					sid = rest[i+1]
+					i++
+				} else if rest[i] == "-b" && i+1 < len(rest) {
+					bid = rest[i+1]
+					i++
+				}
+			}
+			checkTarget := func(target string) error {
+				if target == "" {
+					return nil
+				}
+				f.mu.Lock()
+				want, ok := owner[target]
+				f.mu.Unlock()
+				if !ok || want != sid {
+					f.mu.Lock()
+					f.calls = append(f.calls, fakeRexCall{args: append([]string(nil), args...), stdin: string(stdin)})
+					f.mu.Unlock()
+					return fmt.Errorf(`exit status 1: Error: target %q not found in session %q`, target, sid)
+				}
+				return nil
+			}
+			if len(rest) > 0 {
+				switch rest[0] {
+				case "capture", "send", "send-key", "block":
+					if err := checkTarget(bid); err != nil {
+						return nil, err
+					}
+				case "api":
+					if len(stdin) > 0 {
+						var body map[string]any
+						if json.Unmarshal(stdin, &body) == nil {
+							for _, key := range []string{"block_id", "anchor_id", "window_id"} {
+								if target, _ := body[key].(string); target != "" {
+									if err := checkTarget(target); err != nil {
+										return nil, err
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			return f.run(ctx, bin, stdin, args...)
+		})
+		return f, client, owner
+	}
+
+	moveW1ToS2 := func(f *fakeRex, owner map[string]string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		owner["window:w1"] = "session:s2"
+		owner["block:b1"] = "session:s2"
+		f.ls = `{"sessions":[{"session_id":"session:s1","label":"workspace-1"},{"session_id":"session:s2","label":"workspace-2"}]}`
+		f.views["session:s1"] = `{"revision":2,"session_id":"session:s1","label":"workspace-1","active_window_id":"window:w2","windows":[
+			{"window_id":"window:w2","label":"api","focused_block_id":"block:b2","layers":[
+				{"layer_id":"layer:l2","kind":"tiled","blocks":[
+					{"block_id":"block:b2","label":"shell","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell"}
+				]}
+			]}
+		]}`
+		f.views["session:s2"] = `{"revision":1,"session_id":"session:s2","label":"workspace-2","active_window_id":"window:w1","windows":[
+			{"window_id":"window:w1","label":"Window 1","focused_block_id":"block:b1","layers":[
+				{"layer_id":"layer:l1","kind":"tiled","blocks":[
+					{"block_id":"block:b1","label":"shell","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell"}
+				]}
+			]}
+		]}`
+	}
+
+	t.Run("Agent refreshes cached view for externally opened block", func(t *testing.T) {
+		f, client, owner := newSessionScopedRex()
+		h := New(client)
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		owner["block:ext"] = "session:s1"
+		f.views["session:s1"] = `{"revision":2,"session_id":"session:s1","label":"workspace-1","active_window_id":"window:w1","windows":[
+			{"window_id":"window:w1","label":"Window 1","focused_block_id":"block:ext","layers":[
+				{"layer_id":"layer:l1","kind":"tiled","blocks":[
+					{"block_id":"block:b1","label":"shell","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell"},
+					{"block_id":"block:ext","label":"shell","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell"}
+				]}
+			]}
+		]}`
+		f.procs["block:ext"] = `{"foreground":{"pid":701,"name":"claude","argv0":"claude","cwd":"/home/me/ext"}}`
+		f.titles["block:ext"] = `{"title":"ext"}`
+		f.mu.Unlock()
+
+		a, err := h.Agent(ctx, host.PaneRef{Kind: host.Rex, ID: "block:ext"})
+		if err != nil {
+			t.Fatalf("Agent for newly opened external block = %v", err)
+		}
+		if a.PaneID != "rex:block:ext" || a.Agent != "claude" {
+			t.Fatalf("Agent = %+v, want rex:block:ext claude", a)
+		}
+	})
+
+	t.Run("Agent refreshes and retries when cached block moved sessions", func(t *testing.T) {
+		f, client, owner := newSessionScopedRex()
+		h := New(client)
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		moveW1ToS2(f, owner)
+
+		a, err := h.Agent(ctx, paneB1)
+		if err != nil {
+			t.Fatalf("Agent after block moved to session:s2 = %v", err)
+		}
+		if a.WorkspaceID != "session:s2" || a.Agent != "claude" {
+			t.Fatalf("Agent = %+v, want WorkspaceID=session:s2 claude", a)
+		}
+	})
+
+	t.Run("session-scoped operations refresh and retry after move", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			run  func(t *testing.T, f *fakeRex, h *Host)
+		}{
+			{"Read", func(t *testing.T, f *fakeRex, h *Host) {
+				got, err := h.Read(ctx, paneB1, host.ReadOpts{})
+				if err != nil || got != "from session\n" {
+					t.Fatalf("Read = (%q, %v)", got, err)
+				}
+			}},
+			{"SendText", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.SendText(ctx, paneB1, "hi"); err != nil {
+					t.Fatalf("SendText = %v", err)
+				}
+			}},
+			{"SendKeys", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.SendKeys(ctx, paneB1, "enter"); err != nil {
+					t.Fatalf("SendKeys = %v", err)
+				}
+			}},
+			{"Prompt", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.Prompt(ctx, paneB1, "hello"); err != nil {
+					t.Fatalf("Prompt = %v", err)
+				}
+				events := f.calledMethod("block.event")
+				if len(events) != 1 || !slices.Contains(events[0].args, "session:s2") {
+					t.Fatalf("block.event calls = %+v, want session:s2", events)
+				}
+			}},
+			{"Run", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.Run(ctx, paneB1, "echo hi"); err != nil {
+					t.Fatalf("Run = %v", err)
+				}
+				keys := f.calledMethod("send-key")
+				if len(keys) != 1 || !slices.Contains(keys[0].args, "session:s2") {
+					t.Fatalf("send-key calls = %+v, want session:s2", keys)
+				}
+			}},
+			{"RenameSlot", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.RenameSlot(ctx, "window:w1", "moved-tab"); err != nil {
+					t.Fatalf("RenameSlot = %v", err)
+				}
+			}},
+			{"Split", func(t *testing.T, f *fakeRex, h *Host) {
+				pane, err := h.Split(ctx, paneB1, "down", "/tmp/demo")
+				if err != nil || pane.ID != "block:split1" {
+					t.Fatalf("Split = (%+v, %v)", pane, err)
+				}
+				sid, err := h.sessionOf(ctx, pane.ID)
+				if err != nil || sid != "session:s2" {
+					t.Fatalf("remembered session for split = (%q, %v), want session:s2", sid, err)
+				}
+			}},
+			{"PaneProcesses", func(t *testing.T, f *fakeRex, h *Host) {
+				pids, err := h.PaneProcesses(ctx, paneB1)
+				if err != nil || !slices.Equal(pids, []int{101, 102, 100}) {
+					t.Fatalf("PaneProcesses = (%v, %v)", pids, err)
+				}
+			}},
+			{"PaneForeground", func(t *testing.T, f *fakeRex, h *Host) {
+				fg, err := h.PaneForeground(ctx, paneB1)
+				if err != nil || !slices.Equal(fg, []string{"2.1.329", "claude"}) {
+					t.Fatalf("PaneForeground = (%v, %v)", fg, err)
+				}
+			}},
+			{"Close_cached_session", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.Close(ctx, paneB1, "", ""); err != nil {
+					t.Fatalf("Close = %v", err)
+				}
+				closedS2 := slices.ContainsFunc(f.calledMethod("block.close"), func(c fakeRexCall) bool {
+					return slices.Contains(c.args, "session:s2")
+				})
+				if !closedS2 {
+					t.Fatalf("Close never closed block:b1 in session:s2; calls = %+v", f.calledMethod("block.close"))
+				}
+			}},
+			{"Close_stale_space_arg", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.Close(ctx, paneB1, "session:s1", "window:w1"); err != nil {
+					t.Fatalf("Close with stale space = %v", err)
+				}
+				closedS2 := slices.ContainsFunc(f.calledMethod("block.close"), func(c fakeRexCall) bool {
+					return slices.Contains(c.args, "session:s2")
+				})
+				if !closedS2 {
+					t.Fatalf("Close with stale space never closed block:b1 in session:s2; calls = %+v", f.calledMethod("block.close"))
+				}
+			}},
+			{"CloseSlot", func(t *testing.T, f *fakeRex, h *Host) {
+				if err := h.CloseSlot(ctx, "window:w1"); err != nil {
+					t.Fatalf("CloseSlot = %v", err)
+				}
+				closedS2 := slices.ContainsFunc(f.calledMethod("session.close_window"), func(c fakeRexCall) bool {
+					return slices.Contains(c.args, "session:s2")
+				})
+				if !closedS2 {
+					t.Fatalf("CloseSlot never closed window:w1 in session:s2; calls = %+v", f.calledMethod("session.close_window"))
+				}
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f, client, owner := newSessionScopedRex()
+				h := New(client)
+				if _, err := h.Snapshot(ctx); err != nil {
+					t.Fatal(err)
+				}
+				moveW1ToS2(f, owner)
+				tc.run(t, f, h)
+			})
+		}
+	})
+
+	t.Run("Close and CloseSlot succeed for absent target and surface ErrNotRunning on refresh failure", func(t *testing.T) {
+		f, client, owner := newSessionScopedRex()
+		h := New(client)
+		if _, err := h.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Close(ctx, host.PaneRef{Kind: host.Rex, ID: "block:gone"}, "", ""); err != nil {
+			t.Fatalf("Close absent block = %v, want nil", err)
+		}
+		if err := h.CloseSlot(ctx, "window:gone"); err != nil {
+			t.Fatalf("CloseSlot absent window = %v, want nil", err)
+		}
+
+		// Stale cached session + Rex server down during refresh must return ErrNotRunning, not nil.
+		moveW1ToS2(f, owner)
+		f.mu.Lock()
+		f.errs = map[string]error{"ls": errors.New("exit status 1: Error: no Rex server is running, and autostart is disabled")}
+		f.mu.Unlock()
+		if err := h.Close(ctx, paneB1, "", ""); !errors.Is(err, host.ErrNotRunning) {
+			t.Fatalf("Close with failing refresh = %v, want host.ErrNotRunning", err)
+		}
+		if err := h.CloseSlot(ctx, "window:w1"); !errors.Is(err, host.ErrNotRunning) {
+			t.Fatalf("CloseSlot with failing refresh = %v, want host.ErrNotRunning", err)
 		}
 	})
 }

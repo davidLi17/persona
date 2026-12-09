@@ -1,8 +1,9 @@
+//go:build !assistant_shard || assistant_cards_views
+
 package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -10,32 +11,24 @@ import (
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
-// selfSupervisionEnv is a hub whose main conversation (conv1) has a background reviewer (bg1) and a leader (lead1),
+// selfSupervisionEnv is a hub whose main conversation (conv1) has a live background reviewer (bg1) and a leader (lead1),
 // and whose conversations' latest turn is input.
 func selfSupervisionEnv(t *testing.T, input proto.Item) *routeEnv {
 	t.Helper()
 	e := newRouteEnv(t, nil, true)
-	setSettings(t, e.s, func(v *Settings) { v.BackgroundSupervisor = "bg1" })
+	setSettings(t, e.s, func(v *Settings) { v.BackgroundSupervisor, v.BackgroundSupervisorMachineID = "bg1", "server" })
 	e.f.mu.Lock()
+	e.f.known["bg1"] = true
 	e.f.items = []proto.Item{input}
 	e.f.mu.Unlock()
+	convs := []proto.Session{
+		{SessionID: "conv1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+		{SessionID: "lead1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+		{SessionID: "bg1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+	}
+	e.sessions("server", convs...)
+	e.f.setSessions("server", convs...)
 	return e
-}
-
-func ownerInput() proto.Item {
-	return proto.Item{ID: "owner-input", Role: "user", Kind: proto.KindText, Text: "Which Go does this machine use?", ClientMsgID: "client-1"}
-}
-
-func supervisionInput() proto.Item {
-	return proto.Item{ID: "supervision-input", Role: "user", Kind: proto.KindText, Text: "Supervision round",
-		Source: &proto.MessageSource{Kind: proto.SourceSupervision}}
-}
-
-func selfPermission(id, session string) proto.Interaction {
-	ix := askPermission(id, session)
-	ix.MachineID = "server"
-	ix.ToolInput = json.RawMessage(`{"command":"command -v go && go version"}`)
-	return ix
 }
 
 // #18719, #20947: a supervising conversation's own ordinary approval, raised in a turn the owner started,

@@ -8,6 +8,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	"github.com/nwverse/persona/server/internal/assistant/task/links"
+	"github.com/nwverse/persona/server/internal/assistant/task/links/linksadapt"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -22,16 +27,17 @@ import (
 
 // inboxNote is something waiting to be told an event's conversation (prompts/inbox/handling/<Name>.md).
 type inboxNote struct {
-	Name    string `json:"name"`
-	Text    string `json:"text,omitempty"`
-	Edited  bool   `json:"edited,omitempty"`
-	Failed  bool   `json:"failed,omitempty"`
-	Context string `json:"context,omitempty"`
-	Machine string `json:"machine,omitempty"`
-	Session string `json:"session,omitempty"`
-	Who     string `json:"who,omitempty"`
-	Next    string `json:"next,omitempty"`
-	Checks  int    `json:"checks,omitempty"`
+	Name    string               `json:"name"`
+	Text    string               `json:"text,omitempty"`
+	Edited  bool                 `json:"edited,omitempty"`
+	Failed  bool                 `json:"failed,omitempty"`
+	Context string               `json:"context,omitempty"`
+	Machine string               `json:"machine,omitempty"`
+	Session string               `json:"session,omitempty"`
+	Who     string               `json:"who,omitempty"`
+	Next    string               `json:"next,omitempty"`
+	TaskID  assistantwire.TaskID `json:"task_id,omitempty"`
+	Checks  int                  `json:"checks,omitempty"`
 	// Deferred holds this programmatic wake out of every direct delivery path until the unified scheduler admits it.
 	// Pending is persisted but never listed, so this is durable internal bookkeeping rather than client wire state.
 	Deferred bool `json:"deferred,omitempty"`
@@ -44,16 +50,12 @@ func renderNote(n inboxNote, owner string) string {
 
 func renderNoteIn(n inboxNote, owner, language string) string {
 	return prompts.RenderInboxHandlingNote(n.Name, prompts.InboxHandlingNote{Language: language, Owner: owner, Text: n.Text, Edited: n.Edited, Failed: n.Failed,
-		Context: n.Context, Machine: n.Machine, Session: n.Session, Who: n.Who, Next: n.Next, Checks: n.Checks})
+		Context: n.Context, Machine: n.Machine, Session: n.Session, Who: n.Who, Next: n.Next, TaskID: string(n.TaskID), Checks: n.Checks})
 }
 
 // chainLine is a chain entry as the conversation reads it, its time in loc (the user's zone).
 func chainLine(e InboxChainEntry, loc *time.Location) string {
-	line := e.At.In(loc).Format("01-02 15:04") + " " + e.Text
-	if e.Detail != "" && !strings.Contains(e.Text, e.Detail) {
-		line += "（" + clip(oneLine(e.Detail), 200) + "）" // i18n-ignore: a line of the prompt the model reads (prompts/inbox/agent.md)
-	}
-	return line
+	return inboxreconcile.FormatChainLine(e.At, e.Text, e.Detail, loc)
 }
 
 // tell queues a note for the event's conversation; wake: it asks the conversation to work (a turn starts). With no
@@ -113,6 +115,7 @@ func (b *inboxBook) admitInboxSourceWake(it *InboxItem, now time.Time) {
 	if a == nil {
 		return
 	}
+	progressChecked := false
 	for i := range a.Pending {
 		if !a.Pending[i].Deferred {
 			continue
@@ -157,6 +160,20 @@ func (b *inboxBook) admitInboxSourceWake(it *InboxItem, now time.Time) {
 		case prompts.NoteSelfRead:
 			b.wakeInboxConversation(it, now)
 			b.setHandling(it, HandlingLooking, "", now)
+		case prompts.NoteTaskEvent:
+			b.wakeInboxConversation(it, now)
+			if it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetTask && it.Follow.TaskID == n.TaskID {
+				if taskapp.IsTaskProgressToken(n.Text) {
+					if !progressChecked {
+						progressChecked = true
+						it.Follow.Checks++
+					}
+				} else {
+					it.Follow.CheckAt, it.Follow.Due = nil, false
+					a.Back = HandlingDone
+				}
+			}
+			b.setHandling(it, HandlingLooking, "", now)
 		default:
 			b.wakeInboxConversation(it, now)
 		}
@@ -191,15 +208,9 @@ func inboxCurrentAgentStopNote(it *InboxItem, n inboxNote) bool {
 // current stops enter the deferred queue; an older Agent's stop is informational and is queued by tell instead.
 // Under b.mu.
 func inboxDeferredAgentStop(it *InboxItem) bool {
-	if it.Agent == nil {
-		return false
-	}
-	for _, n := range it.Agent.Pending {
-		if n.Deferred && n.Name == prompts.NoteAgentStopped && inboxCurrentAgentStopNote(it, n) {
-			return true
-		}
-	}
-	return false
+	return it.Agent != nil && slices.ContainsFunc(it.Agent.Pending, func(n inboxNote) bool {
+		return n.Deferred && n.Name == prompts.NoteAgentStopped && inboxCurrentAgentStopNote(it, n)
+	})
 }
 
 // dropInboxWakes discards held work when handling fails or closes; informational notes already eligible for delivery
@@ -209,13 +220,13 @@ func (b *inboxBook) dropInboxWakes(it *InboxItem) {
 	if a == nil {
 		return
 	}
-	kept := a.Pending[:0]
-	for _, n := range a.Pending {
-		if !n.Deferred && !n.Retry {
-			kept = append(kept, n)
-		}
-	}
-	a.Pending = kept
+	a.Pending = inboxreconcile.DropNotes(a.Pending,
+		func(n inboxNote) bool { return !n.Deferred && !n.Retry },
+		func(n inboxNote) {
+			if n.Name == prompts.NoteTaskEvent && n.TaskID != "" {
+				clearTaskEventKey(it, n.TaskID)
+			}
+		})
 	a.DeferredAt, a.WakeSlot = nil, false
 }
 
@@ -241,7 +252,8 @@ func (b *inboxBook) setHandling(it *InboxItem, state, errText string, now time.T
 		a.WakeSlot = false
 	}
 	h.MachineID, h.SessionID = a.MachineID, a.SessionID
-	if g := it.Suggestion; g != nil && g.Kind == SuggestReply && !g.Handback && suggestionAttempt(it, g.Version) == nil {
+	if g := it.Suggestion; g != nil && g.Kind == SuggestReply && !g.Handback && suggestionAttempt(it, g.Version) == nil &&
+		(state != HandlingLooking || a.State != AgentQueued) { // a pending reply must leave a start queued until it has a session
 		at := g.At
 		a.State, a.Draft, a.Note, a.Changes, a.Error, a.DraftedAt = AgentDrafted, g.Text, g.Note, g.Changes, "", &at
 		return
@@ -283,8 +295,9 @@ func (b *inboxBook) closeHandling(it *InboxItem, why string, now time.Time) bool
 	}
 	active := it.handled() && !(it.Suggestion != nil && it.Suggestion.Kind == SuggestConclusion && it.Handling.State == HandlingDone)
 	it.Suggestion = nil
-	a.Wake, a.Pending = false, nil
+	a.Wake, a.Pending, a.Lost, a.RecoveryAttempts = false, nil, nil, 0
 	a.DeferredAt, a.WakeSlot = nil, false
+	a.deliveryFails, a.deliveryAfter = 0, time.Time{}
 	b.setHandling(it, HandlingDone, "", now)
 	if !active || a.SessionID == "" {
 		return false
@@ -324,9 +337,9 @@ func (b *inboxBook) escalateWithPolicy(since, now time.Time, policy replyPolicyS
 			a != nil && (a.Of == it.Last && !a.InterruptedByDisable || a.savingRetry) {
 			continue
 		}
-		handled := it.handled()
 		twin := b.policyTwin(it) // the user's policy (inbox_policies.go): first takes what is not Needs you too
-		if !handled && (twin == TwinNever || it.Tier != TierAction && twin != TwinFirst || !it.tiered()) {
+		if !it.handlesNewMessages() &&
+			(!it.tiered() || twin == TwinNever || !it.handled() && it.Tier != TierAction && twin != TwinFirst) {
 			continue
 		}
 		if !replyPolicyAllowsQueueLocked(it, policy) {
@@ -357,30 +370,58 @@ func (b *inboxBook) escalateWithPolicy(since, now time.Time, policy replyPolicyS
 }
 
 // conversationsByEvent are the processing conversations by the event they were started for (their origin's ref),
-// the newest of each.
+// the newest live (non-deleted) one of each.
 func (s *Service) conversationsByEvent(ctx context.Context) map[string]SessionRef {
 	b := &s.origins
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if !s.originsLocked(ctx) {
+		b.mu.Unlock()
 		return nil
 	}
-	out, at := map[string]SessionRef{}, map[string]time.Time{}
+	type candidate struct {
+		ref, machine, sid string
+		at                time.Time
+	}
+	cands := make([]candidate, 0, len(b.m))
 	for sid, o := range b.m {
-		if o.Origin == OriginInbox && o.Ref != "" && (at[o.Ref].IsZero() || o.At.After(at[o.Ref])) {
-			out[o.Ref], at[o.Ref] = SessionRef{MachineID: o.MachineID, SessionID: sid}, o.At
+		if o.Origin == OriginInbox && o.Ref != "" {
+			cands = append(cands, candidate{ref: o.Ref, machine: o.MachineID, sid: sid, at: o.At})
+		}
+	}
+	b.mu.Unlock()
+	deletedRows, delErr := s.deletedConversationsSnapshot(ctx)
+	deletedIDs := inboxreconcile.MapKeySet(deletedRows, func(r deletedConversation) string { return r.ID })
+	out, at := map[string]SessionRef{}, map[string]time.Time{}
+	for _, c := range cands {
+		if delErr == nil && len(deletedRows) > 0 && inboxOriginDeleted(s, deletedRows, deletedIDs, c.machine, c.sid) {
+			continue
+		}
+		if at[c.ref].IsZero() || c.at.After(at[c.ref]) {
+			out[c.ref], at[c.ref] = SessionRef{MachineID: c.machine, SessionID: c.sid}, c.at
 		}
 	}
 	return out
 }
 
+func inboxOriginDeleted(s *Service, rows map[string]deletedConversation, ids map[string]bool, machine, sid string) bool {
+	if machine == "" {
+		return ids[sid]
+	}
+	return slices.ContainsFunc(s.physicalAliases(machine), func(alias string) bool {
+		_, ok := lookupRuntimeListID(rows, alias, sid)
+		return ok
+	})
+}
+
 // deliverPending delivers what waits for the events' conversations.
 func (s *Service) deliverPending(ctx context.Context) {
 	b := &s.inbox
+	now := time.Now()
 	b.mu.Lock()
 	var todo []*InboxItem
 	for _, it := range b.items {
-		if a := it.Agent; !it.VisibilityExcluded && a != nil && len(a.Pending) > 0 && a.SessionID != "" {
+		if a := it.Agent; !it.VisibilityExcluded && a != nil && a.SessionID != "" && a.hasReadyPending() &&
+			inboxreconcile.DeliveryReady(now, a.deliveryAfter) {
 			todo = append(todo, it)
 		}
 	}
@@ -447,21 +488,13 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 	}
 	a := it.Agent
 	if a == nil || a.SessionID == "" || len(a.Pending) == 0 || a.savingRetry ||
+		!inboxreconcile.DeliveryReady(time.Now(), a.deliveryAfter) ||
 		it.Handling != nil && it.Handling.State == HandlingAgent && a.hasRetryNote() {
 		b.mu.Unlock()
 		return
 	}
 	machine, sid, wake := a.MachineID, a.SessionID, a.Wake
-	pending := append([]inboxNote(nil), a.Pending...)
-	base := a.told - len(pending)
-	delivered := map[int]bool{}
-	notes := make([]inboxNote, 0, len(pending))
-	for i, n := range pending {
-		if !n.Deferred {
-			delivered[base+i+1] = true
-			notes = append(notes, n)
-		}
-	}
+	notes := inboxreconcile.FilterReadyNotes(a.Pending, func(n inboxNote) bool { return n.Deferred })
 	if len(notes) == 0 {
 		b.mu.Unlock()
 		return
@@ -470,10 +503,7 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 		!replyPolicyAllowsQueueLocked(it, policy) {
 		// Work-bearing turns require the same current owner-draft authorization as a new queue start. A terminal closed
 		// notice performs no work and remains deliverable so the existing processing session can shut down cleanly.
-		terminalOnly := !it.open()
-		for _, note := range notes {
-			terminalOnly = terminalOnly && note.Name == prompts.NoteClosed
-		}
+		terminalOnly := !it.open() && !slices.ContainsFunc(notes, func(n inboxNote) bool { return n.Name != prompts.NoteClosed })
 		if !terminalOnly {
 			b.mu.Unlock()
 			return
@@ -498,18 +528,21 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 	err := s.sendToSession(ctx, machine, sid, inboxProcessingPrompt(turn, strings.Join(texts, "\n\n---\n\n")))
 	gone := false
 	if err != nil {
-		// Gone only when its machine answers without it (an offline machine is tried again later).
-		_, found, reachable := s.inboxAgentSession(ctx, machine, sid)
-		gone = reachable && !found
+		gone = inboxreconcile.SessionSendGone(err) || inboxSessionDeleted(ctx, s, machine, sid)
+		if !gone && inboxreconcile.ShouldProbeSessionAfterSendError(err) {
+			sess, found, reachable := s.inboxAgentSession(ctx, machine, sid)
+			gone = reachable && (!found || inboxreconcile.SessionUnsendable(sess))
+		}
 		s.logf("inbox: tell the conversation of %s: %v (gone: %v)", it.ID, err, gone)
 	}
 	now := time.Now()
-	queueRecovery := false
+	retryNow := false
 	b.mu.Lock()
 	if it.Agent == a && a.SessionID == sid {
 		switch {
 		case err == nil:
-			a.keepToldOthers(delivered) // notes queued while it was sent, including held ones, go next time
+			a.deliveryFails, a.deliveryAfter, a.RecoveryAttempts = 0, time.Time{}, 0
+			a.keepToldOthers(notes) // notes queued while it was sent, including held ones, go next time
 			if wake {
 				a.Wake = false
 				if it.Handling == nil || it.Handling.State != HandlingAgent {
@@ -518,29 +551,18 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 				}
 			}
 		case gone:
-			held := a.DeferredAt != nil
-			queueRecovery = wake || held
-			a.Lost = append(a.Lost, sid)
-			a.MachineID, a.SessionID = "", ""
-			if queueRecovery {
-				// A held wake still needs the replacement conversation. startInboxAgents admits it only after reserving
-				// capacity, so the first message carries both ready and formerly deferred notes in their original order.
-				a.State, a.Attempts, a.RetryAfter = AgentQueued, 0, nil
-				a.Wake = true
-			} else {
-				a.Pending = nil
-			}
-			a.WakeSlot = false
-			if it.Handling != nil {
-				it.Handling.MachineID, it.Handling.SessionID = "", ""
-			}
+			requeue := it.open() && (wake || a.Wake || a.DeferredAt != nil || (it.Handling != nil && it.Handling.State == HandlingLooking))
+			retryNow = b.detachLost(it, sid, requeue, now)
+		default:
+			a.deliveryFails++
+			a.deliveryAfter = now.Add(inboxreconcile.DeliveryBackoff(a.deliveryFails))
 		}
 	}
 	b.mu.Unlock()
 	if err == nil || gone {
 		s.saveInbox(ctx, []*InboxItem{it})
 	}
-	if gone && queueRecovery {
+	if gone && retryNow {
 		s.handInbox(ctx)
 	}
 }
@@ -592,59 +614,88 @@ func (s *Service) inboxAgentStarted(ctx context.Context, self, machine, session,
 func (s *Service) linkTaskFor(ctx context.Context, it *InboxItem, tasks []prompts.InboxTask, w *inboxWrite) bool {
 	b := &s.inbox
 	b.mu.Lock()
-	version := it.Last
+	if it.Agent == nil || it.externallyRouted() || !inboxTaskLinkEligible(it) {
+		b.mu.Unlock()
+		return false
+	}
+	priorTodo, version := it.Agent.TodoID, it.Last
+	src, title, rawURL, prov := inboxItemLinkMeta(it)
 	b.mu.Unlock()
+	if priorTodo != "" {
+		if t, ok := s.todoNow(priorTodo); ok && taskOpen(t) {
+			return false
+		}
+	}
 	routing := s.inboxTodoForwardOn(ctx)
-	id, high, err := s.judgeInboxAssociation(ctx, it, tasks, routing)
+	id, conf, _, err := s.judgeInboxAssociation(ctx, it, tasks, routing)
 	if err != nil {
 		if paused, _ := modelPaused(err); ctx.Err() == nil && !paused {
 			s.logf("inbox: link %s to a task: %v", it.ID, err)
 		}
 		return false
 	}
+	if id == "" {
+		return false
+	}
+	b.mu.Lock()
+	stale := b.items[it.ID] != it || !it.open() || it.Last != version || it.Agent == nil ||
+		it.Agent.TodoID != priorTodo || it.externallyRouted() || !inboxTaskLinkEligible(it)
+	b.mu.Unlock()
+	if stale {
+		return false
+	}
+	_, blocked, preserved, persistErr := taskapp.PersistGovernedInboxLink(ctx, s.store(), id, it.ID, src, title, rawURL, prov,
+		links.SourceKindJudge(), links.AuthorityAutomatic(), linksadapt.ConfidenceFromRaw(conf), time.Now().UTC())
+	if persistErr != nil {
+		s.logf("inbox: persist judged link %s -> %s: %v", it.ID, id, persistErr)
+		return false
+	}
+	if blocked {
+		return false
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if it.Agent != nil && it.Last == version && id != "" && !it.externallyRouted() && inboxTaskLinkEligible(it) {
+	if b.items[it.ID] != it || !it.open() || it.Last != version || it.Agent == nil ||
+		it.Agent.TodoID != priorTodo || it.externallyRouted() || !inboxTaskLinkEligible(it) {
+		return false
+	}
+	delete(b.listMemo.kept, it.ID)
+	if preserved {
 		held := w != nil && b.holds(w)
-		it.Agent.TodoID = id
-		if routing {
-			it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = version, high
-		}
+		it.Agent.TodoID, it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = id, "", false
 		if held {
 			b.settle(w)
 		}
-		return true
 	}
-	return false
+	// Unconfirmed judge suggestions stay in task_links only and never populate it.Agent.TodoID.
+	return true
 }
 
-// judgeInboxTask is the task the judge links item it to, among tasks (inbox_task_scope.go): only the tasks the item's
-// repository or thread allows are offered (none: no model call), and an answer counts only when it is a task it was
-// shown and quotes that task's title or notes as its evidence. "" for none. Callers apply and save the result.
+// judgeInboxTask is the task the judge links item it to, among tasks (inbox_task_scope.go).
 func (s *Service) judgeInboxTask(ctx context.Context, it *InboxItem, tasks []prompts.InboxTask) (string, error) {
-	id, _, err := s.judgeInboxAssociation(ctx, it, tasks, false)
+	id, _, _, err := s.judgeInboxAssociation(ctx, it, tasks, false)
 	return id, err
 }
 
-func (s *Service) judgeInboxAssociation(ctx context.Context, it *InboxItem, tasks []prompts.InboxTask, routing bool) (string, bool, error) {
+func (s *Service) judgeInboxAssociation(ctx context.Context, it *InboxItem, tasks []prompts.InboxTask, routing bool) (string, string, bool, error) {
 	b := &s.inbox
 	b.mu.Lock()
 	if !inboxTaskLinkEligible(it) {
 		b.mu.Unlock()
-		return "", false, nil
+		return "", "", false, nil
 	}
 	sc := inboxScopeOf(it)
 	pr := inboxItemPR(it)
 	b.mu.Unlock()
 	if tasks = s.scopeInboxTasks(sc, tasks); len(tasks) == 0 {
-		return "", false, nil
+		return "", "", false, nil
 	}
 	allowed, visibilityErr := s.inboxVisibilityModelAllowed(ctx, it)
 	if visibilityErr != nil {
-		return "", false, visibilityErr
+		return "", "", false, visibilityErr
 	}
 	if !allowed {
-		return "", false, nil
+		return "", "", false, nil
 	}
 	hello := s.hello(ctx)
 	language := answerLanguage(hello.Locale)
@@ -664,22 +715,22 @@ func (s *Service) judgeInboxAssociation(ctx context.Context, it *InboxItem, task
 	err := s.inboxModelJSON(cctx, purposeJudge, system, input, 0, &out)
 	cancel()
 	if err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
 	for _, t := range tasks { // only a task it was shown, with a line copied from it
 		if t.ID == strings.TrimSpace(out.TaskID) {
 			if !judgeEvidence(t, out.Evidence) {
 				s.logf("inbox: %s: the judge named task %s without evidence from it (%q): not linked", it.ID, t.ID, clip(oneLine(out.Evidence), 80))
-				return "", false, nil
+				return "", "", false, nil
 			}
 			if pr != "" && !s.inboxTaskDeliversPR(ctx, t.ID, pr) {
-				return "", false, nil
+				return "", "", false, nil
 			}
 			eventQuote := foldSpace(out.EventEvidence)
 			high := routing && out.Confidence == "high" && len([]rune(eventQuote)) >= judgeEvidenceMin &&
 				strings.Contains(eventText, eventQuote)
-			return t.ID, high, nil
+			return t.ID, out.Confidence, high, nil
 		}
 	}
-	return "", false, nil
+	return "", "", false, nil
 }

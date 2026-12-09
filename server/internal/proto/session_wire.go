@@ -24,7 +24,7 @@ import (
 // Derive the merged layout only after proving that it is the union of both incoming
 // schemas. Removing either new field must reproduce the layout from the branch that
 // did not add it. Any subsequent Session change still fails the layout comparison.
-var sessionWireLayout = uint64(0x1e089a008e570c7c)
+var sessionWireLayout = uint64(0x71f622dac0a01a73)
 
 var sessionWireCurrent = sessionLayout() == sessionWireLayout && hierarchyLayout() == hierarchyWireLayout
 
@@ -44,7 +44,7 @@ const (
 
 // hierarchyWireLayout is the layout hash of SessionHierarchy and SessionChildren, whose members appendSession writes
 // on the row: while either differs, appendSession leaves every session to the reflect encoder, as for sessionWireLayout.
-const hierarchyWireLayout = 0xacda91a85958d68
+const hierarchyWireLayout = 0xa664237c687faea9
 
 // hierarchyLayout hashes SessionHierarchy's fields, then SessionChildren's.
 func hierarchyLayout() uint64 {
@@ -144,8 +144,14 @@ func appendSession(b []byte, s *Session) ([]byte, bool) {
 	w.boolean(`"native_turn_verified":`, s.NativeTurnVerified, true)
 	w.boolean(`"auto_degraded":`, s.AutoDegraded, true)
 	w.boolean(`"unseen_result":`, s.UnseenResult, true)
+	if s.SpaceRole != SessionSpaceOrdinary {
+		w.str(`"space_role":`, string(s.SpaceRole.PaneSpaceRole()), false)
+	}
 	if s.BackgroundStalledSince != 0 {
 		w.time(`"background_stalled_since":`, s.BackgroundStalledSince.Time())
+	}
+	if s.ForegroundStalledSince != 0 {
+		w.time(`"foreground_stalled_since":`, s.ForegroundStalledSince.Time())
 	}
 	if s.Ultracode != nil {
 		w.boolean(`"ultracode":`, *s.Ultracode, false)
@@ -356,6 +362,7 @@ func appendSession(b []byte, s *Session) ([]byte, bool) {
 			w.value(`"route_lease":`, h.RouteLease)
 		}
 		w.boolean(`"external_turn":`, h.ExternalTurn, true)
+		w.boolean(`"goal_turn":`, h.GoalTurn, true)
 		if h.ArchiveSource != nil {
 			w.value(`"archive_source":`, h.ArchiveSource)
 		}
@@ -364,6 +371,11 @@ func appendSession(b []byte, s *Session) ([]byte, bool) {
 			w.value(`"topic_summary":`, h.TopicSummary)
 		}
 		w.str(`"execution_machine_id":`, string(h.ExecutionMachineID), true)
+		w.str(`"activity_summary":`, h.ActivitySummary, true)
+		w.str(`"activity_original":`, h.ActivityOriginal, true)
+		w.str(`"current_cwd":`, h.CurrentCwd, true)
+		w.str(`"current_worktree":`, h.CurrentWorktree, true)
+		w.str(`"current_branch":`, h.CurrentBranch, true)
 	}
 	w.currentSummary(s)
 	w.boolean(legacyStartedMember, s.StartedByPersona, false) // sessionWire's legacy key (compatibility.go)

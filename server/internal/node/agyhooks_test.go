@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -146,6 +148,130 @@ func TestAgyHookReportValidation(t *testing.T) {
 	}
 }
 
+func TestAgyHookReportAcceptsMultiAccountDataRoot(t *testing.T) {
+	row := agyRow("w1:p1", "")
+	n := agyNode(t, map[string][]host.Agent{host.Herdr: {row}})
+	altRoot := filepath.Join(t.TempDir(), "account-work", ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(filepath.Join(altRoot, "brain", hookConvA), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unverifiedRoot := filepath.Join(t.TempDir(), "no-brain-dir")
+	if err := os.MkdirAll(unverifiedRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	origPaneRoots := agyPaneRoots
+	scans := 0
+	agyPaneRoots = func(_ *Node, _ context.Context, pane string) []string {
+		if pane != "w1:p1" {
+			return nil
+		}
+		scans++
+		return []string{altRoot, unverifiedRoot}
+	}
+	t.Cleanup(func() { agyPaneRoots = origPaneRoots })
+
+	altTranscript := filepath.Join(altRoot, "brain", hookConvA, ".system_generated", "logs", "transcript.jsonl")
+	first, _ := json.Marshal(nodeclient.AgyReport{
+		Event:          "PreInvocation",
+		Conversation:   hookConvA,
+		TranscriptPath: altTranscript,
+	})
+	if r := n.agyHookKind(sockRequest{Pane: "w1:p1", Input: first}); r["ok"] != true {
+		t.Fatalf("multi-account hook report was refused: %+v", r)
+	}
+	if scans != 1 {
+		t.Fatalf("agyPaneRoots scans = %d, want 1", scans)
+	}
+	if got := n.agyRootKnownFor(hookConvA); got != altRoot {
+		t.Fatalf("agyRootKnownFor(%s) = %q, want %q", hookConvA, got, altRoot)
+	}
+
+	// Second hook uses cached extra root without rescanning pane processes.
+	second, _ := json.Marshal(nodeclient.AgyReport{
+		Event:          "Stop",
+		Conversation:   hookConvA,
+		TranscriptPath: altTranscript,
+	})
+	if r := n.agyHookKind(sockRequest{Pane: "w1:p1", Input: second}); r["ok"] != true {
+		t.Fatalf("second multi-account hook report was refused: %+v", r)
+	}
+	if scans != 1 {
+		t.Fatalf("second hook unexpectedly rescanned pane processes: scans = %d", scans)
+	}
+
+	// Outside paths, traversals, and roots lacking a brain directory remain rejected.
+	for name, badPath := range map[string]string{
+		"outside":         "/etc/passwd",
+		"alt traversal":   filepath.Join(altRoot, "..", "outside"),
+		"unverified root": filepath.Join(unverifiedRoot, "transcript.jsonl"),
+	} {
+		b, _ := json.Marshal(nodeclient.AgyReport{Event: "Stop", Conversation: hookConvA, TranscriptPath: badPath})
+		if r := n.agyHookKind(sockRequest{Pane: "w1:p1", Input: b}); r["ok"] != false {
+			t.Errorf("%s (%q): unexpectedly accepted", name, badPath)
+		}
+	}
+}
+
+func TestAgyHookReportCoalescesConcurrentPaneScan(t *testing.T) {
+	row := agyRow("w1:p1", "")
+	n := agyNode(t, map[string][]host.Agent{host.Herdr: {row}})
+	altRoot := filepath.Join(t.TempDir(), "account-concurrent", ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(filepath.Join(altRoot, "brain", hookConvA), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	scanStarted := make(chan struct{})
+	releaseScan := make(chan struct{})
+	var scans atomic.Int32
+	origPaneRoots := agyPaneRoots
+	agyPaneRoots = func(_ *Node, _ context.Context, pane string) []string {
+		if pane != "w1:p1" {
+			return nil
+		}
+		if scans.Add(1) == 1 {
+			close(scanStarted)
+			<-releaseScan
+		}
+		return []string{altRoot}
+	}
+	t.Cleanup(func() { agyPaneRoots = origPaneRoots })
+
+	altTranscript := filepath.Join(altRoot, "brain", hookConvA, ".system_generated", "logs", "transcript.jsonl")
+	first, _ := json.Marshal(nodeclient.AgyReport{Event: "PreInvocation", Conversation: hookConvA, TranscriptPath: altTranscript})
+	second, _ := json.Marshal(nodeclient.AgyReport{Event: "Stop", Conversation: hookConvA, TranscriptPath: altTranscript})
+
+	firstDone := make(chan map[string]any, 1)
+	go func() { firstDone <- n.agyHookKind(sockRequest{Pane: "w1:p1", Input: first}) }()
+	<-scanStarted
+
+	secondDone := make(chan map[string]any, 1)
+	go func() { secondDone <- n.agyHookKind(sockRequest{Pane: "w1:p1", Input: second}) }()
+
+	timer := time.NewTimer(30 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case res := <-secondDone:
+		close(releaseScan)
+		<-firstDone
+		t.Fatalf("overlapping hook report returned while initial pane scan was still running: %+v", res)
+	case <-timer.C:
+	}
+
+	close(releaseScan)
+	res1 := <-firstDone
+	res2 := <-secondDone
+	if res1["ok"] != true {
+		t.Fatalf("first concurrent hook report refused: %+v", res1)
+	}
+	if res2["ok"] != true {
+		t.Fatalf("second concurrent hook report refused: %+v", res2)
+	}
+	if got := scans.Load(); got != 1 {
+		t.Fatalf("agyPaneRoots scans = %d, want 1 (coalesced)", got)
+	}
+}
+
 func TestAgyHookReportOnlyForAgyRows(t *testing.T) {
 	row := host.Agent{Agent: "claude", PaneID: "w1:p1"}
 	n := agyNode(t, map[string][]host.Agent{host.Herdr: {row}})
@@ -269,16 +395,33 @@ func TestAgyHooksStableBinary(t *testing.T) {
 	home := t.TempDir()
 	stable := filepath.Join(home, ".persona", "bin", "persona-node")
 	writeFile(t, stable, "")
+	siblingDaemon := filepath.Join(home, ".persona", "bin", "personad")
+	writeFile(t, siblingDaemon, "#!/bin/sh\necho personad\n")
+	if err := os.Chmod(siblingDaemon, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	alias, other := filepath.Join(home, "current"), filepath.Join(home, "other")
 	writeFile(t, other, "")
 	if err := os.Symlink(stable, alias); err != nil {
 		t.Fatal(err)
 	}
+	stStable, err := os.Stat(stable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stDaemon, err := os.Stat(siblingDaemon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(stStable, stDaemon) {
+		t.Fatal("fixture requires distinct inodes for personad and persona-node")
+	}
 	for _, tc := range []struct {
 		mode      os.FileMode
 		bin, want string
 	}{
-		{0o600, alias, alias}, {0o600, "", ""}, {0o700, alias, stable}, {0o700, stable, stable},
+		{0o600, alias, alias}, {0o600, siblingDaemon, siblingDaemon}, {0o600, "", ""},
+		{0o700, alias, stable}, {0o700, stable, stable}, {0o700, siblingDaemon, stable},
 		{0o700, other, other}, {0o700, "/moved/persona-node", "/moved/persona-node"}, {0o700, "", stable},
 	} {
 		if err := os.Chmod(stable, tc.mode); err != nil {
@@ -288,6 +431,10 @@ func TestAgyHooksStableBinary(t *testing.T) {
 		if err != nil || stableAgyHookBin(tc.bin, home) != tc.want || !strings.Contains(string(want), tc.want+" hook") {
 			t.Fatalf("binary selection for %o %q: %s %v", tc.mode, tc.bin, want, err)
 		}
+	}
+	t.Setenv("PERSONA_SPLIT_PROGRAMS", "0")
+	if got := stableAgyHookBin(siblingDaemon, home); got != siblingDaemon {
+		t.Fatalf("split-disabled stableAgyHookBin(%q) = %q, want %q", siblingDaemon, got, siblingDaemon)
 	}
 }
 
@@ -316,6 +463,11 @@ func TestAgyPostToolUsePreservesLifecycle(t *testing.T) {
 		if !got.at.After(prev.at) || got.loopbackAddr != "127.0.0.1:12345" || got.pid != 42 {
 			t.Fatalf("tool observation metadata: %+v", got)
 		}
+		// Each landed step bumps toolReports, so the list follows it (#26900); the lifecycle fields stay.
+		if got.toolReports != prev.toolReports+1 {
+			t.Fatalf("tool reports %d, want %d", got.toolReports, prev.toolReports+1)
+		}
+		got.toolReports = prev.toolReports
 		n.hookReport("w1:p1", "PostToolUse", hookConvA)
 		if later := n.agyReports["w1:p1"]; later.loopbackAddr != got.loopbackAddr || later.pid != got.pid {
 			t.Fatalf("tool observation lost endpoint metadata: %+v", later)

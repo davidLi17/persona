@@ -36,6 +36,18 @@ class Field:
     pointer: bool = False  # x-go-pointer: a Go scalar whose absence means something
     literal: object = None  # const fields retain literal types in TypeScript
     nullable: bool = False  # an optional property accepting an explicit null
+    legacy_type: str = ""  # x-legacy-type: preserve legacy Go/Swift/Kotlin field type while schema accepts Bindable*
+    go_field_name: str = ""  # x-go-field: disambiguate colliding JSON property names in Go's flat union struct
+
+
+def legacy_type_ref(legacy: str) -> TypeRef:
+    if legacy == "string":
+        return TypeRef("string")
+    if legacy == "number":
+        return TypeRef("number")
+    if legacy == "map:string":
+        return TypeRef("map", of=TypeRef("string"))
+    raise SchemaError(f"unsupported x-legacy-type {legacy!r}")
 
 
 @dataclass
@@ -126,7 +138,7 @@ def load(schema_dir: Path, schema_files: list[str], *, shared: tuple[str, ...] =
             raw[name] = (f, s)
 
     def resolve(ref: str, here: str) -> str:
-        m = re.fullmatch(r"(?:([a-z.-]+\.json))?#/\$defs/([A-Za-z0-9]+)", ref)
+        m = re.fullmatch(r"(?:([a-z0-9._-]+\.json))?#/\$defs/([A-Za-z0-9]+)", ref)
         if not m:
             raise SchemaError(f"{here}: $ref {ref!r}: only #/$defs/X and <file>.json#/$defs/X")
         f, name = m.group(1) or raw.get(here, (None,))[0], m.group(2)
@@ -287,7 +299,8 @@ def load(schema_dir: Path, schema_files: list[str], *, shared: tuple[str, ...] =
                 nullable = fname not in req and len(options) == 2 and options[1] == {"type": "null"}
                 field_type = typeof(options[0] if nullable else fs, f"{name}.{fname}")
                 fields.append(Field(fname, field_type, fname in req, fs.get("description", ""),
-                                    bool(fs.get("x-go-pointer")), fs.get("const"), nullable))
+                                    bool(fs.get("x-go-pointer")), fs.get("const"), nullable,
+                                    fs.get("x-legacy-type", ""), fs.get("x-go-field", "")))
                 if fields[-1].type.kind == "bool" and fields[-1].type.ref and (fields[-1].required or fields[-1].pointer):
                     raise SchemaError(f"{name}.{fname}: an x-tristate field is optional (its absence is the third "
                                       "value) and takes no x-go-pointer")
@@ -416,11 +429,18 @@ def flat_fields(defs: dict[str, Def], u: Def) -> list[Field]:
     out: dict[str, Field] = {}
     for v in u.variants:
         for f in defs[v].fields:
-            if f.name in out:
-                if not same_type(flat(defs, out[f.name].type), flat(defs, f.type)) or out[f.name].pointer != f.pointer:
+            key = f.go_field_name or f.name
+            ft = legacy_type_ref(f.legacy_type) if f.legacy_type else f.type
+            if key in out:
+                ot = legacy_type_ref(out[key].legacy_type) if out[key].legacy_type else out[key].type
+                if not same_type(flat(defs, ot), flat(defs, ft)) or out[key].pointer != f.pointer:
                     raise SchemaError(f"{u.name}: field {f.name} has different types in its variants")
+                if f.legacy_type and not out[key].legacy_type:
+                    out[key] = Field(out[key].name, out[key].type, out[key].required, out[key].doc,
+                                     out[key].pointer, out[key].literal, out[key].nullable,
+                                     f.legacy_type, out[key].go_field_name)
                 continue
-            out[f.name] = f
+            out[key] = f
     return list(out.values())
 
 
@@ -454,12 +474,16 @@ def for_apps(defs: dict[str, Def]) -> dict[str, Def]:
 
     def refs(t: TypeRef):
         while t is not None:
-            if t.kind == "ref":
+            if t.ref:
                 yield t.ref
             t = t.of
 
     for d in apps.values():
         used = [r for t in [*(f.type for f in d.fields), *d.json_types] for r in refs(t)] + d.variants
+        if d.keyed:
+            used.append(d.keyed)
+        if d.union:
+            used.append(d.union)
         for r in used:
             if defs[r].side:
                 raise SchemaError(f"{d.name} refers to {r}, which is {defs[r].side}-side: the apps do not have it")

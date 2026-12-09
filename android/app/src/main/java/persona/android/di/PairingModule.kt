@@ -44,6 +44,7 @@ object PairingModule {
         digitalAssistantModel: persona.android.assist.AssistModelRuntime,
         attempts: PairingAttempts, application: Application, readiness: AssistantReadinessSource, feishuBot: FeishuBotSettings,
         standing: StandingAuthorizationsSource, extensionTrust: ExtensionTrustSource, stacks: GroupStacks,
+        preferences: persona.core.contracts.api.HubPreferences,
     ) = SettingsServices(pairing, connection, sessions, updates, diagnostics, binding = devices.binding,
         // Explicit: the runtime cannot be a ConnectionEndpoints itself (its HubConnection.state has another type).
         disconnect = { pairing.unpair() }, endpoints = runtime.endpoints, machines = machines, models = models, execution = execution, extensions = extensions, providers = providers,
@@ -54,7 +55,7 @@ object PairingModule {
         standing = standing, extensionTrust = extensionTrust, developing = (application as PersonaApp).developingPersona,
         appUpdateStore = persona.feature.settings.AppUpdateStore(application, updates, devices.binding),
         desktops = (application as PersonaApp).desktops, clearCacheFiles = { files -> persona.core.data.CacheClearing.delete(files) },
-        assistantManagement = SelectedGroupAssistantSettings(stacks))
+        assistantManagement = SelectedGroupAssistantSettings(stacks), readSettings = preferences)
 }
 
 /** Selected-group fallback [AssistantManagement] for standalone Settings entries outside [persona.android.ui.PersonaShell]. */
@@ -72,6 +73,9 @@ private class SelectedGroupAssistantSettings(
     override suspend fun warm() = api().warm()
     override suspend fun config() = api().config()
     override suspend fun updateConfig(update: AssistantConfigUpdate) = api().updateConfig(update)
+    override suspend fun modelRoles() = api().modelRoles()
+    override suspend fun saveModelRole(id: String, input: ModelRoleSaveInput) = api().saveModelRole(id, input)
+    override suspend fun deleteModelRole(id: String, revision: Long) = api().deleteModelRole(id, revision)
     override suspend fun endConversation(session: SessionKey) = api().endConversation(session)
     override suspend fun tasks() = api().tasks()
     override suspend fun saveTask(task: ScheduledTask) = api().saveTask(task)
@@ -82,6 +86,8 @@ private class SelectedGroupAssistantSettings(
     override suspend fun notes() = api().notes()
     override suspend fun setNotes(text: String) = api().setNotes(text)
     override suspend fun memory() = api().memory()
+    override suspend fun memoryDreams() = api().memoryDreams()
+    override suspend fun undoMemoryDream(id: String) = api().undoMemoryDream(id)
     override suspend fun saveMemory(name: String, content: String) = api().saveMemory(name, content)
     override suspend fun deleteMemory(name: String) = api().deleteMemory(name)
 }
@@ -101,7 +107,7 @@ class WiredPairingService @Inject constructor(application: Application, private 
 
     override suspend fun pair(request: PairingRequest) = pair(request) {}
 
-    // Storage discards the old pairings, including when pairing with the same hub again.
+    // The runtime replaces the pairing and carries over the same hub's saved routes.
     override suspend fun pair(request: PairingRequest, progress: (PairingProgress) -> Unit) = pair(request, progress) { it, access -> runtime.pair(it, access) }
 
     /** Pairs one more hub next to the existing ones (settings › hub › "Add hub"); the same checks as [pair]. */

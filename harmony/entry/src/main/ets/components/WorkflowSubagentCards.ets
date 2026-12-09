@@ -1,4 +1,10 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import type { CollaborationCall } from '../core/CollaborationTranscript';
+import { replyModelName } from '../core/EngineSwitch';
+import type { ClientModel } from '../models/ClientModel';
+import { ButtonStyles } from '../design/Controls';
+import { Disclosure } from './Disclosure';
+import { HandoffActions, HandoffText } from './CompactHandoffPanel';
 import {
   formatWorkflowDuration,
   workflowAgentDetail,
@@ -35,6 +41,65 @@ function formatCompactTokens(tokens: number): string {
   if (tokens < 1000) return String(tokens) + ' tok';
   if (tokens < 1000000) return (tokens / 1000).toFixed(tokens >= 10000 ? 0 : 1) + 'k tok';
   return (tokens / 1000000).toFixed(1) + 'M tok';
+}
+
+@ComponentV2
+export struct CollaborationRoleRow {
+  @Require @Param call: CollaborationCall;
+  @Require @Param model: ClientModel;
+  @Require @Param identity: string;
+  @Require @Param current: () => boolean;
+  @Param canAct: boolean = false;
+  @Event onOpenAgent: (machine: string, session: string) => void = () => {};
+  @Local private open: boolean = false;
+
+  private label(): string {
+    const handle = this.call.handle ? '@' + this.call.handle : tr('collab_transcript_collaborator');
+    const key = this.call.status === 'running' ? 'working' : this.call.status === 'failed' ? 'work_tool_failed' : 'done';
+    return handle + ' · ' + tr(key);
+  }
+
+  private execution(): string {
+    const speed = this.call.speed === 'fast' ? tr('collab_transcript_speed_fast') :
+      this.call.speed === 'standard' ? tr('collab_transcript_speed_standard') : this.call.speed;
+    return [replyModelName(this.call.model), speed].filter(value => !!value).join(' · ');
+  }
+
+  build() {
+    Column({ space: Tokens.spaceXs }) {
+      Disclosure({
+        open: this.open, label: this.label(), fullWidth: true, horizontalPadding: Tokens.spaceS,
+        tint: this.call.status === 'failed' ? Colors.danger : Colors.link,
+        onToggle: () => { this.open = !this.open; }, viewId: 'chat.collaboration.toggle.' + this.identity,
+      })
+      if (this.open) {
+        Column({ space: Tokens.spaceXs }) {
+          if (this.call.description) HandoffText({ value: this.call.description, tone: Colors.ink })
+          if (this.execution()) HandoffText({ value: this.execution() })
+          if (this.call.resultText) HandoffText({ value: this.call.resultText, selectable: true })
+          ForEach(this.call.reports, (report: string) => {
+            HandoffText({ value: report, selectable: true })
+          }, (report: string, index: number) => this.identity + ':' + String(index) + ':' + report)
+          if (this.canAct && this.call.session) {
+            Button(tr('collab_transcript_open_agent'))
+              .attributeModifier(ButtonStyles.quiet)
+              .onClick(() => { if (this.current()) this.onOpenAgent(this.call.machine, this.call.session); })
+          }
+          if (this.canAct && this.call.todo && this.call.status !== 'running') {
+            HandoffActions({ model: this.model, todo: this.call.todo,
+              machine: this.call.machine || this.model.selected.machine, current: this.current })
+          }
+        }
+        .width('100%')
+        .padding({ left: Tokens.inset, right: Tokens.inset, bottom: Tokens.inset })
+        .alignItems(HorizontalAlign.Start)
+      }
+    }
+    .width('100%')
+    .backgroundColor(Colors.subtle)
+    .border({ width: Tokens.divider, color: Colors.divider, radius: Tokens.radiusControl })
+    .id('chat.collaboration.' + this.identity)
+  }
 }
 
 @ComponentV2
@@ -190,10 +255,11 @@ export struct WorkflowCallCard {
 
   @Builder agentRow(agent: WorkflowAgent) {
     Button({ type: ButtonType.Normal }) {
-      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXxs) } }) {
+      Row({ space: Tokens.spaceS }) {
         SymbolGlyph(this.agentStatusIcon(agent))
           .fontSize('13vp')
           .fontColor([this.agentStatusColor(agent)])
+          .flexShrink(0)
         Column({ space: 1 }) {
           Text(workflowAgentTitle(agent))
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
@@ -214,10 +280,11 @@ export struct WorkflowCallCard {
           }
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
         if (this.agentTargetSession(agent)) {
-          SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.link])
+          SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.link]).flexShrink(0)
         }
       }
       .width('100%')
+      .alignItems(VerticalAlign.Center)
       .constraintSize({ minHeight: Tokens.controlBar })
       .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
     }
@@ -244,7 +311,7 @@ export struct WorkflowCallCard {
           .maxFontScale(Tokens.typeMaxScale('caption'))
           .fontWeight(FontWeight.Medium)
           .fontColor(block.current ? Colors.ink : Colors.secondary)
-          .layoutWeight(1)
+          .flexGrow(1)
         Text(String(block.done) + '/' + String(block.started))
           .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('label'))
@@ -287,18 +354,25 @@ export struct WorkflowCallCard {
       Button({ type: ButtonType.Normal }) {
         Column({ space: Tokens.spaceXs }) {
           Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXxs) } }) {
-            SymbolGlyph($r('sys.symbol.arrow_triangle_merge'))
-              .fontSize('15vp')
-              .fontColor([this.outcomeColor()])
-            Text(workflowTitle(this.run))
-              .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('secondary'))
-              .maxFontScale(Tokens.typeMaxScale('secondary'))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Colors.ink)
-              .layoutWeight(1)
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Row({ space: Tokens.spaceS }) {
+              SymbolGlyph($r('sys.symbol.arrow_triangle_merge'))
+                .fontSize('15vp')
+                .fontColor([this.outcomeColor()])
+                .flexShrink(0)
+              Text(workflowTitle(this.run))
+                .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('secondary'))
+                .maxFontScale(Tokens.typeMaxScale('secondary'))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Colors.ink)
+                .layoutWeight(1)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(VerticalAlign.Center)
+            .flexBasis(180)
+            .flexGrow(1)
+            .flexShrink(1)
             if (workflowCountsLabel(this.run)) {
               Text(workflowCountsLabel(this.run))
                 .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
@@ -433,41 +507,48 @@ export struct SubagentCard {
   build() {
     Button({ type: ButtonType.Normal }) {
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceS), cross: LengthMetrics.vp(Tokens.spaceXs) } }) {
-        SymbolGlyph(this.subagent.running ? $r('sys.symbol.clock') : $r('sys.symbol.checkmark_circle_fill'))
-          .fontSize('16vp')
-          .fontColor([this.subagent.running ? Colors.working : Colors.positive])
-        Column({ space: 2 }) {
-          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXxs) } }) {
-            Text(this.titleText())
-              .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('secondary'))
-              .maxFontScale(Tokens.typeMaxScale('secondary'))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Colors.ink)
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            if (this.subagent.type) {
-              Text(this.subagent.type)
-                .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('label'))
-                .maxFontScale(Tokens.typeMaxScale('label'))
+        Row({ space: Tokens.spaceS }) {
+          SymbolGlyph(this.subagent.running ? $r('sys.symbol.clock') : $r('sys.symbol.checkmark_circle_fill'))
+            .fontSize('16vp')
+            .fontColor([this.subagent.running ? Colors.working : Colors.positive])
+            .flexShrink(0)
+          Column({ space: 2 }) {
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center, space: { main: LengthMetrics.vp(Tokens.spaceXs), cross: LengthMetrics.vp(Tokens.spaceXxs) } }) {
+              Text(this.titleText())
+                .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('secondary'))
+                .maxFontScale(Tokens.typeMaxScale('secondary'))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Colors.ink)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              if (this.subagent.type) {
+                Text(this.subagent.type)
+                  .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('label'))
+                  .maxFontScale(Tokens.typeMaxScale('label'))
+                  .fontColor(Colors.secondary)
+                  .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs, top: 2, bottom: 2 })
+                  .backgroundColor(Colors.control)
+                  .borderRadius(Tokens.radiusCapsule)
+              }
+            }.width('100%')
+            if (this.subtitleText()) {
+              Text(this.subtitleText())
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
                 .fontColor(Colors.secondary)
-                .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs, top: 2, bottom: 2 })
-                .backgroundColor(Colors.control)
-                .borderRadius(Tokens.radiusCapsule)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
             }
-          }.width('100%')
-          if (this.subtitleText()) {
-            Text(this.subtitleText())
-              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontColor(Colors.secondary)
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-          }
-        }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+        }
+        .alignItems(VerticalAlign.Center)
+        .flexBasis(180)
+        .flexGrow(1)
+        .flexShrink(1)
         Row({ space: Tokens.spaceXxs }) {
           Text(tr('subagent_view_transcript'))
             .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))

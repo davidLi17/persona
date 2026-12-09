@@ -1,9 +1,12 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/wireids"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,7 +22,7 @@ import (
 
 func enableCoreTaskReads(t *testing.T, s *Service) {
 	t.Helper()
-	setSettings(t, s, func(v *Settings) { v.TasksKernel = tasksKernelSetting{state: tasksKernelEnabled} })
+	setSettings(t, s, func(v *Settings) { v.TasksKernel = labsPreference{state: labsOn} })
 }
 
 func createLegacyTask(t *testing.T, e *todoEnv, title string) Todo {
@@ -31,6 +34,7 @@ func createLegacyTask(t *testing.T, e *todoEnv, title string) Todo {
 
 func TestCoreTaskReadsShareTheTodoLedger(t *testing.T) {
 	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+		setSettings(t, e.s, func(v *Settings) { v.TasksKernel.state = labsOff })
 		clock := newFakeClock()
 		e.s.tpush.mu.Lock()
 		e.s.tpush.after = clock.After
@@ -160,8 +164,8 @@ func TestCoreTaskReadsFilterBeforePagination(t *testing.T) {
 
 		legacy := decodeTaskReply[todosList](t, e.must(http.MethodGet, "/api/v1/todos", ""))
 		i := slices.IndexFunc(legacy.Todos, func(todo listedTodo) bool { return todo.ID == deferred.ID })
-		if i < 0 || legacy.Todos[i].View == nil || legacy.Todos[i].View.Section != assistantwire.TodoListSectionCanWait {
-			t.Fatal("the deferred decision fixture did not project to the legacy Can wait section")
+		if i < 0 || legacy.Todos[i].View == nil || legacy.Todos[i].View.Section != assistantwire.TodoListSectionNeedsYou || legacy.Todos[i].View.Reason != assistantwire.TodoReasonCanWait {
+			t.Fatal("the deferred decision fixture did not project to Needs you with the Can wait reason")
 		}
 
 		const listPath = "/api/v1/tasks?limit=1"
@@ -328,7 +332,7 @@ func TestCoreTaskReadPhasesAndLegacyRollups(t *testing.T) {
 					t.Errorf("%s list phase = %q, wait = %+v, want %q with no wait", row.Title, row.Phase, row.Wait, want)
 				}
 				detail := decodeTaskReply[taskDetails](t, e.must(http.MethodGet, "/api/v1/tasks/"+row.ID.String(), ""))
-				if detail.Task.TaskSummary != row {
+				if !bytes.Equal(mustJSON(detail.Task.TaskSummary), mustJSON(row)) { // by value: Idle is a pointer (#24352)
 					t.Errorf("%s detail summary = %+v, list summary = %+v", row.Title, detail.Task.TaskSummary, row)
 				}
 			}
@@ -381,10 +385,7 @@ func TestCoreTaskReadsUseTheStoredDetailAndLifecycle(t *testing.T) {
 	if _, err := dbase.TaskLinks().CreateLink(ctx, link); err != nil {
 		t.Fatal(err)
 	}
-	gate, err := e.s.AddTodoBlocker(ctx, task.ID, todoBlockerKindTodoDone, prerequisite.ID, "{}")
-	if err != nil || gate == nil {
-		t.Fatalf("add gate: %v, %v", gate, err)
-	}
+	gate := mustAddTodoBlocker(t, ctx, e.s, task.ID, todoBlockerKindTodoDone, prerequisite.ID, "{}")
 	brief, err := e.s.putTaskBrief(ctx, briefRecord{Goal: task.Title, StartedBy: briefByOwner, DoneWhen: []string{"Record the results"}}, task.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -393,7 +394,7 @@ func TestCoreTaskReadsUseTheStoredDetailAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := e.s.persistTodoContextHandoff(ctx, TodoContextHandoff{
-		ID: "handoff-samples", OperationID: "op-samples", TodoID: task.ID, Summary: "Continue the checks", DeliveryStatus: handoffDeliveryRejected,
+		ID: "handoff-samples", OperationID: "op-samples", TodoID: wireids.TodoID(task.ID), Summary: "Continue the checks", DeliveryStatus: handoffDeliveryRejected,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -426,6 +427,31 @@ func TestCoreTaskReadsUseTheStoredDetailAndLifecycle(t *testing.T) {
 		history.Events[1].Kind != assistantwire.TaskEventDelivered || history.Events[1].CauseRef == nil ||
 		*history.Events[1].CauseRef != (assistantwire.TaskCauseRef{Kind: assistantwire.TaskCauseExternalRun, ID: "workflow/sample-run"}) {
 		t.Fatalf("unexpected lifecycle: %+v", history.Events)
+	}
+}
+
+func TestCoreTaskDetailExposesOptionalStage(t *testing.T) {
+	e := newTodoEnv(t, nil)
+	todoViewClock(e)
+	enableCoreTaskReads(t, e.s)
+	task := createLegacyTask(t, e, "Example task")
+	path := "/api/v1/tasks/" + task.ID
+	readTask := func() map[string]json.RawMessage {
+		t.Helper()
+		return decodeTaskReply[struct {
+			Task map[string]json.RawMessage `json:"task"`
+		}](t, e.must(http.MethodGet, path, "")).Task
+	}
+
+	withoutStage := readTask()
+	if withoutStage["stage"] != nil || withoutStage["stage_kind"] != nil {
+		t.Fatalf("expected omitted stage fields, got stage=%s, stage_kind=%s", withoutStage["stage"], withoutStage["stage_kind"])
+	}
+
+	e.s.publishRuntimeStage(task.ID, todoStage{Stage: "develop", Kind: "code"})
+	withStage := readTask()
+	if string(withStage["stage"]) != `"develop"` || string(withStage["stage_kind"]) != `"code"` {
+		t.Fatalf("expected stage=develop and stage_kind=code, got stage=%s, stage_kind=%s", withStage["stage"], withStage["stage_kind"])
 	}
 }
 

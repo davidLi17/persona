@@ -119,9 +119,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Advanced options are a fold whose fields mount when it opens: these tests reach into it, so open() opens it. */
+async function openAdvanced() {
+  const header = document.querySelector<HTMLButtonElement>('[data-testid="new-agent-advanced"] > button[aria-expanded]');
+  if (header?.getAttribute("aria-expanded") === "false") await act(async () => header.click());
+}
+
 async function open(key = "a", preset?: { machineId?: string; cwd?: string }) {
   act(() => root.render(<NewAgent key={key} open preset={preset} onClose={() => {}} />));
   await flush();
+  await openAdvanced();
 }
 
 describe("New agent's first message for Codex (#4961)", () => {
@@ -272,12 +279,14 @@ describe("New agent's recent setups (#2134)", () => {
     expect(offline.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("marks Full access with the warning", async () => {
+  it("marks Full access with the shared calm warning glyph and tone, not a hard-coded orange (#27077)", async () => {
     seed([setup({ mode: "bypassPermissions" }), setup({ cwd: "/code/b", mode: "plan" })]);
     await open();
     const bypass = card("app");
     expect(bypass.dataset.bypass).toBe("true");
-    const mark = [...bypass.querySelectorAll("span")].find((s) => s.textContent === "完全访问" && s.className.includes("text-orange"))!;
+    const mark = [...bypass.querySelectorAll("span")].find((s) => s.textContent === "完全访问" && s.querySelector("svg"))!;
+    expect(mark.className).toContain("text-ink-2");
+    expect(mark.className).not.toContain("text-orange");
     expect(mark.querySelector("svg")).not.toBeNull();
     expect(cards()[1].dataset.bypass).toBeUndefined();
   });

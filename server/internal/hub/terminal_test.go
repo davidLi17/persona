@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -93,7 +94,7 @@ func TestTerminalPushEncodesAsItsMap(t *testing.T) {
 func TestTerminalFramesFanOutFromAWholeFrame(t *testing.T) {
 	h := &Hub{}
 	a := &client{out: make(chan []byte, 16)}
-	h.terms.relays = map[[2]string]*termRelay{{"m1", "s1"}: {subs: map[*client]map[string]bool{a: {"m1": true}}}}
+	h.terms.relays = map[[2]string]*termRelay{{"m1", "s1"}: {subs: map[*client]map[string]devicewire.TerminalPace{a: {"m1": ""}}}}
 	frame := func(epoch string, seq int, full bool) json.RawMessage {
 		b, _ := json.Marshal(map[string]any{"session_id": "s1", "epoch": epoch, "seq": seq, "full": full, "cols": 80, "rows": 24, "data": "eA=="})
 		return b
@@ -138,7 +139,7 @@ type termNode struct {
 	mu      sync.Mutex
 	log     []string
 	args    map[string]string // the params of each other request, by method
-	answers map[string]any    // optional raw responses for compatibility fixtures
+	answers map[string]any    // optional raw responses for compatibility fixtures; an error is answered as the call's error
 	busy    bool
 	old     bool
 	// fits: the terminal cannot be streamed but can be fitted (Orca): a control with fit is answered fitted, any other
@@ -196,6 +197,9 @@ func newTermNode(t *testing.T) *termNode {
 		}
 		tn.args[method] = string(params)
 		if answer, ok := tn.answers[method]; ok {
+			if err, failed := answer.(error); failed {
+				return nil, err
+			}
 			return answer, nil
 		}
 		return map[string]any{}, nil

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_supervise
+
 package assistant
 
 import (
@@ -31,14 +33,6 @@ func dispatchAuthorization() StandingAuthorization {
 		Actions: []string{"merge", "deploy-test"}, Conditions: []string{"CI is green", "No merge conflicts"},
 		Quote: "Merge this repository after its checks pass without asking again.", Source: "Main conversation",
 		GrantedAt: time.Date(2026, time.November, 11, 7, 36, 0, 0, time.UTC), Reversible: true}
-}
-
-func saveDispatchAuthorizations(t *testing.T, database *db.DB, grants ...StandingAuthorization) {
-	t.Helper()
-	if err := database.PutSetting(t.Context(), standingAuthorizationsKey,
-		StandingAuthorizations{Revision: 1, Authorizations: grants}); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func assertDispatchAuthorization(t *testing.T, text string, grant StandingAuthorization, want bool) {
@@ -160,7 +154,7 @@ func TestStandingAuthorizationAgentSendTaskDispatch(t *testing.T) {
 	}
 }
 
-type dispatchAuthorizationReadFailure struct{ *db.DB }
+type dispatchAuthorizationReadFailure struct{ DB *db.DB }
 
 func (st dispatchAuthorizationReadFailure) Setting(ctx context.Context, key string, out any) (bool, error) {
 	if key == standingAuthorizationsKey {
@@ -171,7 +165,7 @@ func (st dispatchAuthorizationReadFailure) Setting(ctx context.Context, key stri
 
 func TestStandingAuthorizationReadFailureStopsDispatch(t *testing.T) {
 	database := taskRecoveryDatabase(t)
-	s, f := newQuietServiceOn(t, dispatchAuthorizationReadFailure{database})
+	s, f := newQuietServiceOn(t, overrideDB(database, dispatchAuthorizationReadFailure{database}))
 	t.Cleanup(func() { settleService(t, s) })
 	task := PlanTask{Title: "Fix the login crash", Prompt: "Fix the login crash.", Machine: "box", Cwd: "/code/app", Permission: "bypassPermissions"}
 	if _, _, err := s.startTaskAgent(t.Context(), &task, false); err == nil || !strings.Contains(err.Error(), "authorization registry unavailable") {

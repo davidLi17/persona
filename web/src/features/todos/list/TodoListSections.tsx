@@ -13,6 +13,7 @@ import type { useTodoProjection } from "../useTodoProjection";
 import { sectionSize } from "./list-labels";
 import type { TodoRowMenuOpener } from "./list-types";
 import { DONE_UNCATEGORIZED_ID } from "./list-types";
+import { TodoDueSection } from "./TodoDueSection";
 import { TodoDirectionSection, TodoProjectSection } from "./TodoGroupSections";
 import { TodoListHistory } from "./TodoListHistory";
 import { HiddenWaitingLine } from "./TodoListToolbar";
@@ -38,7 +39,7 @@ export function TodoListSections({
     globalNeedsYouTodos, jumpToNeedsYou,
     statusSectionOrder, displayTriaged, hasOlderClosed, boardStatus, views, goalFold, onRestore, closedHistory,
     listSort, directionSections, directionRest, directionUnlisted, completedCountByDirection, reviewDirectionCompleted,
-    groupSections, sectionViews,
+    groupSections, sectionViews, dueSections, dueSectionViews,
   } = model;
   const { serverBoard, fromView, tick, todosById, mergeTrainByTodo, sectionOf, foldChildren, directionLabel } = projection;
   const forceOpen = hasSearch || listFilter === "stale";
@@ -57,6 +58,7 @@ export function TodoListSections({
           <TodoTriageSection
             key={sec}
             section={sec}
+            someday={sec === "shelved" && Boolean(boardStatus)}
             // Under todos_v2 (#14830), low-noise sections (parked, shelved, done, cancelled) start compactly folded;
             // legacy mode keeps fresh outcomes open.
             folded={todosV2 ? sectionStartsFoldedV2(sec) : sectionStartsFolded(sec, displayTriaged.sections[sec], tick)}
@@ -118,13 +120,13 @@ export function TodoListSections({
                   data-needs-you-jump={todo.id}
                   onClick={() => openFromList(todo.id)}
                   className={cx(
-                    "flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent",
+                    "flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-11",
                     selected ? "bg-hover-2 text-ink" : "bg-surface text-ink hover:bg-hover",
                   )}
                 >
                   <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <span className="min-w-0 truncate text-meta font-medium">{todo.title}</span>
+                    <span className="flex min-w-0 items-center gap-1.5 max-sm:flex-col max-sm:items-start">
+                      <span className="min-w-0 text-meta font-medium [overflow-wrap:anywhere] sm:truncate">{todo.title}</span>
                       {dir && (
                         <span
                           data-needs-you-direction
@@ -135,7 +137,7 @@ export function TodoListSections({
                         </span>
                       )}
                     </span>
-                    {detail && <span className="block truncate text-submeta text-ink-2">{detail}</span>}
+                    {detail && <span className="block text-submeta text-ink-2 [overflow-wrap:anywhere] sm:truncate">{detail}</span>}
                   </span>
                   <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />
                 </button>
@@ -144,7 +146,48 @@ export function TodoListSections({
           </div>
         </section>
       )}
-      {grouping === "direction" ? (
+      {grouping === "due" ? (
+        <>
+          {dueSections.map((sec) => (
+            <TodoDueSection
+              key={sec.key}
+              section={sec}
+              views={dueSectionViews.get(sec.key)!}
+              allTodosById={todosV2 ? todosById : undefined}
+              reorganize={reorganizeProps}
+              slim={todosV2}
+              forceOpen={forceOpen}
+              mergeTrainByTodo={todosV2 ? mergeTrainByTodo : undefined}
+              selectedId={activeId}
+              onSelect={openFromList}
+              onToggleDone={toggleDone}
+              onSeen={onSeen}
+              onMenu={openRowMenu}
+            />
+          ))}
+          {directionRest.map(({ sec, groups }) => (
+            <TodoTriageSection
+              key={sec}
+              section={sec}
+              folded={sectionStartsFoldedV2(sec)}
+              forceOpen={forceOpen}
+              groups={groups}
+              count={groups.reduce((n, g) => n + g.members.length, 0)}
+              views={views}
+              todosById={todosById}
+              reorganize={reorganizeProps}
+              slim
+              mergeTrainByTodo={mergeTrainByTodo}
+              selectedId={activeId}
+              onSelect={openFromList}
+              onToggleDone={toggleDone}
+              onRestore={onRestore}
+              onSeen={onSeen}
+              onMenu={openRowMenu}
+            />
+          ))}
+        </>
+      ) : grouping === "direction" ? (
         <>
           {directionSections.map((g) => {
             const dirKey = g.d.secretary ? DONE_UNCATEGORIZED_ID : g.d.id;

@@ -8,9 +8,12 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -84,14 +87,7 @@ func (b *BusHub) notifyHub(event string, params any) error {
 // Answer is what the extensions ask the assistant in this process: the hub's calls they used to make over the bus
 // (channels.receive, feishu.message, inbox.collected, kb.*…), answered as the bus would.
 func (b *BusHub) Answer(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
-	out, err := b.answer(ctx, method, params)
-	if err != nil {
-		return nil, err
-	}
-	if raw, ok := out.(json.RawMessage); ok {
-		return raw, nil
-	}
-	return json.Marshal(out)
+	return extmgr.AnswerLocalAssistant(ctx, b.answer, method, params)
 }
 
 // TellLocal is an event the extensions tell the assistant in this process (feishu.owner, kb.kick…).
@@ -146,7 +142,7 @@ func (s *Service) SetExtensions(e ExtensionTools) {
 	s.integrationReads, _ = e.(integrationReads)
 	s.trackKindsExt, _ = e.(domainTrackKinds)
 	s.heard, _ = e.(ownerHeard)
-	if r, ok := e.(launcherSecrets); ok {
+	if r, ok := e.(models.LauncherSecrets); ok {
 		s.refs = r
 	}
 	s.trans, _ = e.(transcribers)
@@ -175,7 +171,11 @@ func (s *Service) AskPreparedCard(ctx context.Context, ix proto.Interaction, op 
 
 func (b *BusHub) applyPreparedHub(ctx context.Context, interactionID string, r proto.Resolution) (string, error) {
 	out, err := buswire.Call(ctx, b.client, assistantwire.FleetApprovalApplyMethod,
-		assistantwire.FleetApprovalApply{InteractionID: wireids.InteractionID(interactionID), Resolution: r})
+		assistantwire.FleetApprovalApply{
+			InteractionID: wireids.InteractionID(interactionID),
+			Resolution:    r,
+			Autonomous:    r.AnsweredBy == proto.AnsweredByAssistant && r.Reason == autonomy.AutonomousReason,
+		})
 	if err != nil {
 		return "", busError(err)
 	}

@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -5,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -17,8 +20,9 @@ import (
 
 // countingPlanHistoryStore counts the plan execution history reads through it.
 type countingPlanHistoryStore struct {
-	*repositorystore.Store
-	reads atomic.Int64
+	Store        *repositorystore.Store
+	reads        atomic.Int64
+	bindingReads atomic.Int64
 }
 
 func (c *countingPlanHistoryStore) TaskPlansMadeSince(ctx context.Context, since time.Time) ([]db.TaskPlanRow, error) {
@@ -26,10 +30,83 @@ func (c *countingPlanHistoryStore) TaskPlansMadeSince(ctx context.Context, since
 	return c.Store.TaskPlansMadeSince(ctx, since)
 }
 
+func (c *countingPlanHistoryStore) StartedTaskPlansForTodo(ctx context.Context, todoID string) ([]db.TaskPlanRow, error) {
+	c.bindingReads.Add(1)
+	return c.Store.StartedTaskPlansForTodo(ctx, todoID)
+}
+
+func TestCurrentPlanAssignmentReadsOnlyMatchingPlans(t *testing.T) {
+	store := &countingPlanHistoryStore{Store: repositorystore.New(taskRecoveryDatabase(t))}
+	service := withKnowledge(&Service{})
+	service.setStore(func() Store { return overrideRepos(store.Store, store) })
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	for _, plan := range []TaskPlan{
+		{ID: "binding", Conversation: "previous-owner", State: planStarted, Tasks: []PlanTask{
+			{Title: "Unbound"}, {TodoID: "reused", Title: "Exact binding", Prompt: "Check the example"},
+			{TodoID: "ambiguous"}, {TodoID: "duplicate"}, {TodoID: "duplicate"},
+		}},
+		{ID: "other", Conversation: "different-owner", State: planStarted, Tasks: []PlanTask{
+			{TodoID: "reused-sibling", ReuseTodo: "missing"}, {TodoID: "ambiguous"},
+		}},
+		{ID: "dismissed", State: planDismissed, Tasks: []PlanTask{{TodoID: "reused"}, {TodoID: "missing"}}},
+		{ID: "open", State: planOpen, Tasks: []PlanTask{{TodoID: "reused"}, {TodoID: "missing"}}},
+	} {
+		plan.CreatedAt, plan.UpdatedAt = at, at
+		if err := service.savePlan(ctx, &plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantPlan, err := service.loadPlan(ctx, "binding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		name         string
+		todo         Todo
+		wantBinding  bool
+		bindingReads int64
+	}{
+		{"no plan ID", Todo{ID: "reused", Origin: "current-owner"}, true, 1},
+		{"previous owner", Todo{ID: "reused", PlanID: "binding", Origin: "current-owner"}, true, 1},
+		{"direct match", Todo{ID: "reused", PlanID: "binding", Origin: "previous-owner"}, true, 0},
+		{"missing plan", Todo{ID: "reused", PlanID: "removed"}, true, 1},
+		{"not bound", Todo{ID: "missing"}, false, 1},
+		{"ambiguous in different plans", Todo{ID: "ambiguous"}, false, 1},
+		{"ambiguous within a plan", Todo{ID: "duplicate"}, false, 1},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			historyBefore, bindingsBefore := store.reads.Load(), store.bindingReads.Load()
+			plan, index, err := service.currentPlanAssignment(ctx, fixture.todo)
+			if fixture.wantBinding {
+				if err != nil || index != 1 || !reflect.DeepEqual(plan, wantPlan) {
+					t.Fatalf("assignment = %+v at %d (%v); want plan %s at 1", plan, index, err, wantPlan.ID)
+				}
+			} else if !errors.Is(err, errTaskNotInPlan) || plan != nil || index != 0 {
+				t.Fatalf("assignment = %+v at %d (%v); want no assignment", plan, index, err)
+			}
+			if count := store.reads.Load() - historyBefore; count != 0 {
+				t.Errorf("full plan history reads: got %d, want 0", count)
+			}
+			if count := store.bindingReads.Load() - bindingsBefore; count != fixture.bindingReads {
+				t.Errorf("exact plan binding reads: got %d, want %d", count, fixture.bindingReads)
+			}
+		})
+	}
+}
+
 // A task that runs on an existing to-do through task_plan's todo_id keeps that to-do's plan id, which a piece of a
 // leader's direction (todo_create) does not have: only the plan task's todo_id binds it to the plan. When its agent does
 // not start, task_retry, the HTTP retry and the start remedies find that plan as they find a continuation's (#8770); a
 // to-do no started plan binds, or no conversation opened, is still not started again. Ids are placeholders.
+
+// recoveryStore is a task recovery database for backend "database", no store for "memory".
+func recoveryStore(t *testing.T, backend string) Store {
+	if backend == "database" {
+		return taskRecoveryDatabase(t)
+	}
+	return nil
+}
 
 // failedDirectionTodoStart is a piece of leader c1x1x1's direction that the leader's read-only plan ran an agent on
 // through todo_id, and that plan, after the start failed with failure: a refusal that kept its tab leaves the start
@@ -45,9 +122,7 @@ func failedDirectionTodoStart(t *testing.T, e *threadEnv, failure error) (Todo, 
 	if piece.PlanID != "" || piece.Origin != "c1x1x1" {
 		t.Fatalf("not a piece of the leader's direction: %+v", piece)
 	}
-	e.f.mu.Lock()
-	e.f.failStart = failure
-	e.f.mu.Unlock()
+	e.f.setFailStart(failure)
 	if _, err := e.s.toolTaskPlan(ctx, "c1x1x1", reuseArgs(true, piece.ID)); err != nil {
 		t.Fatal(err)
 	}
@@ -56,9 +131,7 @@ func failedDirectionTodoStart(t *testing.T, e *threadEnv, failure error) (Todo, 
 		p, err := e.s.loadPlan(ctx, plan.ID)
 		return err == nil && p.Tasks[0].TodoID == piece.ID && p.Tasks[0].Error != "" && e.s.taskStarting.Load() == 0
 	})
-	e.f.mu.Lock()
-	e.f.failStart = nil
-	e.f.mu.Unlock()
+	e.f.setFailStart(nil)
 	if cur := todoNow(e.s, piece.ID); cur.PlanID != "" {
 		t.Fatalf("the fixture gave the to-do a plan id: %+v", cur)
 	}
@@ -68,17 +141,11 @@ func failedDirectionTodoStart(t *testing.T, e *threadEnv, failure error) (Todo, 
 func TestDirectionTodoFailedStartRetriesCurrentAssignment(t *testing.T) {
 	// The fake returns DeadlineExceeded on the first start. Shorten only the search for that missing session so
 	// the healthy retry still has its normal budget for database reads and starting the agent.
-	oldWait := taskStartAdoptWait
-	taskStartAdoptWait = time.Second
-	t.Cleanup(func() { taskStartAdoptWait = oldWait })
+	shortTaskStartAdopt(t)
 	for _, backend := range []string{"memory", "database"} {
 		for _, entry := range []string{"http", "mcp"} {
 			t.Run(backend+"/"+entry, func(t *testing.T) {
-				var store Store
-				if backend == "database" {
-					store = taskRecoveryDatabase(t)
-				}
-				e := newThreadEnv(t, store)
+				e := newThreadEnv(t, recoveryStore(t, backend))
 				ctx := context.Background()
 				piece, plan := failedDirectionTodoStart(t, e, context.DeadlineExceeded)
 				if piece.DoneAt == nil || piece.StartError == "" {
@@ -147,11 +214,7 @@ func TestDirectionTodoWithoutAssignmentStaysNotRetryable(t *testing.T) {
 	shortTaskStartAdopt(t)
 	for _, backend := range []string{"memory", "database"} {
 		t.Run(backend, func(t *testing.T) {
-			var store Store
-			if backend == "database" {
-				store = taskRecoveryDatabase(t)
-			}
-			e := newThreadEnv(t, store)
+			e := newThreadEnv(t, recoveryStore(t, backend))
 			ctx := context.Background()
 			retryTool := func(id string) error {
 				args, _ := json.Marshal(map[string]string{"todo_id": id, "reason": "Start it again."})
@@ -213,11 +276,7 @@ func TestDirectionTodoAmbiguousAssignmentStaysNotRetryable(t *testing.T) {
 	shortTaskStartAdopt(t)
 	for _, backend := range []string{"memory", "database"} {
 		t.Run(backend, func(t *testing.T) {
-			var store Store
-			if backend == "database" {
-				store = taskRecoveryDatabase(t)
-			}
-			e := newThreadEnv(t, store)
+			e := newThreadEnv(t, recoveryStore(t, backend))
 			ctx := context.Background()
 			piece, _ := failedDirectionTodoStart(t, e, context.DeadlineExceeded)
 			second := &TaskPlan{ID: "plan_second", Conversation: piece.Origin, State: planStarted,
@@ -248,11 +307,7 @@ func TestDirectionTodoAmbiguousAssignmentStaysNotRetryable(t *testing.T) {
 func TestDirectionTodoRemedyExpiresWithItsTab(t *testing.T) {
 	for _, backend := range []string{"memory", "database"} {
 		t.Run(backend, func(t *testing.T) {
-			var store Store
-			if backend == "database" {
-				store = taskRecoveryDatabase(t)
-			}
-			e := newThreadEnv(t, store)
+			e := newThreadEnv(t, recoveryStore(t, backend))
 			ctx := context.Background()
 			piece, plan := failedDirectionTodoStart(t, e, keptRefusal(proto.CodeShellWaiting))
 			if piece.DoneAt != nil {
@@ -280,10 +335,7 @@ func TestDirectionTodoRemedyExpiresWithItsTab(t *testing.T) {
 func TestRemedyWatchSharesTheSweepsPlanHistoryRead(t *testing.T) {
 	for _, backend := range []string{"memory", "database"} {
 		t.Run(backend, func(t *testing.T) {
-			var base Store
-			if backend == "database" {
-				base = taskRecoveryDatabase(t)
-			}
+			base := recoveryStore(t, backend)
 			s, f := newQuietServiceOn(t, base)
 			// Hold the supervision digests: their messages also resolve plans, which is not what this sweep measures.
 			s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
@@ -297,9 +349,7 @@ func TestRemedyWatchSharesTheSweepsPlanHistoryRead(t *testing.T) {
 					t.Fatal(err)
 				}
 				piece := mustTodo(t, s, title)
-				f.mu.Lock()
-				f.failStart = keptRefusal(proto.CodeShellWaiting)
-				f.mu.Unlock()
+				f.setFailStart(keptRefusal(proto.CodeShellWaiting))
 				if _, err := s.toolTaskPlan(ctx, "lead1", reuseArgs(true, piece.ID)); err != nil {
 					t.Fatal(err)
 				}
@@ -320,14 +370,12 @@ func TestRemedyWatchSharesTheSweepsPlanHistoryRead(t *testing.T) {
 					t.Fatal(err)
 				}
 				plans = append(plans, plan)
-				f.mu.Lock()
-				f.failStart = nil
-				f.mu.Unlock()
+				f.setFailStart(nil)
 			}
 			var counting *countingPlanHistoryStore
 			if base != nil {
 				counting = &countingPlanHistoryStore{Store: s.store().(*repositorystore.Store)}
-				s.setStore(func() Store { return counting })
+				s.setStore(func() Store { return overrideRepos(counting.Store, counting) })
 			}
 			s.superviseWatch(ctx, time.Now())
 			for _, plan := range plans {
@@ -362,7 +410,7 @@ func TestSuperviseTickSharesPlanHistoryRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	counting := &countingPlanHistoryStore{Store: s.store().(*repositorystore.Store)}
-	s.setStore(func() Store { return counting })
+	s.setStore(func() Store { return overrideRepos(counting.Store, counting) })
 
 	s.superviseWatch(ctx, started.Add(2*stuckAfter))
 
@@ -401,7 +449,7 @@ func TestSuperviseTickSeesPlanUpdatedByExpiredRemedy(t *testing.T) {
 		t.Fatal(err)
 	}
 	counting := &countingPlanHistoryStore{Store: s.store().(*repositorystore.Store)}
-	s.setStore(func() Store { return counting })
+	s.setStore(func() Store { return overrideRepos(counting.Store, counting) })
 
 	s.superviseWatch(ctx, time.Now().Add(stuckAfter/2))
 

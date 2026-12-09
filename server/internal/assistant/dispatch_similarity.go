@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 const (
@@ -34,7 +35,7 @@ func (s *Service) similarDispatch(ctx context.Context, task PlanTask, request *B
 	}
 	judgeCtx, cancel := context.WithTimeout(ctx, dispatchSimilarityTimeout)
 	defer cancel()
-	todo, matched, err := judgeDispatchSimilarity(judgeCtx, s.purposeModelFor("inbox.judge", "dispatch_reuse"), proposed, candidates)
+	todo, matched, err := judgeDispatchSimilarity(judgeCtx, s.models().PurposeModelFor("inbox.judge", "dispatch_reuse"), proposed, candidates)
 	if err != nil {
 		s.logf("dispatch reuse: similarity check unavailable")
 	}
@@ -47,7 +48,7 @@ func (s *Service) dispatchSimilarityInput(task PlanTask, request *BriefRequest, 
 		proposed += "\n" + clip(request.Text, 400)
 	}
 	grams := make(map[string]struct{})
-	for _, gram := range bigrams(proposed) {
+	for _, gram := range textfmt.Bigrams(proposed) {
 		grams[gram] = struct{}{}
 	}
 
@@ -68,7 +69,7 @@ func (s *Service) dispatchSimilarityInput(task PlanTask, request *BriefRequest, 
 		// Count distinct overlap so long repeated notes cannot dominate shorter task descriptions.
 		seen := make(map[string]struct{})
 		var shared []string
-		for _, gram := range bigrams(subject + "\n" + background) {
+		for _, gram := range textfmt.Bigrams(subject + "\n" + background) {
 			if _, counted := seen[gram]; counted {
 				continue
 			}

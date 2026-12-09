@@ -123,7 +123,10 @@ right after the start comes behind it. Codex takes `/goal` at once, also mid-tur
 ```
 
 The node confirms the goal from that line with a bounded wait, not from the screen: the thread is new, so a goal updated
-after `/goal` went in is this one. Its objective is usually the typed text; a long one (the cap is 2000 characters) goes
+after `/goal` went in is this one. That line also confirms the command left the input box: the node does not wait
+for an empty composer first, so a command Codex still shows in the box after taking it, or another view (the transcript
+pager, a dialog) over the composer, does not hide a goal the rollout recorded (#22747). Only this thread's rollout counts,
+and only a goal written after the command; anything else leaves the submission uncertain. Its objective is usually the typed text; a long one (the cap is 2000 characters) goes
 in as a paste, and Codex may keep it as a paste placeholder or a file reference instead, which the node logs. Only short
 objectives were checked by hand. When a turn ends with the goal still active, Codex starts the next one itself
 (`task_started` with `turn_attribution.turn_trigger: "goal"`). Checked 2026-11-18 with Codex 0.169 in a herdr pane:
@@ -141,10 +144,55 @@ ever shows a goal Codex itself recorded. Before the text is typed the pane is ch
 engine switch leaves the goal with the old thread), and the rollout itself is read once more for a native goal, so a
 confirmation the background scan has not caught up with still suppresses the fallback; a goal that starts with `/` is
 left alone, since Codex would run it as a command. There is no text fallback when the `/goal` command may still sit in the
-input box (the two would go as one message), when the thread's rollout is unknown, or on a screenless host — those
+input box (neither an empty composer nor the rollout confirmed it; the two would go as one message), when the thread's rollout is unknown, or on a screenless host — those
 stay log-only, and a fallback that cannot be delivered or read back is logged too. No outcome ever fails the start.
 The confirmation recheck and the text send are not atomic: a native goal recorded in the small gap between them leaves
 both the goal and the same condition as a message, never two commands, which does not change what the Agent is asked.
+
+## Stopping continuations while an Agent waits
+
+With a Codex thread goal active, Codex starts the next turn by itself each time one ends. An Agent parked by its
+supervisor or waiting on something outside (an observation window, CI, an approval, a quota reset) gains nothing from
+those turns: each re-reads the context to report the same wait again.
+
+The manager therefore tells the Agent's node when the task's wait state changes (`agent.goal_sync` in
+`server/internal/assistant/codex_goal_sync.go`). A task waits when its supervisor review is `parked` or its structured
+runtime report records `phase: waiting` with a `wait_state`. The wait's review time or report time identifies its
+generation. When the wait clears, or an Agent turn starts and ends the parking, the manager sends the corresponding
+wake. The node compares generations, so unrelated task updates do not send the same transition again. A turn whose
+`task_started.turn_attribution.turn_trigger` is `goal` is the goal's own continuation, not a wake: it must not clear
+the park or structured wait while a pause is still taking effect. `Session.goal_turn` carries that attribution for a
+start the node observed, and the recovered-turn path reads the same marker from the rollout. On node connection, the
+manager reconciles that machine's current tasks once; a failed generation is not retried merely because the connection
+returned.
+
+On the node (`server/internal/node/codex_goal_sync.go`):
+
+- **Pause** an `active` goal when its task enters a wait.
+- **Resume** only a paused goal this guard itself owns, after that task's wait clears. Ownership survives a node restart
+  in the session state; a goal paused by the user is never resumed here.
+- **Leave alone** a missing goal, a goal already paused by somebody else, and goals Codex marked `blocked`, `complete`,
+  `usage_limited` or `budget_limited`.
+
+Where the thread has an app-server owner, the node reads `thread/goal/get` and then sends a status-only
+`thread/goal/set`. It does not type into the terminal on that path. For a terminal-only Codex session it retains the
+bounded `/goal pause` or `/goal resume` fallback, under the session typing lock and with rollout confirmation; Codex
+0.172 or later is required for those slash commands.
+
+A failed read or mutation is attempted once for that task generation, logged with the session, and reported once to the
+task's supervisor through the existing check-error channel. It is not retried on the next session-list tick, so a
+missing or corrupted goal row cannot produce an endless sequence of TUI errors. A new wait generation, or an explicit
+operator action, is a new attempt.
+
+This replaced the earlier guard that polled `NodeGoalWait` every five seconds and inferred waiting from `Status:
+blocked`, `Waiting:` and repeated work reports. `NodeGoalWait` remains for rolling-upgrade compatibility with older
+nodes, but new nodes no longer poll it and the report-inference code is gone. New managers push `goal_sync_v1` only to
+nodes that advertise the capability; older nodes keep running their released guard until upgraded.
+
+A Codex rollout's latest `thread_goal_updated` event is historical evidence, not a substitute for the goal store. If the
+row in `goals_1.sqlite` is missing, `thread/goal/get` returns null and status-only updates fail with `no goal exists`;
+rollout reconciliation does not reconstruct the missing row. In that state the guard leaves the session alone and
+reports the failure once instead of repeatedly typing `/goal pause`.
 
 ## Screenshots
 

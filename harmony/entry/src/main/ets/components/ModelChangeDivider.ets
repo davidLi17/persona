@@ -7,12 +7,16 @@ import { nativeEnvironment } from '../platform/NativeEnvironment';
 import type { EngineSwitchContext } from '../core/EngineSwitch';
 import { replyModelName } from '../core/EngineSwitch';
 import { otherEngineName } from '../core/AssistantModelSwitchLogic';
+import type { ClientModel } from '../models/ClientModel';
+import { CompactHandoffPanel } from './CompactHandoffPanel';
 
 @ComponentV2
 export struct ModelChangeDivider {
   @Require @Param rawFrom: string;
   @Require @Param rawTo: string;
   @Param identity: string = '';
+  @Param reason: string = '';
+  @Param standaloneRefusal: boolean = false;
 
   private fromLabel(): string {
     return replyModelName(this.rawFrom) || this.rawFrom;
@@ -23,15 +27,23 @@ export struct ModelChangeDivider {
   }
 
   private compactLabel(): string {
-    return tr('model_change_divider')
+    if (this.standaloneRefusal || (!this.rawFrom && !this.rawTo && this.reason)) {
+      return this.reason || tr('model_refusal_standalone_line');
+    }
+    const base = tr('model_change_divider')
       .replace('{from}', this.fromLabel())
       .replace('{to}', this.toLabel());
+    return this.reason ? base + ' · ' + this.reason : base;
   }
 
   private spokenLabel(): string {
-    return tr('chat_model_change')
+    if (this.standaloneRefusal || (!this.rawFrom && !this.rawTo && this.reason)) {
+      return this.reason || tr('model_refusal_standalone_line');
+    }
+    const base = tr('chat_model_change')
       .replace('{from}', this.fromLabel())
       .replace('{to}', this.toLabel());
+    return this.reason ? base + ' · ' + this.reason : base;
   }
 
   build() {
@@ -42,7 +54,7 @@ export struct ModelChangeDivider {
           .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('caption'))
           .maxFontScale(Tokens.typeMaxScale('caption'))
-          .fontColor(Colors.secondary)
+          .fontColor(this.reason ? Colors.working : Colors.secondary)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(TextAlign.Center)
@@ -51,6 +63,7 @@ export struct ModelChangeDivider {
       .backgroundColor(Colors.subtle)
       .border({ width: Tokens.divider, color: Colors.divider, radius: Tokens.radiusCapsule })
       .constraintSize({ maxWidth: '82%' })
+      .id(this.identity ? 'chat.model_change.pill.' + this.identity : 'chat.model_change.pill')
       Row().layoutWeight(1).constraintSize({ minWidth: Tokens.spaceL }).height(Tokens.divider).backgroundColor(Colors.divider)
     }
     .width('100%')
@@ -66,6 +79,9 @@ export struct ModelChangeDivider {
 export struct EngineSwitchDivider {
   @Require @Param engineSwitch: EngineSwitchContext;
   @Param identity: string = '';
+  @Param model: ClientModel | undefined = undefined;
+  @Param current: () => boolean = () => false;
+  @Param canAct: boolean = false;
   @Local private expanded: boolean = false;
 
   private fromName(): string {
@@ -77,21 +93,25 @@ export struct EngineSwitchDivider {
   }
 
   private titleText(): string {
+    const from = this.engineSwitch.fromTier ? '@' + this.engineSwitch.fromTier.replace(/^@/, '') : this.fromName();
+    const to = this.engineSwitch.toTier ? '@' + this.engineSwitch.toTier.replace(/^@/, '') : this.toName();
+    if (this.engineSwitch.handoffId) return from + ' → ' + to;
     return tr('engine_switched_divider')
-      .replace('{from}', this.fromName())
-      .replace('{to}', this.toName());
+      .replace('{from}', from)
+      .replace('{to}', to);
   }
 
   private modelLabel(): string {
-    return this.engineSwitch.model ? replyModelName(this.engineSwitch.model) : '';
+    return this.engineSwitch.model && !this.engineSwitch.handoffId ? replyModelName(this.engineSwitch.model) : '';
   }
 
   private badgeText(): string {
+    if (this.engineSwitch.handoffId) return tr('collab_handoff_label');
     return tr(this.engineSwitch.resumed ? 'engine_switched_resumed' : 'engine_switched_continued');
   }
 
   private hasHandoff(): boolean {
-    return this.engineSwitch.text.trim().length > 0;
+    return this.engineSwitch.text.trim().length > 0 || !!this.engineSwitch.handoffId;
   }
 
   @Builder pillContent() {
@@ -175,7 +195,9 @@ export struct EngineSwitchDivider {
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      if (this.expanded && this.hasHandoff()) {
+      if (this.expanded && this.engineSwitch.handoffId && this.model && this.current()) {
+        CompactHandoffPanel({ model: this.model, engineSwitch: this.engineSwitch, current: this.current, canAct: this.canAct })
+      } else if (this.expanded && this.hasHandoff() && !this.engineSwitch.handoffId) {
         Column({ space: Tokens.spaceXs }) {
           Text(tr('engine_handoff_title').replace('{engine}', this.toName()))
             .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))

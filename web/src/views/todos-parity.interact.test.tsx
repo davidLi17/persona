@@ -34,8 +34,8 @@ vi.mock("../lib/api", async (orig) => ({
 }));
 
 const startPlan = vi.fn(async (..._args: unknown[]) => {});
-vi.mock("../lib/feed", async (orig) => ({
-  ...(await orig<typeof import("../lib/feed")>()),
+vi.mock("../lib/feed-actions", async (orig) => ({
+  ...(await orig<typeof import("../lib/feed-actions")>()),
   startPlan: (...args: unknown[]) => startPlan(...args),
 }));
 
@@ -144,25 +144,38 @@ describe("a routine row's menu", () => {
   });
 });
 
-describe("全部 opens the task board", () => {
-  it("from the dock, as a dialog, not the todos page", async () => {
+describe("All tasks opens To-dos", () => {
+  it("from the dock, filtered to its conversation", async () => {
     seed({ todos: [todo({ origin: "c1" })], sessions: {} });
     const push = vi.spyOn(history, "pushState");
     await render(<TaskDock conversation="c1" />);
     const all = document.querySelector('[data-testid="task-dock-board"]');
-    expect(all?.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(all?.getAttribute("aria-haspopup")).toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     await click(all);
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("整理发布清单");
-    expect(push.mock.calls.some(([, , url]) => String(url).includes("/todos"))).toBe(false);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(push.mock.calls.some(([, , url]) => String(url).startsWith("/todos?"))).toBe(true);
+    expect(new URLSearchParams(location.search).get("conversation")).toBe("c1");
   });
 
-  it("from the 今天 card's working row", async () => {
+});
+
+// The 今天 card's "N tasks in progress" opens the In progress tray over the composer, the one list of running work (S16,
+// the owner's 2026-12-07 decision), not a third way into the board.
+describe("the 今天 card's working row", () => {
+  it("asks this conversation's action bar for the In progress tray", async () => {
     seed({ todos: [todo({ origin: "c1" })], sessions: {} });
-    await render(<FeedLineView item={{ id: "f1", conversation: "c1", at: iso(0), kind: "today", body: { date: "2026-11-05", working: 1 } }} />);
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-    await click(byText("全部"));
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("整理发布清单");
+    const asked: unknown[] = [];
+    const listen = (e: Event) => asked.push((e as CustomEvent).detail);
+    window.addEventListener("persona:task-running", listen);
+    try {
+      await render(<FeedLineView item={{ id: "f1", conversation: "c1", at: iso(0), kind: "today", body: { date: "2026-11-05", working: 1 } }} />);
+      await click(document.querySelector<HTMLButtonElement>('button[data-digest-row="working"]')!);
+      expect(asked).toEqual(["c1"]);
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      window.removeEventListener("persona:task-running", listen);
+    }
   });
 });
 

@@ -53,6 +53,11 @@ type echoRecord struct {
 	// Parts are the ids of the items of Line that are this send's when the line holds several sends (Claude Code writes
 	// the messages it queued during a turn as one line: echoSpans); none when the whole line is its.
 	Parts []string `json:"parts,omitempty"`
+	// Withdrawn: when the node saw that Claude Code took this message back before answering it (withdrawn.go, #24231).
+	// The hub keeps it in the send's record (sent_messages.echo; the send's state stays delivered, which every hub
+	// version reads: docs/protocol/rolling-upgrade-compatibility.md) and hands it back to a node that started again,
+	// which marks the message again without another look.
+	Withdrawn time.Time `json:"withdrawn,omitzero"`
 	// scanned: lines through this seq were looked at for it and did not fit (a line stays as it was parsed).
 	scanned int
 }
@@ -189,6 +194,34 @@ func (l *echoLog) record(id, clientMsgID string) (echoRecord, bool) {
 	defer l.mu.Unlock()
 	for _, r := range l.recs[id] {
 		if r.ClientMsgID == clientMsgID {
+			return *r, true
+		}
+	}
+	return echoRecord{}, false
+}
+
+// byLine is the session's record whose message is the transcript line `line` (its items' id before '#').
+func (l *echoLog) byLine(id, line string) (echoRecord, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, r := range l.recs[id] {
+		if line != "" && r.Line == line {
+			return *r, true
+		}
+	}
+	return echoRecord{}, false
+}
+
+// markWithdrawn notes that the message on the transcript line `line` was withdrawn at `at` (kept when noted before),
+// and returns its record as it is now; false when no send of an app's is that line (a message typed in the terminal).
+func (l *echoLog) markWithdrawn(id, line string, at time.Time) (echoRecord, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, r := range l.recs[id] {
+		if line != "" && r.Line == line {
+			if r.Withdrawn.IsZero() {
+				r.Withdrawn = at
+			}
 			return *r, true
 		}
 	}
@@ -346,6 +379,49 @@ func (l *echoLog) tag(id, in string, items []proto.Item) []proto.Item {
 			out = slices.Clone(items)
 		}
 		out[i].ClientMsgID, out[i].Source = r.id, source
+	}
+	if out == nil {
+		return items
+	}
+	return out
+}
+
+// tagReadOnly applies already-bound echo metadata (identical to tag) and, for user items that
+// already carry an explicit ClientMsgID from the runtime, copies Source from the matching echo
+// record by exact ClientMsgID. It never runs fuzzy text matching, never mutates Line or scanned,
+// and never emits session.echo notifications, making it safe for sparse compact event slices.
+func (l *echoLog) tagReadOnly(id, in string, items []proto.Item) []proto.Item {
+	items = l.tag(id, in, items)
+	if len(items) == 0 {
+		return items
+	}
+	l.mu.Lock()
+	var byClientMsgID map[string]*proto.MessageSource
+	for _, r := range l.recs[id] {
+		if r.ClientMsgID != "" && r.Source != nil {
+			if byClientMsgID == nil {
+				byClientMsgID = make(map[string]*proto.MessageSource)
+			}
+			byClientMsgID[r.ClientMsgID] = r.Source
+		}
+	}
+	l.mu.Unlock()
+	if byClientMsgID == nil {
+		return items
+	}
+	var out []proto.Item
+	for i, it := range items {
+		if it.Role != "user" || it.ClientMsgID == "" {
+			continue
+		}
+		src := byClientMsgID[it.ClientMsgID]
+		if src == nil || (it.Source != nil && *it.Source == *src) {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(items)
+		}
+		out[i].Source = src
 	}
 	if out == nil {
 		return items

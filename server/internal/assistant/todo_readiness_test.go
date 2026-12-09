@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_todo
+
 package assistant
 
 import (
@@ -14,14 +16,8 @@ func TestTodoReadinessPostgresProtectsApprovedPRWaitAfterLabsRollback(t *testing
 	s, f := workspaceQueueService(t, database)
 	ctx := t.Context()
 	const prURL = "https://github.com/example/upstream/pull/62"
-	existing, err := s.createTodo(ctx, "Follow up once the upstream PR closes", "", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	old, err := s.AddTodoBlocker(ctx, existing.ID, todoBlockerKindPRMerged, prURL, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	existing := mustCreateTodo(t, ctx, s, "Follow up once the upstream PR closes", "")
+	old := mustAddTodoBlocker(t, ctx, s, existing.ID, todoBlockerKindPRMerged, prURL, "")
 	if _, err := s.finishExplicitBlocker(ctx, existing.ID, old.ID, false); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +63,7 @@ func TestTodoReadinessPostgresProtectsApprovedPRWaitAfterLabsRollback(t *testing
 	}
 }
 
-type unreadableTodoBlockers struct{ *db.DB }
+type unreadableTodoBlockers struct{}
 
 func (unreadableTodoBlockers) ListTodoBlockersByTodo(context.Context, string) ([]db.TodoBlockerRow, error) {
 	return nil, errors.New("blocker store read failed")
@@ -97,7 +93,7 @@ func TestTodoReadinessPostgresKeepsWorkspaceQueuedOnBlockerReadError(t *testing.
 		t.Fatalf("expected workspace queue, got %+v", q)
 	}
 
-	s.setStore(func() Store { return unreadableTodoBlockers{database} })
+	s.setStore(func() Store { return overrideDB(database, unreadableTodoBlockers{}) })
 	row, ok, err := s.viewedTodo(ctx, plan.Tasks[0].TodoID)
 	if err != nil || !ok || row.View.Phase != assistantwire.TodoPhaseWaiting {
 		t.Fatalf("unreadable prerequisites looked ready in projection: view=%+v ok=%v err=%v", row.View, ok, err)

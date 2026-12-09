@@ -82,7 +82,7 @@ func (s *Service) triageTurnModel(ctx context.Context, v *workView, machine stri
 		in.Answered = triageAnswered(records)
 	}
 	hello := s.hello(ctx)
-	return judgeTriageWith(ctx, s.purposeModel("agent.triage"), triageJudgeInput{
+	return judgeTriageWith(ctx, s.models().PurposeModel("agent.triage"), triageJudgeInput{
 		System: prompts.AgentTriage{Owner: strings.TrimSpace(hello.Owner), Language: answerLanguage(hello.Locale)},
 		Input:  in, Others: byShort, Lang: i18n.Lang(hello.Locale).Or(i18n.Default),
 	})
@@ -139,7 +139,7 @@ func triageAnswered(records []db.InteractionRecord) []prompts.AgentAnswerItem {
 // projectsFor are the names of the knowledge base's projects the session on machine works for: the ones it was placed
 // in, else those whose directories hold cwd (none when it cannot say): the assistant's own knowledge base (kb.go).
 func (s *Service) projectsFor(ctx context.Context, machine, session, cwd string) []string {
-	e, err := s.kbGet(ctx)
+	e, err := s.knowledge.Get(ctx)
 	if err != nil || e == nil {
 		return nil
 	}

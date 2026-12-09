@@ -22,7 +22,6 @@ vi.mock("react-dom", async (importOriginal) => ({
 
 const { TodosView } = await import("./Todos");
 const { PlanCard } = await import("./assistant/Tasks");
-const { TaskBoard } = await import("./assistant/TaskBoard");
 beforeAll(() => loadPages(), 60_000);
 
 const hour = 3600_000;
@@ -109,36 +108,11 @@ describe("the todos page", () => {
   });
 });
 
-describe("the task board", () => {
-  it("lists only this conversation's tasks by section, removable ones with 移除", () => {
-    seed({
-      todos: [
-        todo({ id: "a", title: "跑测试", origin: "c1", agents: [{ machine_id: "m1", session_id: "s1", linked_at: iso(hour) }] }),
-        todo({ id: "b", title: "已经做完", origin: "c1", done_at: iso(hour) }),
-        todo({ id: "c", title: "别的对话", origin: "c2" }),
-      ],
-      sessions: { m1: [session({ state: "working", status: "working" })] },
-    });
-    const html = renderToStaticMarkup(<TaskBoard open conversation="c1" onClose={() => {}} />);
-    expect(html).toContain("工作中 · 1");
-    expect(html).toContain("已完成 · 1");
-    expect(html).not.toContain("别的对话");
-    expect(html).toContain('aria-label="移除「已经做完」"');
-    expect(html).not.toContain('aria-label="移除「跑测试」"');
-  });
-
-  it("says how tasks come about when there are none", () => {
-    seed({ todos: [], sessions: {} });
-    const html = renderToStaticMarkup(<TaskBoard open conversation="c1" onClose={() => {}} />);
-    expect(html).toContain("暂无任务");
-    expect(html).toContain("在对话中说明你想做的事，Persona 会自动将其整理为任务。");
-  });
-});
-
 describe("the plan card", () => {
   it("offers 开始 / 编辑 / 暂不启动 on one line each", () => {
     const html = renderToStaticMarkup(<PlanCard plan={{ id: "p1", conversation: "c1", state: "open", tasks: [{ title: "补测试", prompt: "补", machine: "m1", cwd: "/w" }] }} />);
     const labels = [...html.matchAll(/<button[^>]*whitespace-nowrap[^>]*>(?:<[^>]+>)*([^<]+)<\/button>/g)].map((m) => m[1]);
-    expect(labels).toEqual(["开始", "编辑", "暂不启动"]);
+    // the shared card footer (#23775): the way out first, then Edit, and the action the card asks for last
+    expect(labels).toEqual(["暂不启动", "编辑", "开始"]);
   });
 });

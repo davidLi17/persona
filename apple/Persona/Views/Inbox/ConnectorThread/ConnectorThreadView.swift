@@ -160,6 +160,7 @@ struct ConnectorThreadView: View {
         let quote = replyTo
         Task {
             if await model.reply(words, to: quote) {
+                selection = nil
                 text = ""
                 replyTo = nil
                 Haptics.success()
@@ -394,7 +395,7 @@ struct ThreadRichTextView: View {
                 Divider()
             }
             // Read line by line as written, as a chat's reply is (ReplyBreaks): a Lark post is one line per paragraph.
-            Markdown(Self.memo(text.body) { MarkdownContent(CJKEmphasis.apply(InlineCodeGap.apply(ReplyBreaks.apply($0)))) })
+            Markdown(Self.memo(text.body) { MarkdownContent(SingleTildeEscape.apply(CJKEmphasis.apply(InlineCodeGap.apply(ReplyBreaks.apply($0))))) })
                 .markdownSoftBreakMode(.lineBreak)
                 .markdownTheme(.persona)
                 .asksBeforePictures() // other people wrote it (#9474)

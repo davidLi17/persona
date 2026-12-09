@@ -56,6 +56,9 @@ type AssistantConversationTopicRow struct {
 	UserOverride          bool       `json:"user_override"`
 	DeletedAt             *time.Time `json:"deleted_at,omitempty"`
 	UpdatedAt             time.Time  `json:"updated_at"`
+	// Progress is manager-only organizer output persisted by the progress-aware additive apply. It is not topic authority.
+	Progress           *AssistantConversationTopicProgressPayload `json:"-"`
+	ProgressSuppressed bool                                       `json:"-"`
 }
 
 // AssistantConversationTopicSnapshot is a board and every topic, including deletion tombstones.
@@ -316,6 +319,11 @@ func insertAssistantConversationTopicBoardTx(ctx context.Context, tx pgx.Tx, key
 // are checked again in each SQL delete and upsert, so an application mistake cannot turn into an owner-data overwrite or deletion.
 func (d *DB) ApplyAssistantConversationTopicsAutomatic(ctx context.Context, key AssistantConversationTopicKey, expected int64,
 	board AssistantConversationTopicBoardRow, topics []AssistantConversationTopicRow, pruneIDs ...string) (out *AssistantConversationTopicSnapshot, result error) {
+	return d.applyAssistantConversationTopicsAutomatic(ctx, key, expected, board, topics, pruneIDs...)
+}
+
+func (d *DB) applyAssistantConversationTopicsAutomatic(ctx context.Context, key AssistantConversationTopicKey, expected int64,
+	board AssistantConversationTopicBoardRow, topics []AssistantConversationTopicRow, pruneIDs ...string) (out *AssistantConversationTopicSnapshot, result error) {
 	if err := validAssistantConversationTopicBoard(board, key); err != nil {
 		return nil, err
 	}
@@ -505,6 +513,11 @@ func (d *DB) ApplyAssistantConversationTopicUserPatch(ctx context.Context, key A
 		if tag.RowsAffected() != 1 {
 			return ErrAssistantConversationTopicNotFound
 		}
+		// Owner edits, restores and tombstones are authoritative and never become a new owner-facing progress claim.
+		if _, err := tx.Exec(ctx, `DELETE FROM assistant_conversation_topic_progress WHERE logical_conversation_id=$1 AND topic_id=$2`,
+			key.LogicalConversationID, topic.ID); err != nil {
+			return err
+		}
 		board := *current
 		board.UpdatedAt = topic.UpdatedAt
 		if err := updateAssistantConversationTopicBoardTx(ctx, tx, key, expected, board); err != nil {
@@ -519,17 +532,17 @@ func (d *DB) ApplyAssistantConversationTopicUserPatch(ctx context.Context, key A
 	return out, nil
 }
 
-// MarkAssistantConversationTopicsStale fences in-flight organization as soon as a new runtime item arrives.
+// MarkAssistantConversationTopicsStale fences in-flight organization as soon as a new runtime item arrives. The
+// transition also clears a stale last_error diagnostic, so a board that moves back to stale no longer carries the
+// previous failure (clients treat a stale empty board as zero presence).
 func (d *DB) MarkAssistantConversationTopicsStale(ctx context.Context, key AssistantConversationTopicKey, expected int64,
 	at time.Time) (out *AssistantConversationTopicSnapshot, result error) {
 	if expected == 0 || at.IsZero() {
 		return nil, ErrAssistantConversationTopicNotFound
 	}
 	result = assistantConversationTopicTransaction(ctx, d, key, expected, func(ctx context.Context, tx pgx.Tx, current *AssistantConversationTopicBoardRow) error {
-		if current.Freshness != "stale" {
-			board := *current
-			board.Freshness = "stale"
-			board.UpdatedAt = at
+		if assistantConversationTopicStaleNeedsWrite(current) {
+			board := assistantConversationTopicStaleBoard(*current, at)
 			if err := updateAssistantConversationTopicBoardTx(ctx, tx, key, expected, board); err != nil {
 				return err
 			}
@@ -542,4 +555,20 @@ func (d *DB) MarkAssistantConversationTopicsStale(ctx context.Context, key Assis
 		return nil, result
 	}
 	return out, nil
+}
+
+// assistantConversationTopicStaleNeedsWrite reports whether marking the board stale must issue an update: either
+// its freshness is not already stale, or a leftover last_error still has to be cleared.
+func assistantConversationTopicStaleNeedsWrite(current *AssistantConversationTopicBoardRow) bool {
+	return current != nil && (current.Freshness != "stale" || current.LastError != "")
+}
+
+// assistantConversationTopicStaleBoard returns the board row written by the stale transition: freshness stale, the
+// error diagnostic cleared, and the update timestamp advanced; all coverage and goal fields are preserved.
+func assistantConversationTopicStaleBoard(current AssistantConversationTopicBoardRow, at time.Time) AssistantConversationTopicBoardRow {
+	board := current
+	board.Freshness = "stale"
+	board.LastError = ""
+	board.UpdatedAt = at
+	return board
 }

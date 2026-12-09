@@ -107,6 +107,10 @@ func (r *runner) FactsAt(ctx context.Context, now time.Time, self string) *modap
 		Changed:        map[string]string{},
 		Asks:           map[string]modapi.BriefAsk{},
 	}
+	if digest, err := r.tasks.OverviewDigest(ctx, "category", 10); err == nil {
+		f.Overview = &digest
+	}
+	f.OverviewCharts = r.tasks.FeishuCardChartsEnabled(ctx)
 	if r.tasks.FeishuPushesOn(ctx) {
 		f.Card = true
 	}
@@ -163,6 +167,9 @@ func (r *runner) FactsAt(ctx context.Context, now time.Time, self string) *modap
 	if r.todos != nil && (self == "morning" || self == "evening") {
 		f.DeferredSupervision = r.todos.DeferredSupervision(ctx, now)
 	}
+	if topics, ok := r.tasks.(modapi.TopicProgressPort); ok {
+		f.TopicProgress = topics.TopicProgress(ctx, self)
+	}
 	f.Captures = r.tasks.Captures(ctx, l, since)
 	return f
 }
@@ -179,8 +186,9 @@ func Following(items []modapi.BriefInboxSignal, now time.Time, loc *time.Locatio
 	if loc == nil {
 		loc = time.UTC
 	}
-	day := dayStart(now.In(loc))
-	nextDay := dayStart(day.AddDate(0, 0, 1))
+	y, m, d := now.In(loc).Date()
+	day := dateStart(y, m, d, loc)
+	nextDay := dateStart(y, m, d+1, loc)
 	waitedBefore := now.Add(-24 * time.Hour)
 	var waitingItems, dueItems []modapi.BriefInboxSignal
 	for _, it := range items {
@@ -467,6 +475,8 @@ func (r *runner) ModelText(f *modapi.BriefSnapshot) string {
 		return ""
 	}
 	b := modapi.BriefFacts{
+		Language:       f.Lang,
+		TopicProgress:  r.topicProgressLines(f.Lang, f.TopicProgress),
 		Hours:          int(Window / time.Hour),
 		WaitingTotal:   len(f.Waiting),
 		DoneTotal:      f.DoneTotal,
@@ -541,6 +551,7 @@ func (r *runner) CountsIn(f *modapi.BriefSnapshot, lang string) string {
 	add("count_done", f.DoneTotal)
 	add("count_accept", len(f.Accept))
 	add("count_later", f.LaterTotal)
+	add("count_topics", len(f.TopicProgress))
 	if len(parts) == 0 {
 		return r.prompts.Translate(lang, "assistant-briefing.count_none", nil)
 	}
@@ -597,12 +608,14 @@ func clip(s string, n int) string {
 	return s
 }
 
-func dayStart(now time.Time) time.Time {
-	y, m, d := now.Date()
-	t := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
-	if t.Day() != d {
+func dateStart(year int, month time.Month, day int, loc *time.Location) time.Time {
+	y, m, d := time.Date(year, month, day, 0, 0, 0, 0, time.UTC).Date()
+	t := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	if t.Year() != y || t.Month() != m || t.Day() != d {
 		_, end := t.ZoneBounds()
-		return end
+		if !end.IsZero() {
+			return end.In(loc)
+		}
 	}
 	return t
 }

@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { t } from "../../../i18n";
 import { stateName } from "../../../lib/state-labels";
 import type { GoalFoldResult, GoalSummary } from "../../../lib/todo-goal-fold";
@@ -10,12 +10,14 @@ import { Icon } from "../../../ui/icons";
 
 import type { TodoReorganizeSelection } from "../dialogs/useTodoReorganize";
 import { useBulkSection } from "./bulk-store";
+import { CanWaitGroup, CanWaitRecommendations, isCanWaitDecision } from "./CanWaitDecisions";
 import { ClosedHistoryMore } from "./ClosedHistoryMore";
 import type { ClosedHistory, TodoRowMenuOpener } from "./list-types";
 import type { TodoRowView } from "./todo-row-view";
 import { BulkSectionToggle } from "./TodoBulkParts";
 import { TodoListItem } from "./TodoListItem";
 import { ownerCount, OwnerMarkCount } from "./TodoRowMarks";
+import { useTodoSearchFold } from "./useTodoSearchFold";
 
 const SECTION_TONE: Record<TriageSection, string> = {
   waiting: "text-status-needs-ink",
@@ -47,6 +49,7 @@ function sectionTitle(section: TriageSection, rules: readonly TriageRule[]): str
  *  to-dos. Every section starts open but Shelved and Done (#5707). */
 export const TodoTriageSection = memo(function TodoTriageSection({
   section,
+  someday = false,
   folded: foldedFirst,
   forceOpen,
   groups,
@@ -66,6 +69,8 @@ export const TodoTriageSection = memo(function TodoTriageSection({
   closedHistory,
 }: {
   section: TriageSection;
+  /** The server's Someday group shares folding behavior with the legacy Inactive group. */
+  someday?: boolean;
   /** Whether it starts folded: Shelved and Done (plus Parked under todos_v2). */
   folded: boolean;
   /** Temporary non-persistent override (e.g. while search is active) so matching rows in folded sections stay visible. */
@@ -97,15 +102,39 @@ export const TodoTriageSection = memo(function TodoTriageSection({
       g.members.some((m) => m.id === selectedId) ||
       Boolean(goalFold?.goals.get(g.lead.id)?.children.some((c) => c.todo.id === selectedId)),
   );
-  const [storedFolded, toggle] = useFolded(`todos-section:${section}`, foldedFirst, { follow: true, holds });
-  const folded = forceOpen ? false : storedFolded;
-  const title = sectionTitle(section, groups.flatMap((g) => [...g.triage.values()].map((t) => t.rule)));
-  // selecting several: the header picks or unpicks the to-dos its count counts (open sections only)
-  const memberIds = useMemo(() => groups.flatMap((g) => g.members.map((m) => m.id)), [groups]);
-  const bulk = useBulkSection(memberIds);
-  const bulkShown = bulk !== undefined && !folded;
+  const [storedFolded, toggleStoredFold] = useFolded(`todos-section:${section}`, foldedFirst, { follow: true, holds });
+  const [folded, toggle] = useTodoSearchFold(storedFolded, toggleStoredFold, forceOpen);
+  const title = someday ? t("todos.section_someday") : sectionTitle(section, groups.flatMap((g) => [...g.triage.values()].map((t) => t.rule)));
+  const { ref: sectionRef, ids: memberIds, state: bulk } = useBulkSection<HTMLElement>(folded);
+  const bulkShown = bulk !== undefined;
+  const batchActions = !bulkShown && !reorganize;
+  const canWaitGroups = section === "waiting" ? groups.filter((g) => g.members.every(isCanWaitDecision)) : [];
+  const canWaitKeys = new Set(canWaitGroups.map((g) => g.key));
+  const canWaitTodos = canWaitGroups.flatMap((g) => g.members);
+  const olderCanWaitTodos = section === "can_wait" && batchActions
+    ? groups.flatMap((g) => g.members).filter(isCanWaitDecision) : [];
+  const renderRow = (g: TriageGroup) => (
+    <TodoTriageRow
+      key={g.key}
+      group={g}
+      views={views}
+      goalInfo={goalFold?.goals.get(g.lead.id)}
+      surfacedParent={goalFold?.surfacedParent}
+      todosById={todosById}
+      reorganize={reorganize}
+      slim={slim}
+      forceOpen={forceOpen}
+      mergeTrainByTodo={mergeTrainByTodo}
+      selectedId={selectedId}
+      onSelect={onSelect}
+      onToggleDone={onToggleDone}
+      onRestore={onRestore}
+      onSeen={onSeen}
+      onMenu={onMenu}
+    />
+  );
   return (
-    <section className={cx("mt-1 first:mt-0", bulkShown && "relative")} data-testid="todo-section" data-section={section} data-count={groups.length} data-todos={count}>
+    <section ref={sectionRef} className={cx("mt-1 first:mt-0", bulkShown && "relative")} data-testid="todo-section" data-section={section} data-count={groups.length} data-todos={count}>
       <button type="button" aria-expanded={!folded} onClick={() => {
         if (folded && closedHistory?.hasMore) closedHistory.onLoad();
         toggle();
@@ -121,31 +150,18 @@ export const TodoTriageSection = memo(function TodoTriageSection({
         <span className="shrink-0 text-[11px] text-ink-3 tabular-nums">{count}</span>
       </button>
       {bulkShown && <BulkSectionToggle ids={memberIds} state={bulk} name={title} className="absolute top-1 right-1 h-6" />}
-      {!folded && section === "shelved" && <p className="px-2.5 pb-1 text-[11.5px] text-ink-3">{t("todos.shelved_hint")}</p>}
+      {!folded && section === "shelved" && !someday && <p className="px-2.5 pb-1 text-[11.5px] text-ink-3">{t("todos.shelved_hint")}</p>}
       {!folded && (
         // the default rows sit on the list, a hairline between them and none under the last (D-5: in CSS, so a reorder
         // redraws no row); todos_v2's rows keep their gap
         <div className={cx("flex flex-col pt-0.5", slim ? "gap-1" : "[&>:last-child>[data-todo]:last-child>:last-child]:border-transparent")}>
-          {groups.map((g) => (
-            <TodoTriageRow
-              key={g.key}
-              group={g}
-              views={views}
-              goalInfo={goalFold?.goals.get(g.lead.id)}
-              surfacedParent={goalFold?.surfacedParent}
-              todosById={todosById}
-              reorganize={reorganize}
-              slim={slim}
-              forceOpen={forceOpen}
-              mergeTrainByTodo={mergeTrainByTodo}
-              selectedId={selectedId}
-              onSelect={onSelect}
-              onToggleDone={onToggleDone}
-              onRestore={onRestore}
-              onSeen={onSeen}
-              onMenu={onMenu}
-            />
-          ))}
+          {olderCanWaitTodos.length > 0 && <CanWaitRecommendations todos={olderCanWaitTodos} />}
+          {groups.filter((g) => !canWaitKeys.has(g.key)).map(renderRow)}
+          {canWaitTodos.length > 0 && (
+            <CanWaitGroup todos={canWaitTodos} selectedId={selectedId} forceOpen={forceOpen} batchActions={batchActions}>
+              {canWaitGroups.map(renderRow)}
+            </CanWaitGroup>
+          )}
           {closedHistory && <ClosedHistoryMore active={!folded} {...closedHistory} />}
         </div>
       )}
@@ -220,8 +236,8 @@ function TodoTriageRow({
     setSeenFoldedChildId(selectedFoldedChildId);
     if (selectedFoldedChildId !== undefined && !goalExpandedState) setGoalExpanded(true);
   }
-  const goalExpanded = goalExpandedState || Boolean(forceOpen && goalInfo && goalInfo.children.length > 0);
-  const toggleGoalExpanded = useCallback(() => setGoalExpanded((v) => !v), []);
+  const [goalFolded, toggleGoalExpanded] = useTodoSearchFold(!goalExpandedState, () => setGoalExpanded((v) => !v), forceOpen);
+  const goalExpanded = !goalFolded;
 
   if (opened && pinnedOrder) {
     const nextOrder = mergePinnedOrder(pinnedOrder, group.members);

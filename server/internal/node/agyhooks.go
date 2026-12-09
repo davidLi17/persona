@@ -1,12 +1,14 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeclient"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 )
 
 // Persona's report-only hooks serve Agents using Antigravity in any terminal engine (#22019).
@@ -59,10 +62,35 @@ func agyHookCommand(bin, dir, home, event string) string {
 }
 
 func stableAgyHookBin(bin, home string) string {
-	stable := filepath.Join(home, ".persona", "bin", "persona-node")
-	if st, err := os.Stat(stable); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0 {
-		current, err := os.Stat(bin)
-		if bin == "" || err == nil && os.SameFile(st, current) {
+	return stableAgyHookBinIn(bin, "", home)
+}
+
+func stableAgyHookBinIn(bin, dir, home string) string {
+	baseDir := dir
+	if baseDir == "" {
+		baseDir = filepath.Join(home, ".persona")
+	}
+	stable := filepath.Join(baseDir, "bin", execName(nodeproto.ProgramPersonaNode))
+	st, err := os.Stat(stable)
+	if err != nil || !isExecutableFileInfo(st) {
+		return bin
+	}
+	if bin == "" {
+		return stable
+	}
+	current, err := os.Stat(bin)
+	if err != nil {
+		return bin
+	}
+	if os.SameFile(st, current) {
+		return stable
+	}
+	// On split-binary installs, personad and persona-node are distinct regular executables in the same bin directory.
+	// Resolve sibling personad to persona-node so doctor and agy-hooks match what the running persona-node writes.
+	if !splitProgramsDisabled() && isDaemonProgram(bin) {
+		dirA, errA := os.Stat(filepath.Dir(bin))
+		dirB, errB := os.Stat(filepath.Dir(stable))
+		if errA == nil && errB == nil && os.SameFile(dirA, dirB) {
 			return stable
 		}
 	}
@@ -71,7 +99,7 @@ func stableAgyHookBin(bin, home string) string {
 
 // agyHooksWanted uses native matcher groups for tool hooks and flat entries for lifecycle hooks.
 func agyHooksWanted(bin, dir, home string) (json.RawMessage, error) {
-	bin = stableAgyHookBin(bin, home)
+	bin = stableAgyHookBinIn(bin, dir, home)
 	type entry struct {
 		Command string `json:"command"`
 		Timeout int    `json:"timeout"`
@@ -216,6 +244,7 @@ func AgyHooksCommand(args []string, out interface{ Write([]byte) (int, error) })
 	if err != nil {
 		return err
 	}
+	bin = nodeProgramForDir(context.Background(), nodeclient.SocketPath(), home, dir, bin)
 	n := &Node{home: home, dir: dir, bin: bin}
 	path := n.agyHooksFile()
 	say := func(format string, a ...any) { fmt.Fprintf(out, format+"\n", a...) }
@@ -271,21 +300,41 @@ type agyHookReport struct {
 	promptDigest    string
 	invocationSteps int
 	settled         bool
-	loopbackAddr    string
-	pid             int
+	// toolReports counts this conversation's PostToolUse reports: each is a step that just landed, and the list is
+	// rebuilt so the row's activity follows it without any polling of the node's own (#26900).
+	toolReports  int
+	loopbackAddr string
+	pid          int
 }
 
 // agyReportBytes bounds one report's input; the fields are a few hundred bytes.
 const agyReportBytes = 8 << 10
 
-// pathUnder says path is inside dir (both made real where they exist, as macOS /var and /private/var differ).
+// pathUnder says path is inside dir (both made real via their deepest existing ancestor, so macOS /var vs /private/var
+// or a symlinked data directory still matches when path's leaf file does not exist yet).
 func pathUnder(dir, path string) bool {
+	if dir == "" || path == "" {
+		return false
+	}
 	real := func(p string) string {
 		p = filepath.Clean(p)
 		if r, err := filepath.EvalSymlinks(p); err == nil {
 			return r
 		}
-		return p
+		cur := p
+		var tail []string
+		for {
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				return p
+			}
+			tail = append(tail, filepath.Base(cur))
+			cur = parent
+			if r, err := filepath.EvalSymlinks(cur); err == nil {
+				slices.Reverse(tail)
+				return filepath.Join(append([]string{r}, tail...)...)
+			}
+		}
 	}
 	d, p := real(dir), real(path)
 	rel, err := filepath.Rel(d, p)
@@ -300,10 +349,40 @@ func (n *Node) agyHookKind(req sockRequest) map[string]any {
 		return map[string]any{"ok": false}
 	}
 	identity, ok := nodeclient.ParseAgyReport(rep.Event, agyReportInput(rep))
-	if !ok || identity.TranscriptPath != "" && !pathUnder(n.agyDataRoot(), identity.TranscriptPath) {
+	if !ok || !n.agyValidTranscriptPath(req.Pane, identity.TranscriptPath) {
 		return map[string]any{"ok": false}
 	}
 	n.mu.Lock()
+	var checked map[string]bool
+	for {
+		if n.agyIsClearedLocked(req.Pane, identity.Conversation) {
+			n.mu.Unlock()
+			return map[string]any{"ok": true}
+		}
+		var unchecked map[string]bool
+		for parent := range n.agyCleared[req.Pane] {
+			if !checked[parent] {
+				if unchecked == nil {
+					unchecked = map[string]bool{}
+				}
+				unchecked[parent] = true
+			}
+		}
+		if len(unchecked) == 0 {
+			break
+		}
+		n.mu.Unlock()
+		if n.agyIsSubagentOfCleared(identity.Conversation, unchecked) {
+			return map[string]any{"ok": true}
+		}
+		if checked == nil {
+			checked = map[string]bool{}
+		}
+		for parent := range unchecked {
+			checked[parent] = true
+		}
+		n.mu.Lock()
+	}
 	if n.agyReports == nil {
 		n.agyReports = map[string]agyHookReport{}
 	}
@@ -322,17 +401,19 @@ func (n *Node) agyHookKind(req sockRequest) map[string]any {
 	if next.event == "PostToolUse" && next.conversation == prev.conversation {
 		next.path, next.event, next.promptDigest = prev.path, prev.event, prev.promptDigest
 		next.invocationSteps, next.settled = prev.invocationSteps, prev.settled
+		next.toolReports = prev.toolReports + 1
 	} else if next.event == "PreInvocation" {
 		next.invocationSteps = rep.InvocationSteps
 	} else if next.conversation == prev.conversation && next.promptDigest != "" && next.promptDigest == prev.promptDigest {
 		// Stop carries no step count. Keep the current invocation's position so a later repetition of the same
 		// prompt cannot inherit this completion.
 		next.invocationSteps, next.settled = prev.invocationSteps, rep.Settled
+		next.toolReports = prev.toolReports
 	}
 	n.agyReports[req.Pane] = next
 	n.mu.Unlock()
 	if prev.conversation != next.conversation || prev.event != next.event || prev.promptDigest != next.promptDigest ||
-		prev.invocationSteps != next.invocationSteps || prev.settled != next.settled {
+		prev.invocationSteps != next.invocationSteps || prev.settled != next.settled || prev.toolReports != next.toolReports {
 		if sig, ok := n.watcherSignal(host.ParsePane(req.Pane).Kind); ok {
 			sig.poke(false)
 		}
@@ -398,9 +479,9 @@ func checkAgyHooks(opts DoctorOptions) DoctorCheck {
 }
 
 // fixAgyHooks is --fix for the check above: writes the entries again when they are missing or stale, unless the person
-// removed them. True when the file changed.
+// removed them or the check is running inside the node RPC (read-only). True when the file changed.
 func fixAgyHooks(opts DoctorOptions) bool {
-	if opts.AgyHooksFile == "" {
+	if opts.AgyHooksFile == "" || opts.InsideNode {
 		return false
 	}
 	if _, off := os.Stat(filepath.Join(opts.Dir, agyHooksOffFile)); off == nil {

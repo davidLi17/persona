@@ -30,13 +30,14 @@ nonisolated extension ExtensionUIContext {
     #if os(iOS)
     /// The UI version a whole page of the app draws (`ExtensionPageView`): 8's columns (#9158), 9's gauge rings
     /// (`ExtensionTiles.swift`), 10's native graph canvas (`ExtensionGraph.swift`, #9727), 11's 3D scene
-    /// (`ExtensionScene.swift`, #12544) and 12's interactive map (`ExtensionMap.swift`).
-    static let pageVersion = 12
+    /// (`ExtensionScene.swift`, #12544), 12's interactive map (`ExtensionMap.swift`), 13's code navigate,
+    /// and 14's native reactive engine (`cell_strip`, `matrix_grid`, `diagram`, `formula`, `control_bar`, `$expr`).
+    static let pageVersion = ExtensionSurfaceStreamReducer.uiVersion
 
     /// The UI version the app's cards and sections draw: the same components, with code components read-only and a
     /// graph, 3D scene or map as a still preview which opens full screen. Widgets, the watch and the system extensions
     /// keep `version` (Shared, 3): they draw none of it.
-    static let cardVersion = 12
+    static let cardVersion = ExtensionSurfaceStreamReducer.uiVersion
     #else
     /// Other older surfaces keep the version they can actually draw.
     static let pageVersion = 8
@@ -105,6 +106,11 @@ nonisolated extension ExtensionComponent {
         case .graph(let c): c.key
         case .scene(let c): c.key
         case .map(let c): c.key
+        case .cellStrip(let c): c.key
+        case .matrixGrid(let c): c.key
+        case .diagram(let c): c.key
+        case .formula(let c): c.key
+        case .controlBar(let c): c.key
         case .unknown: nil
         }
     }
@@ -236,9 +242,21 @@ extension APIClient {
         /// The assistant's name as the composer shows it ("Ask {name}…"), for the subscription pages (#5278): every page
         /// of them gets it, a pushed one (built with its hub's group) too; only those pages are sent it (`pluginUI`).
         var assistant: () -> String? = { AppModel.shared.persona.name }
-        static var live: Deps {
-            let group = AppModel.shared.hub?.group ?? ""
-            return .init(api: { AppModel.shared.api(group) }, connection: { AppModel.shared.socket(group) })
+        var pinnedGroup: String? = nil
+
+        static func live(group: String, app: AppModel = .shared) -> Deps {
+            .init(api: { app.api(group) }, connection: { app.socket(group) }, pinnedGroup: group)
+        }
+
+        /// Resolve the active Hub per read. Only the slot catalogs use this dependency.
+        static func active(app: AppModel) -> Deps {
+            .init(api: { app.api }, connection: { app.hub?.live })
+        }
+
+        /// A child keeps the same API and connection used to discover its contribution.
+        func pinned(to api: APIClient) -> Deps {
+            let socket = connection()
+            return .init(api: { api }, connection: { socket }, assistant: assistant, pinnedGroup: api.group)
         }
     }
 
@@ -249,11 +267,11 @@ extension APIClient {
         var error: String?
         var lines: ExtensionUIStreamFileLines?
         var cancelled = false
-        /// Whose extension settings the link opens when it is an extension's settings link: an extension page's own.
+        /// The page's manager for links that stay in its assistant, including settings and compose.
         var settingsOwner: ExtensionSettingsOwner = .current
         /// A validated `action.open` internal destination (`persona://session/...` or `persona://task/...`).
         var openTarget: ExtensionOpenTarget?
-        /// The hub group the page belongs to when opening `openTarget`.
+        /// The hub group the page belongs to when opening an in-app target.
         var openGroup = ""
     }
 
@@ -315,8 +333,7 @@ extension APIClient {
                 pushed = ExtensionPush(ui: push.ui, state: push.state, title: push.title)
             }
             if result.pop == true { popped = true }
-            let url = result.openUrl.flatMap(URL.init(string:)).flatMap { Self.opens($0, item: context.item, owner: plugin) ? $0 : nil }
-            return Outcome(toast: result.toast, url: url, lines: result.lines, settingsOwner: linkOwner(url))
+            return linkOutcome(result.openUrl, toast: result.toast, lines: result.lines)
         } catch {
             return stream.visible ? Outcome(error: String(localized: "Couldn't Load This Page")) : Outcome(cancelled: true)
         }
@@ -329,6 +346,7 @@ extension APIClient {
     /// How deep in its navigation stack the page is (the first is 1): no push past `maxDepth`.
     let depth: Int
     private(set) var view: ExtensionView?
+    private(set) var v14Runtime: ExtensionV14Runtime?
     private(set) var loading = false
     private(set) var error: String?
     /// The hub's status when the last draw failed (403, 404, 502…); nil when it did not fail or never got an answer.
@@ -360,7 +378,7 @@ extension APIClient {
     private(set) var invalidationVersion = 0
     /// A refresh held back while busy is retried once the current operation ends; starting a request does not change the task key.
     private(set) var completedOperations = 0
-    var group: String { deps.api()?.group ?? "" }
+    var group: String { deps.pinnedGroup ?? deps.api()?.group ?? "" }
     /// The page identity beneath a graph's component key. The graph hashes this before using it as a persistence key.
     var graphPersistenceNamespace: String {
         [deps.api()?.config.url.absoluteString ?? "", group, selectedManager ?? "", plugin, ui,
@@ -381,9 +399,12 @@ extension APIClient {
     @ObservationIgnored private let initialManager: String?
     var selectedManager: String? { stream?.manager ?? initialManager }
 
-    /// Whose extension settings a link in an answer opens (`Outcome.settingsOwner`): this page's assistant's; with no
-    /// link, the default, so an answer without one compares as before.
-    private func linkOwner(_ url: URL?) -> ExtensionSettingsOwner { url == nil ? .current : .page(selectedManager) }
+    private func linkOutcome(_ raw: String?, toast: String?, lines: ExtensionUIStreamFileLines? = nil) -> Outcome {
+        guard let raw, let url = URL(string: raw), Self.opens(url, item: context.item, owner: plugin, raw: raw) else {
+            return Outcome(toast: toast, lines: lines)
+        }
+        return Outcome(toast: toast, url: url, lines: lines, settingsOwner: .page(selectedManager), openGroup: group)
+    }
 
     /// When the view on screen was last drawn (its `refresh_after` counts from here).
     private(set) var drawnAt: Date?
@@ -391,7 +412,7 @@ extension APIClient {
     static let maxDepth = 8
 
     init(plugin: String, ui: String, context: ExtensionUIContext = .here(), state: String? = nil, depth: Int = 1,
-         deps: Deps = .live, manager: String? = nil) {
+         deps: Deps = .live(group: AppModel.shared.hub?.group ?? ""), manager: String? = nil) {
         self.plugin = plugin
         self.initialManager = manager
         self.ui = ui
@@ -521,6 +542,12 @@ extension APIClient {
 
     /// Keep the public controller protocol entry point unchanged; only native navigation can supersede an HTTP action.
     private func perform(_ action: ExtensionAction, with chosen: [String: String], navigation: Bool) async -> Outcome {
+        if let set = action.set {
+            guard action.confirm?.isEmpty != false, action.submit != true,
+                  action.reply == nil, action.open == nil, action.push == nil, action.pop != true,
+                  v14Runtime?.applySet(set) == true else { return Outcome(cancelled: true) }
+            return Outcome()
+        }
         if let target = action.open, !target.isEmpty, stream == nil || stream?.supported == false {
             return openActionOutcome(target)
         }
@@ -586,8 +613,7 @@ extension APIClient {
         if !items.isEmpty { replace(items) }
         if let p = r.push, depth < Self.maxDepth { pushed = p }
         if r.pop == true { popped = true }
-        let url = r.openUrl.flatMap(URL.init(string:)).flatMap { Self.opens($0, item: context.item, owner: plugin) ? $0 : nil }
-        return Outcome(toast: r.toast?.isEmpty == false ? r.toast : nil, url: url, settingsOwner: linkOwner(url))
+        return linkOutcome(r.openUrl, toast: r.toast?.isEmpty == false ? r.toast : nil)
     }
 
     /// A `segmented` picked: shown picked at once, and its action sent with `{name: value}` (and the page's fields when it
@@ -778,13 +804,12 @@ extension APIClient {
                 show(v, keeping: values)
             } else if let items = r.items, !items.isEmpty {
                 replace(items)
-            } else if r.push == nil, r.pop != true, let v = try? await call(nil, values: nil).view {
+            } else if r.openUrl == nil, r.push == nil, r.pop != true, let v = try? await call(nil, values: nil).view {
                 show(v, keeping: values)
             }
             if let p = r.push, depth < Self.maxDepth { pushed = p }
             if r.pop == true { popped = true }
-            let url = r.openUrl.flatMap(URL.init(string:)).flatMap { Self.opens($0, item: context.item, owner: plugin) ? $0 : nil }
-            return Outcome(toast: r.toast?.isEmpty == false ? r.toast : nil, url: url, settingsOwner: linkOwner(url))
+            return linkOutcome(r.openUrl, toast: r.toast?.isEmpty == false ? r.toast : nil)
         } catch let e as APIError where Self.isUnsupported(e) {
             unsupported = true
             return Outcome()
@@ -800,7 +825,7 @@ extension APIClient {
         for i in v.sections.indices {
             v.sections[i].items = v.sections[i].items.map { c in c.key.flatMap { byKey[$0] } ?? c }
         }
-        ExtensionMotion.redraw(from: view, to: v) { view = v }
+        redraw(v)
     }
 
     // MARK: Pictures (UI version 6)
@@ -913,9 +938,22 @@ extension APIClient {
         show(v, keeping: values)
     }
 
+    private func redraw(_ next: ExtensionView) {
+        ExtensionMotion.redraw(from: view, to: next) {
+            if next.model == nil {
+                v14Runtime = nil
+            } else if let v14Runtime {
+                v14Runtime.reconcile(with: next, resetModel: view?.model != next.model)
+            } else {
+                v14Runtime = ExtensionV14Runtime(view: next)
+            }
+            view = next
+        }
+    }
+
     private func show(_ v: ExtensionView?, keeping typed: [String: String] = [:], searched: Bool = false) {
         guard let v = v.map(keepingLoaded) else { return }
-        ExtensionMotion.redraw(from: view, to: v) { view = v }
+        redraw(v)
         fileLines = fileLines.filter { key, lines in v.sections.flatMap(\.items).contains { item in
             guard item.key == key else { return false }
             switch item { case .code(let code): return code.path == lines.path; case .diff(let diff): return diff.path == lines.path; default: return false }
@@ -951,19 +989,25 @@ extension APIClient {
         if let stream, stream.hasMountedNative || (action != nil && stream.supported != false) { throw ExtensionStreamJSON.Failure.version }
         guard let api = deps.api() else { throw APIError(status: 0, message: String(localized: "Not connected to the hub yet")) }
         let generation = stream?.tree?.version
-        let result = try await api.pluginUI(plugin, ui, context: context, state: view?.state ?? initialState, action: action, values: values,
-                                            manager: selectedManager, assistant: plugin == SubscriptionsUI.id ? deps.assistant() : nil)
+        let manager = selectedManager
+        let result = try await api.manager(manager ?? api.managerID)
+            .pluginUI(plugin, ui, context: context, state: view?.state ?? initialState, action: action, values: values,
+                      manager: manager, assistant: plugin == SubscriptionsUI.id ? deps.assistant() : nil)
         guard stream?.supported != true, generation == stream?.tree?.version else { throw ExtensionStreamJSON.Failure.version }
         return result
     }
 
     static func isUnsupported(_ e: APIError) -> Bool { e.status == 404 && e.code == "unsupported" }
 
-    /// What a control's `open_url` may open: an https page; the settings of the extension it is from (`owner`,
+    /// What a control's `open_url` may open: an https page; this device's connector settings; the extension's own settings (`owner`,
     /// `ExtensionSettingsLink`), never another's; on an inbox item's page (`item`), also that item's own source
     /// (`InboxSourceLink`), never another item's.
-    static func opens(_ url: URL, item: String?, owner: String? = nil) -> Bool {
+    static func opens(_ url: URL, item: String?, owner: String? = nil, raw: String? = nil) -> Bool {
+        if PhoneConnectorSettingsLink.matches(raw ?? url.absoluteString) { return true }
         if url.scheme?.lowercased() == "https" { return url.host()?.isEmpty == false && url.user == nil && url.password == nil }
+        // The hub has already matched both fields to this extension's enabled quick prompt.
+        if owner?.isEmpty == false, url.host()?.lowercased() == "compose",
+           ExtensionComposeLink.text(raw ?? url.absoluteString, acceptsScheme: HubNaming.accepts) != nil { return true }
         if owner == "space-conversations" && ExtensionConversationLink.session(url) != nil { return true }
         // the subscription pages' Set Up with … (#5278): their text to the assistant, never an extension's
         if SubscriptionsUI.askText(url) != nil || SubscriptionsUI.isGraph(url) { return owner == SubscriptionsUI.id }
@@ -980,7 +1024,7 @@ extension APIClient {
     private(set) var models: [String: ExtensionViewModel] = [:]
     @ObservationIgnored private let deps: ExtensionViewModel.Deps
 
-    init(launcher: String, deps: ExtensionViewModel.Deps = .live) {
+    init(launcher: String, deps: ExtensionViewModel.Deps = .live(group: AppModel.shared.hub?.group ?? "")) {
         self.launcher = launcher
         self.deps = deps
     }

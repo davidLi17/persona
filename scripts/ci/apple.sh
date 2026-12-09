@@ -140,10 +140,13 @@ ci_run 'Stage resolved packages for Meta configuration' 60 python3 "$CI_ROOT/scr
   --meta "$PERSONA_META_WEARABLES" --evidence "$DIAGNOSTICS/resolved-variant.txt"
 if [ "$LANE" = vision ]; then
   ci_run 'Build PersonaCore before visionOS package resolution' 1200 "$SOURCE/native/app-core/scripts/build-apple.sh" --simulator
+  ci_run 'Build PersonaTerminalVT before visionOS package resolution' 1200 "$SOURCE/native/terminal-vt/scripts/build-apple.sh" --simulator
 elif [ "$LANE" = ios18 ]; then
   ci_run 'Build PersonaCore for the simulator' 1200 "$SOURCE/native/app-core/scripts/build-apple.sh" --simulator
+  ci_run 'Build PersonaTerminalVT for the simulator' 1200 "$SOURCE/native/terminal-vt/scripts/build-apple.sh" --simulator
 else
   ci_run 'Build PersonaCore XCFramework before package resolution' 1200 "$SOURCE/native/app-core/scripts/build-apple.sh"
+  ci_run 'Build PersonaTerminalVT XCFramework before package resolution' 1200 "$SOURCE/native/terminal-vt/scripts/build-apple.sh"
 fi
 ci_run 'Generate public unsigned Apple config' 60 python3 "$SOURCE/scripts/persona_config.py" xcconfig
 ci_run 'Generate Apple project' 120 xcodegen generate --spec "$SOURCE/apple/project.yml" --project "$SOURCE/apple"
@@ -202,7 +205,7 @@ if [ "$LANE" = vision ]; then
     mkdir -p "$DIAGNOSTICS"
     cp "$OUTPUT/vision-demo.png" "$DIAGNOSTICS/vision-demo.png"
   fi
-  if [ "${PERSONA_TEST_VISION_PAIRING:-0}" = 1 ]; then
+  if [ "${PERSONA_TEST_VISION_PAIRING:-0}" = 1 ] || [ -n "${PERSONA_VISION_JOURNEY:-}" ]; then
     cleanup_device "$SIM" "$SIM_NAME" "$SIM_STARTED"
     SIM=""
     SIM_STARTED=0
@@ -238,9 +241,13 @@ if [ "$LANE" = all ] || [ "$LANE" = ios ] || [ "$LANE" = packages ]; then
   # Real loopback sshd and mock hub, with temporary keys: exercise tunnel recovery before the app builds (#11671).
   ci_run 'PersonaSSH native tunnel integration tests' 900 env PERSONA_SSH_TRACE="$OUTPUT/native-ssh-trace.log" xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaSSH" --scratch-path "$SPM/PersonaSSH"
   ci_run 'PersonaCore strict-concurrency tests and C-binding fixture replay' 900 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaCore" --scratch-path "$SPM/PersonaCore" -Xswiftc -warnings-as-errors
+  ci_run 'PersonaTerminalVT strict-concurrency tests and C-binding fixture replay' 900 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaTerminalVT" --scratch-path "$SPM/PersonaTerminalVT" -Xswiftc -warnings-as-errors
   # The wire layer every app target links, the watch and widgets included (#7895). -warnings-as-errors on the command line
   # also applies to a package's dependencies, so PersonaWire builds without warnings for the packages built on it (#12734).
   ci_run 'PersonaWire unit tests' 300 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaWire" --scratch-path "$SPM/PersonaWire" -Xswiftc -warnings-as-errors
+  ci_run 'PersonaIntegrations unit tests' 300 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaIntegrations" --scratch-path "$SPM/PersonaIntegrations" -Xswiftc -warnings-as-errors
+  ci_run 'TasksKernel unit tests' 300 xcrun swift test --package-path "$SOURCE/apple/Packages/TasksKernel" --scratch-path "$SPM/TasksKernel" -Xswiftc -warnings-as-errors
+  ci_run 'PersonaNavigationSchedules unit tests' 300 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaNavigationSchedules" --scratch-path "$SPM/PersonaNavigationSchedules" -Xswiftc -warnings-as-errors
   ci_run 'PersonaKit unit tests' 900 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaKit" --scratch-path "$SPM/PersonaKit"
   # The live screen's video wire and capture decisions (#3954): PersonaScreenCore, all Persona Link's helper is built from
   # (#7927), and PersonaScreenKit, the iOS app's side on top of it (route session, quality tiers).
@@ -305,9 +312,12 @@ if [ "$LANE" = all ] || [ "$LANE" = ios ] || [ "$LANE" = ios-build ] || [ "$LANE
     if [ "$platform" = iOS ]; then IOS_RUNTIME="$runtime"; fi
   done
   resolve Persona
-  if [ "$LANE" != ios-model-picker ] && [ "$LANE" != ios-core-only ]; then
+  if [ "$LANE" != ios-model-picker ] && [ "$LANE" != ios-core-only ] && [ "$LANE" != ios ]; then
   # Generic device builds compile the actual watch/widget/notification/share
   # dependency graph; do not delete the watch target to accommodate the runner.
+  # The ios lane leaves this build to the ios-build lane, which hosted CI runs as its own parallel job: it shares nothing
+  # with the simulator test build (another SDK) and took about 27 of the test job's minutes (#11828, as #14496 did for
+  # ios-core-only). The local all lane still runs both.
   ci_run 'Unsigned iOS and embedded watch/extensions build' 2400 "${XCODE[@]}" -scheme Persona \
     -destination 'generic/platform=iOS' -derivedDataPath "$OUTPUT/ios-device" \
     -disableAutomaticPackageResolution "${UNSIGNED[@]}" build 2>&1 | tee "$OUTPUT/ios-device.log"
@@ -362,6 +372,11 @@ if [ "$LANE" != packages ] && [ "$LANE" != ios-build ] && [ "$LANE" != ios-core-
     BUILD_SECONDS=1800
     UNIT_SECONDS=1800
   fi
+  # CI-only settings for the one offline test build (#11828): no debug info, no index store and larger compile batches
+  # cut its compile CPU by about 16 % on 3 cores. Crash logs from these tests lose line numbers; project.yml, local
+  # and release builds are unchanged. $(inherited) keeps the project's own Swift flags.
+  IOS_BUILD_SPEED=(GCC_GENERATE_DEBUGGING_SYMBOLS=NO COMPILER_INDEX_STORE_ENABLE=NO
+    'OTHER_SWIFT_FLAGS=$(inherited) -driver-batch-size-limit 150')
   IOS_COMMON=(xcodebuild -project "$OFFLINE_PROJECT" -configuration Debug \
     -clonedSourcePackagesDirPath "$SPM/SourcePackages" -scheme PersonaOfflineUnitTests -derivedDataPath "$OUTPUT/ios-tests" \
     -parallel-testing-enabled NO -disableAutomaticPackageResolution "${TEST_SIGNING[@]}")
@@ -461,7 +476,7 @@ fi
     trap stop_watcher EXIT TERM INT
     "$@"
   ' -- "$CI_ROOT" "$OUTPUT" "$BUILD_SECONDS" "${IOS_COMMON[@]}" \
-    -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES \
+    -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES "${IOS_BUILD_SPEED[@]}" \
     "${IOS_UNIT_SELECTION[@]}" build-for-testing
   ci_run 'No CallKit in the simulator build' 300 python3 "$CI_ROOT/scripts/release/check_no_callkit.py" \
     "$OUTPUT/ios-tests/Build/Products/Debug-iphonesimulator/Persona.app"
