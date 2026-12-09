@@ -13,6 +13,8 @@ $cases = @(
   @{want='heavy'; cmd=@('go','test','./internal/node','-run','TestOne')},
   @{want='heavy'; cmd=@('go','test','./internal/assistant','-run','TestOne')},
   @{want='heavy'; cmd=@('go','-C','server','build','./cmd/personad')},
+  @{want='heavy'; cmd=@('go','-C','server/internal/node','test','.','-run','TestOne')},
+  @{want='light'; cmd=@('go','-C=server','test','./internal/kb','-run','TestOne')},
   @{want='heavy'; cmd=@('go','vet','./one')},
   @{want='heavy'; cmd=@('go','install','./one')},
   @{want='heavy'; cmd=@('go','generate','./one')},

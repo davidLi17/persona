@@ -16,8 +16,11 @@ function Get-Tier([string[]]$c) {
   if ($line -match '\s\./\.\.\.\s|\s\.\.\.\s|/\.\.\.\s') { return @('heavy', 'recursive package tree') }
   if ($exe -eq 'go') {
     $offset = 1
-    if ($c.Count -gt 2 -and $c[1] -eq '-C') { $offset = 3 }
-    elseif ($c.Count -gt 1 -and $c[1] -like '-C=*') { $offset = 2 }
+    $effectiveDir = $WorkDir
+    $goDir = ''
+    if ($c.Count -gt 2 -and $c[1] -eq '-C') { $offset = 3; $goDir = $c[2] }
+    elseif ($c.Count -gt 1 -and $c[1] -like '-C=*') { $offset = 2; $goDir = $c[1].Substring(3) }
+    if ($goDir) { $effectiveDir = if ([IO.Path]::IsPathRooted($goDir)) { $goDir } else { Join-Path $WorkDir $goDir } }
     $sub = if ($c.Count -gt $offset) { $c[$offset] } else { '' }
     if ($sub -in @('build', 'vet', 'install', 'generate')) { return @('heavy', "go $sub") }
     if ($sub -eq 'test') {
@@ -35,7 +38,7 @@ function Get-Tier([string[]]$c) {
       }
       if ($packages.Count -gt 1) { return @('heavy', 'multiple Go packages or files') }
       $package = if ($packages.Count -eq 1) { $packages[0] -replace '\\', '/' } else { '.' }
-      $location = (Join-Path $WorkDir $package) -replace '\\', '/'
+      $location = (Join-Path $effectiveDir $package) -replace '\\', '/'
       if ($package -match '(^|/)internal/(assistant|node)(/|$)' -or $location -match '(^|/)internal/(assistant|node)(/|$)') {
         return @('heavy', 'large assistant/node package')
       }

@@ -5,11 +5,14 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"golang.org/x/sys/windows"
 )
 
 //go:embed buildqueue/heavy-queue.ps1
@@ -48,16 +51,63 @@ func ensureBuildQueue(nodeDir string) (string, error) {
 			return "", err
 		}
 	}
+	carrier, linkInfo := exe, info
+	if cached, err := os.Stat(filepath.Join(root, "personad.exe")); err == nil {
+		carrier, linkInfo = filepath.Join(root, "personad.exe"), cached
+	}
 	for _, name := range []string{"go", "npm", "npx", "pnpm"} {
 		path := filepath.Join(bin, name+".exe")
-		if current, err := os.Stat(path); err == nil && os.SameFile(info, current) {
+		if current, err := os.Stat(path); err == nil && os.SameFile(linkInfo, current) {
 			continue
 		}
-		if err := os.Link(exe, path); err != nil && !errors.Is(err, os.ErrExist) {
+		err := os.Link(carrier, path)
+		if errors.Is(err, windows.ERROR_NOT_SAME_DEVICE) {
+			carrier, err = cacheBuildQueueCarrier(exe, root)
+			if err == nil {
+				linkInfo, err = os.Stat(carrier)
+			}
+			if err == nil {
+				err = os.Link(carrier, path)
+			}
+		}
+		if err != nil && !errors.Is(err, os.ErrExist) {
 			return "", fmt.Errorf("build queue shim %s: %w", name, err)
 		}
 	}
 	return bin, nil
+}
+
+// Hard links cannot span volumes. Keep one copy in the cache in that case;
+// all four command names still share one allocation on the destination volume.
+func cacheBuildQueueCarrier(exe, root string) (string, error) {
+	path := filepath.Join(root, "personad.exe")
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	source, err := os.Open(exe)
+	if err != nil {
+		return "", err
+	}
+	defer source.Close()
+	tmp, err := os.CreateTemp(root, ".carrier-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = io.Copy(tmp, source)
+	closeErr := tmp.Close()
+	if err != nil {
+		return "", err
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		if _, exists := os.Stat(path); exists != nil {
+			return "", err
+		}
+	}
+	return path, nil
 }
 
 func withBuildQueueEnv(env []string, nodeDir string) []string {

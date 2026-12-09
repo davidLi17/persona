@@ -43,3 +43,37 @@ func TestWindowsBuildQueueEnvironmentIsScopedAndCaseInsensitive(t *testing.T) {
 		t.Fatal("non-idempotent installation", after, err)
 	}
 }
+
+func TestWindowsBuildQueueAcrossVolumes(t *testing.T) {
+	root := os.Getenv("PERSONA_TEST_QUEUE_OTHER_VOLUME")
+	if root == "" {
+		t.Skip("PERSONA_TEST_QUEUE_OTHER_VOLUME not set")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.EqualFold(filepath.VolumeName(exe), filepath.VolumeName(root)) {
+		t.Fatal("test needs another volume")
+	}
+	dir, err := os.MkdirTemp(root, "queue-cross-volume-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	bin, err := ensureBuildQueue(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	carrier, err := os.Stat(filepath.Join(filepath.Dir(bin), "personad.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"go", "npm", "npx", "pnpm"} {
+		info, err := os.Stat(filepath.Join(bin, tool+".exe"))
+		if err != nil || !os.SameFile(info, carrier) {
+			t.Fatalf("%s does not share one cross-volume copy: %v", tool, err)
+		}
+	}
+	t.Logf("four native aliases share one cross-volume carrier (%d bytes)", carrier.Size())
+}
