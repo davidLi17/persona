@@ -596,8 +596,8 @@ func TestRelayFailedReadWaitsForLateTranscript(t *testing.T) {
 	if got := triesOf(f, tries); len(got) != 1 {
 		t.Fatalf("retried after an early transcript miss: %v", got)
 	}
-		f.setItems([]proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(msg), TS: time.Now()}}...)
-		advanceRelayLook(t, s, "conv1", 2)
+	f.setItems([]proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(msg), TS: time.Now()}}...)
+	advanceRelayLook(t, s, "conv1", 2)
 	drainRelayTest(t, s, idle)
 	if got := triesOf(f, tries); len(got) != 1 || s.queuedFor("conv1") != 0 {
 		t.Fatalf("late line did not settle the relay: tries %v, queue depth %d", got, s.queuedFor("conv1"))

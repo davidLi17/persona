@@ -57,8 +57,8 @@ func TestApprovalRelayMatchesLegacyAndMarkedTranscript(t *testing.T) {
 	marked.ApprovalResultMarker = prompts.ApprovalResultMarker("ix_test", "denied", "approval", "")
 	for _, pending := range []relayMsg{msg, marked} {
 		for _, recorded := range []relayMsg{msg, marked} {
-						f.setItems([]proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(recorded)}}...)
-						if arrived, err := s.relayArrived("server", "conv1", pending); !arrived || err != nil {
+			f.setItems([]proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(recorded)}}...)
+			if arrived, err := s.relayArrived("server", "conv1", pending); !arrived || err != nil {
 				t.Fatalf("delivery not detected across marker versions: %v, %v", arrived, err)
 			}
 		}

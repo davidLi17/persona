@@ -1,11 +1,11 @@
 package assistant
 
 import (
-	"crypto/sha256"
-	"github.com/nwverse/persona/server/internal/wireids"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"github.com/nwverse/persona/server/internal/wireids"
 	"slices"
 	"strings"
 	"time"
@@ -1639,16 +1639,16 @@ func (s *Service) newlyLinkedAgent(t Todo, todoID string) (proto.Session, bool) 
 type taskDecisionSendKey struct{}
 
 func withTaskDecisionSend(ctx context.Context, askedAt time.Time) context.Context {
- return context.WithValue(ctx, taskDecisionSendKey{}, askedAt)
+	return context.WithValue(ctx, taskDecisionSendKey{}, askedAt)
 }
 
 func taskDecisionSend(ctx context.Context) (time.Time, bool) {
- askedAt, ok := ctx.Value(taskDecisionSendKey{}).(time.Time)
- return askedAt, ok
+	askedAt, ok := ctx.Value(taskDecisionSendKey{}).(time.Time)
+	return askedAt, ok
 }
 
 func decisionSendClientMsgID(todoID string, askedAt time.Time, sessionID, text string) string {
- return fmt.Sprintf("task-decision:%s:%s:%s:%x", todoID, askedAt.UTC().Format(time.RFC3339Nano), sessionID, sha256.Sum256([]byte(text)))
+	return fmt.Sprintf("task-decision:%s:%s:%s:%x", todoID, askedAt.UTC().Format(time.RFC3339Nano), sessionID, sha256.Sum256([]byte(text)))
 }
 
 func (s *Service) sendToTaskAgent(ctx context.Context, conversation, todoID string, c proto.Session, text, relay, answer string, guard func(Todo) bool) (FeedItem, error) {

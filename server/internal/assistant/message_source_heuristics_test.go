@@ -1,9 +1,9 @@
 package assistant
 
 import (
- "testing"
- "github.com/nwverse/persona/server/internal/prompts"
- "github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
+	"testing"
 )
 
 func TestisRewindSnapshotUserItemIgnoresAutomatedMessageSource(t *testing.T) {

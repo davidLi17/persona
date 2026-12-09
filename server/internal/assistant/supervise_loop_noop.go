@@ -1,11 +1,11 @@
 package assistant
 
 import (
-	"github.com/nwverse/persona/server/internal/prompts"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"slices"
 	"strings"
 	"time"

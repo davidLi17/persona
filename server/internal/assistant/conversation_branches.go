@@ -1,11 +1,11 @@
 package assistant
 
 import (
-	"github.com/nwverse/persona/server/internal/prompts"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"net/http"
 	"slices"
 	"strings"
