@@ -86,6 +86,11 @@ func (s *Service) skillRoutes() {
 			apierr.Call(w, err)
 			return
 		}
+		if sid == "" {
+			// Match startOn: a new chat uses the configured Claude profile, while an
+			// existing chat keeps the profile the node recorded when it started.
+			s.withNewConversationProfile(ctx, machine, params)
+		}
 		catalog, err := s.skillCatalogFor(ctx, machine, sid, params)
 		if err != nil {
 			apierr.Call(w, err)

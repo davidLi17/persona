@@ -292,7 +292,7 @@ func TestClaudeSkillCatalogFollowsManagedSettings(t *testing.T) {
 	}
 }
 
-func TestCodexSkillCatalogToTypedTurnAndSteer(t *testing.T) {
+func TestFirstMessageCodexSkillCatalogToTypedTurnAndSteer(t *testing.T) {
 	probedLaunchers(t, map[string]string{"cx_test": "codex"})
 	n := codexTestNode(t)
 	withFakeHub(t, n)
@@ -303,18 +303,22 @@ func TestCodexSkillCatalogToTypedTurnAndSteer(t *testing.T) {
 	}
 	p, c, f := newFakeCodex(t, n, cwd)
 	p.id, c.threadID = testThread, testThread
-	n.procs[testThread] = p
+	// New chat has no session id. Windows' manager uses slash-separated paths while
+	// assistant.prepare and the running process use the native spelling of the same directory.
+	n.procs[""] = p
 	file := filepath.Join(cwd, ".agents", "skills", "review", "SKILL.md")
 	writeFile(t, file, "---\nname: review\ndescription: Review\n---\nInstructions\n")
 	f.results["skills/list"] = map[string]any{"data": []any{map[string]any{"cwd": cwd, "skills": []any{
 		map[string]any{"name": "review", "description": "Review", "path": file, "scope": "repo", "enabled": true},
 		map[string]any{"name": "hidden", "path": "/hidden/SKILL.md", "enabled": false},
 	}, "errors": []any{}}}}
-	request := skillCatalogRequest{Owner: "helper-a", Machine: n.machineID, SessionID: testThread, Cwd: cwd, Launcher: p.launcher}
+	request := skillCatalogRequest{Owner: "helper-a", Machine: n.machineID, Cwd: filepath.ToSlash(cwd) + "/.", Launcher: p.launcher}
 	catalog, err := n.skillCatalog(context.Background(), request)
 	if err != nil || !catalog.Complete || len(catalog.Skills) != 1 {
 		t.Fatalf("native catalog: %+v %v", catalog, err)
 	}
+	delete(n.procs, "")
+	n.procs[testThread] = p
 	text := `<persona-context kind="skill" ref="` + catalog.Skills[0].ID + `">review</persona-context>` + "\nReview"
 	entries, err := n.selectedSkills(withSkillOwner(context.Background(), request.Owner), testThread, cwd, p.launcher, text, modelExecution{})
 	if err != nil || len(entries) != 1 {

@@ -35,6 +35,9 @@ func (n *Node) skillCatalog(ctx context.Context, in skillCatalogRequest) (assist
 	if in.Owner == "" || in.Cwd == "" || !filepath.IsAbs(in.Cwd) {
 		return out, errors.New("skill catalog requires an assistant execution environment")
 	}
+	// The manager derives a new chat's directory with slash joins; assistant.prepare
+	// returns the node's native path. Bind both spellings to the same execution directory.
+	in.Cwd = filepath.Clean(in.Cwd)
 	if n.guestOf(in.SessionID) != nil {
 		return out, errors.New("skill selection is unavailable for this runtime")
 	}
