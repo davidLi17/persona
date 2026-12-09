@@ -62,6 +62,9 @@ import persona.core.contracts.AgentState
 import persona.core.contracts.Interaction
 import persona.core.contracts.SessionKey
 import persona.core.domain.answer.AnswerAction
+import persona.core.designsystem.CompactQuestionFields
+import persona.core.domain.answer.AnswerBuilder
+import persona.core.domain.answer.QuestionAnswers
 import persona.core.domain.answer.AnswerDraft
 import persona.spacepro.R
 import persona.spacepro.hooks.PicoOsHooks
@@ -539,6 +542,10 @@ private fun ApprovalCard(
     onResolve: (AnswerAction, AnswerDraft) -> Unit,
     onQuickReply: ((String) -> Unit)? = null,
 ) {
+    if (interaction.kind == "question") {
+        SpatialQuestionForm(interaction, onResolve)
+        return
+    }
     val summarizeDiffText = stringResource(R.string.spacepro_quick_chip_summarize_diff)
     val runTestsText = stringResource(R.string.spacepro_quick_chip_run_tests)
 
@@ -674,26 +681,6 @@ private fun ApprovalCard(
                 }
             }
 
-            "question" -> {
-                val question = interaction.questions?.firstOrNull()
-                if (question != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin)) {
-                        question.options.take(4).forEach { opt ->
-                            Button(
-                                onClick = {
-                                    onResolve(
-                                        AnswerAction.Submit,
-                                        AnswerDraft(picks = mapOf(question.question to setOf(opt.label))),
-                                    )
-                                },
-                                size = ButtonDefaults.Regular,
-                                modifier = Modifier.spatialHitTarget(),
-                            ) { Text(text = opt.label, style = spatialBodyStyle(), maxLines = 1) }
-                        }
-                    }
-                }
-            }
-
             "screen" -> {
                 val dialog = interaction.dialog
                 if (dialog != null) {
@@ -713,6 +700,31 @@ private fun ApprovalCard(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Every question uses the same answer map as the main chat; the list outside this form owns scrolling. */
+@Composable
+private fun SpatialQuestionForm(interaction: Interaction, onResolve: (AnswerAction, AnswerDraft) -> Unit) {
+    var draft by remember(interaction.id, interaction.questions) { mutableStateOf(AnswerDraft()) }
+    val questions = interaction.questions.orEmpty()
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        CompactQuestionFields(
+            questions, draft, { draft = it }, { onResolve(AnswerAction.Submit, it) },
+            inputHint = stringResource(R.string.spacepro_question_other),
+            enabled = !interaction.answerLocked,
+            bodyStyle = spatialBodyStyle(), detailStyle = spatialMetaStyle(),
+            ink = PicoTheme.colorScheme.labelPrimary, muted = PicoTheme.colorScheme.labelSecondary,
+            accent = PicoTheme.colorScheme.fillPrimary, line = PicoTheme.colorScheme.labelTertiary.copy(alpha = 0.3f),
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Button(
+                onClick = { onResolve(AnswerAction.Submit, draft.copy(page = 0)) },
+                enabled = QuestionAnswers.ready(questions, draft) &&
+                    AnswerBuilder.build(interaction, AnswerAction.Submit, draft.copy(page = 0)).resolution != null,
+                size = ButtonDefaults.Regular,
+            ) { Text(stringResource(R.string.spacepro_submit_answer), style = spatialMetaStyle()) }
         }
     }
 }

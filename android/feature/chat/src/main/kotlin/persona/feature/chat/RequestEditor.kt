@@ -113,6 +113,7 @@ fun RequestEditor(
     /** False for a session without a terminal (a Codex thread, an agent runtime's): no "handle in terminal" note. */
     terminalHelp: Boolean = true,
     refusal: String? = null,
+    questionActions: (@Composable () -> Unit)? = null,
     onAnswer: (AnswerAction, AnswerDraft, Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -164,5 +165,5 @@ fun RequestEditor(
                 onAnswer(action, submitted, read)
             }
         }, onTerminal, onExpand, items.items, readOnly, linkVisible, blockedReason = requestBlock, showTerminalHelp = terminalHelp,
-        refusal = refusal)
+        refusal = refusal, questionActions = questionActions)
 }

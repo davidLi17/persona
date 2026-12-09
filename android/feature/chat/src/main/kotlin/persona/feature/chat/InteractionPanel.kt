@@ -87,17 +87,6 @@ internal fun InteractionPanel(
     }
     fun blockFor(request: Interaction): String? =
         blockedReason.takeUnless { answerSession?.canAnswerInteraction(request) == true }
-    val body: @Composable (Interaction, Boolean) -> Unit = { request, complete ->
-        key(request.id, request.dialog?.rev, complete) {
-            RequestEditor(request, machine, busyId != null, request.id in uncertainIds, complete,
-                onTerminal = onTerminal, onExpand = { full = request.id }, linkVisible = linkVisible, blockedReason = blockFor(request),
-                terminalHelp = terminalHelp, refusal = commandInputErrors[request.id]) { action, value, planRead ->
-                AnswerBuilder.build(request, action, value, AnswerContext(fullPlanRead = planRead)).resolution?.let {
-                    onResolve(request, it)
-                }
-            }
-        }
-    }
     val closeCard: @Composable (Interaction) -> Unit = { request ->
         val requestBlock = resolveRequestApprovalBlockedReason(request, blockFor(request))
         val stoppedWork = requestBlock != null && request.isManagerWorkCard
@@ -116,14 +105,30 @@ internal fun InteractionPanel(
             }, enabled = canClose)
         }
     }
+    val body: @Composable (Interaction, Boolean) -> Unit = { request, complete ->
+        key(request.id, request.dialog?.rev, complete) {
+            RequestEditor(request, machine, busyId != null, request.id in uncertainIds, complete,
+                onTerminal = onTerminal, onExpand = { full = request.id }, linkVisible = linkVisible, blockedReason = blockFor(request),
+                terminalHelp = terminalHelp, refusal = commandInputErrors[request.id],
+                questionActions = if (request.kind == "question") ({ closeCard(request) }) else null) { action, value, planRead ->
+                AnswerBuilder.build(request, action, value, AnswerContext(fullPlanRead = planRead)).resolution?.let {
+                    onResolve(request, it)
+                }
+            }
+        }
+    }
     DecisionStack(requests.size, maxHeight, modifier, keyboard = keyboard, keys = ids, counted = counted) { scrolling ->
         for (request in PendingStack.order(requests, scrolling, first)) key(request.id) {
-            val folded = folds.isFolded(request.id)
+            val folded = request.kind != "question" && folds.isFolded(request.id)
             val headline = request.cardTitle()
             // A card with its line is at most the stack's height; its form scrolls inside it.
             Column(Modifier.heightIn(max = maxHeight).testTag("pending-card-${request.id}"), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
                 labels[request.id]?.let { StackLabelLine(it) }
-                DecisionDock(
+                if (request.kind == "question") {
+                    Column(Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = Tokens.Space.m, vertical = 4.dp)) {
+                        if (full != request.id) body(request, false)
+                    }
+                } else DecisionDock(
                     kind = request.toDecisionKind(),
                     headline = headline, expires = RequestExpiry.label(request.expiresAt, now)?.text(),
                     modifier = Modifier.weight(1f, fill = false),
@@ -211,6 +216,7 @@ internal fun InteractionForm(
     /** False for a session without a terminal: no "handle in terminal" note (there is no terminal to go to). */
     showTerminalHelp: Boolean = true,
     refusal: String? = null,
+    questionActions: (@Composable () -> Unit)? = null,
 ) {
     val scroll = rememberScrollState()
     var planRead by rememberSaveable(interaction.id, interaction.plan) { mutableStateOf(false) }
@@ -267,7 +273,6 @@ internal fun InteractionForm(
     val questions = interaction.questions.orEmpty()
     val recommendations = interaction.recommendedLabels()
     val recommendationOnOptions = recommendations.isNotEmpty() && recommendations.all { it.isNotEmpty() }
-    val question = questions.getOrNull(draft.page)
     val fallback = remember(interaction.screen, secret) {
         if (secret) null else ScreenAnswers.parse(interaction.screen.orEmpty())
     }
@@ -356,18 +361,11 @@ internal fun InteractionForm(
                         style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
                 }
             }
-            "question" -> if (question != null) {
-                // As on iOS (needsFooter): one single-choice question is answered by tapping an option, so it has no
-                // pages to turn; its only footer is a Submit for the "Other answer" text, once there is some.
-                if (questions.size > 1 || question.multiSelect) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    JTextButton(stringResource(R.string.chat_question_previous), { update(draft.copy(page = draft.page - 1)) }, enabled = draft.page > 0 && editable)
-                    val spokenPage = stringResource(R.string.chat_question_position, draft.page + 1, questions.size)
-                    Text("${draft.page + 1} / ${questions.size}", Modifier.padding(top = Tokens.Space.m).semantics { contentDescription = spokenPage })
-                    val action = if (draft.page == questions.lastIndex) AnswerAction.Submit else AnswerAction.Advance
-                    JTextButton(stringResource(if (draft.page == questions.lastIndex) R.string.chat_question_submit else R.string.chat_question_next), { act(action) }, enabled = enabled(action))
-                } else if (!draft.other[question.question].isNullOrBlank()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    JTextButton(stringResource(R.string.chat_question_submit), { act(AnswerAction.Submit) }, enabled = enabled(AnswerAction.Submit))
-                }
+            "question" -> if (questions.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                questionActions?.invoke()
+                Spacer(Modifier.weight(1f))
+                JTextButton(stringResource(R.string.chat_question_submit), { act(AnswerAction.Submit, draft.copy(page = 0)) },
+                    enabled = QuestionAnswers.ready(questions, draft) && enabled(AnswerAction.Submit))
             }
             "elicitation" -> ElicitationActions(interaction, draft, editable, ::act)
             "screen" -> if (secret) {
@@ -434,7 +432,7 @@ internal fun InteractionForm(
             if (readOnly) stringResource(R.string.chat_request_read_only)
             else RequestExpiry.label(interaction.expiresAt, now)?.text() ?: stringResource(R.string.chat_request_waiting),
             style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
-        Spacer(Modifier.height(Tokens.Space.s))
+        if (interaction.kind != "question") Spacer(Modifier.height(Tokens.Space.s))
         when (interaction.kind) {
             "permission" -> if (interaction.isSecretRun) SecretRunSummary(interaction)
             else if (command != null) {
@@ -479,30 +477,17 @@ internal fun InteractionForm(
                     ChatLinkText(past.question, style = PersonaTheme.type.body)
                     past.options.forEach { option ->
                         Text(AnswerBuilder.display(option.label).text, style = PersonaTheme.type.callout)
-                        option.description?.let { Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2) }
+                        option.description?.let { Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
-            } else if (question != null) {
-                // The question's header and "Multiple choice", numbered options: as the terminal shows them (iOS QuestionForm).
-                val tags = listOfNotNull(question.header?.takeIf(String::isNotBlank), stringResource(R.string.chat_question_multi).takeIf { question.multiSelect })
-                if (tags.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) { tags.forEach { JTag(it) } }
-                ChatLinkText(question.question, style = PersonaTheme.type.body)
-                question.options.forEachIndexed { index, option ->
-                    val display = AnswerBuilder.display(option.label)
-                    val assistantPick = option.label in recommendations.getOrNull(draft.page).orEmpty()
-                    DecisionOption(numberedOption("${index + 1}", display.text), { act(AnswerAction.PickOption, draft.copy(optionIndex = index)) },
-                        detail = option.description, recommended = display.recommended || assistantPick,
-                        recommendedText = if (assistantPick) stringResource(R.string.chat_delegate_recommended) else null,
-                        selected = option.label in draft.picks[question.question].orEmpty(),
-                        enabled = editable && (!stoppedWork || question.isDeferChoice(option.label)),
-                        multiSelect = question.multiSelect, position = index + 1 to question.options.size, fullText = full)
-                }
-                var otherOpen by rememberSaveable(interaction.id, question.question) { mutableStateOf(false) }
-                if (otherOpen || question.question in draft.other) {
-                    JTextField(draft.other[question.question].orEmpty(), {
-                        update(draft.copy(other = draft.other + (question.question to it), picks = draft.picks - question.question))
-                    }, label = stringResource(R.string.chat_question_other), modifier = Modifier.fillMaxWidth(), enabled = editable && !stoppedWork)
-                } else JTextButton(stringResource(R.string.chat_question_other_open), { otherOpen = true }, enabled = editable && !stoppedWork)
+            } else {
+                CompactQuestionFields(
+                    questions, draft, update, { act(AnswerAction.Submit, it) },
+                    inputHint = stringResource(R.string.chat_question_other), enabled = editable,
+                    inputEnabled = editable && !stoppedWork,
+                    optionEnabled = { question, option -> !stoppedWork || question.isDeferChoice(option.label) },
+                    recommendations = recommendations,
+                )
             }
             "elicitation" -> ElicitationFields(interaction, draft, update, editable)
             "screen" -> if (secret) {
@@ -551,7 +536,7 @@ internal fun InteractionForm(
             if (largeText && !readOnly) actions()
         }
         if (!largeText && !readOnly) {
-            JDivider()
+            if (interaction.kind != "question") JDivider()
             // Bound long option lists so the request body remains reachable on compact screens,
             // while keeping inline input actions (secret_run, permission fields) usable under a raised IME.
             BoxWithConstraints {

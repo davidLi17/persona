@@ -318,4 +318,5 @@
     <string name="spacepro_overview_needs_you_none">対応待ちはありません</string>
     <string name="spacepro_overview_review">対応</string>
     <string name="spacepro_overview_unpaired">ハブに接続すると概要が表示されます。</string>
+    <string name="spacepro_question_other">回答を入力…</string>
 </resources>

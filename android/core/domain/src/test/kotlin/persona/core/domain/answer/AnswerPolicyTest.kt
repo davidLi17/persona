@@ -94,4 +94,31 @@ class AnswerPolicyTest {
         assertEquals("自填", (AnswerBuilder.build(multi, AnswerAction.Submit, picked.draft).resolution?.answers?.get(first.question)).zhAny())
         assertFalse(AnswerTransport.begin(submitted.resolution!!, true, true, "unknown").allowed)
     }
+    @Test fun compactQuestionListKeepsEveryAnswerWithoutPagingOrSelectingRecommendations() {
+        val questions = (1..5).map { Question("Question $it", multiSelect = it == 2,
+            options = listOf(QuestionOption("First (Recommended)"), QuestionOption("Second"))) }
+        val interaction = Interaction("compact", kind = "question", questions = questions)
+        var draft = AnswerDraft()
+        assertFalse(QuestionAnswers.ready(questions, draft))
+        questions.forEachIndexed { index, _ ->
+            draft = QuestionAnswers.pick(questions, draft, index, 0)
+            assertEquals(0, draft.page)
+            assertFalse(QuestionAnswers.submitOnPick(questions, draft))
+            assertEquals(index + 1, draft.picks.size)
+            assertEquals(index == questions.lastIndex, QuestionAnswers.ready(questions, draft))
+        }
+        draft = QuestionAnswers.pick(questions, draft, 1, 1)
+        draft = draft.copy(other = mapOf(questions.last().question to " custom "))
+        val sent = AnswerBuilder.build(interaction, AnswerAction.Submit, draft)
+        assertEquals(mapOf("Question 1" to "First (Recommended)", "Question 2" to "First (Recommended), Second",
+            "Question 3" to "First (Recommended)", "Question 4" to "First (Recommended)", "Question 5" to "custom"), sent.resolution?.answers)
+        val single = listOf(questions.first())
+        assertTrue(QuestionAnswers.submitOnPick(single, QuestionAnswers.pick(single, AnswerDraft(), 0, 0)))
+        val typed = AnswerDraft(other = mapOf(single.single().question to "keep me"))
+        val picked = QuestionAnswers.pick(single, typed, 0, 1)
+        assertEquals(typed.other, picked.other)
+        assertFalse(QuestionAnswers.submitOnPick(single, picked))
+        assertFalse(QuestionAnswers.ready(single, AnswerDraft(other = mapOf(single.single().question to "   "))))
+    }
+
 }

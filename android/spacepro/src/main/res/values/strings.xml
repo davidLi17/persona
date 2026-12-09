@@ -336,4 +336,5 @@
     <string name="spacepro_overview_needs_you_none">Nothing needs you</string>
     <string name="spacepro_overview_review">Review</string>
     <string name="spacepro_overview_unpaired">Connect to your hub to see your overview.</string>
+    <string name="spacepro_question_other">Your answer…</string>
 </resources>
