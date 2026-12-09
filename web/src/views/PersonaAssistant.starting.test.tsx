@@ -249,6 +249,7 @@ describe("新对话页：第一条消息发出、会话还没开起来 (#1697)",
       expect(sentBody()).toMatchObject({ launcher: "relay", model });
     } else {
       expect(starts).toHaveLength(0);
+      await act(async () => { await vi.dynamicImportSettled(); });
       expect(host.textContent).toContain("「relay」无法运行所选模型");
       expect(host.querySelector("textarea")!.value).toBe(WORDS);
     }
