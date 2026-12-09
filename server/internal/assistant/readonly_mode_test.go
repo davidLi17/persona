@@ -295,3 +295,45 @@ func TestReadonlyModeLeavesExplicitPlanAndSpawnPermissionsAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyWindowsCodexTaskUsesWritableStartAndReadonlyPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name, os, agent     string
+		readonly, inherited bool
+		want                string
+	}{
+		{"windows readonly", "windows", "codex", true, false, "bypassPermissions"},
+		{"windows inherited readonly", "windows", "codex", true, true, "bypassPermissions"},
+		{"windows writable plan", "windows", "codex", false, false, "plan"},
+		{"linux readonly", "linux", "codex", true, false, "plan"},
+		{"mac readonly", "darwin", "codex", true, false, "plan"},
+		{"windows claude", "windows", "claude", true, true, "plan"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := readonlyTaskService(t)
+			f.launcherList = []proto.Launcher{{Name: "task-runtime", Agent: tc.agent}}
+			machine := admissionMachine(8)
+			machine.System.OS = tc.os
+			s.devs = &resourceDevs{fleetDevs: newFleetDevs(), machines: map[string]*proto.Machine{
+				"box": machine,
+			}, samples: map[string]*proto.MetricSample{"box": admissionSample(1, 16<<30, 2<<30, 0)}}
+			task := readonlyTestTask("plan")
+			task.Launcher, task.Readonly, task.preservePermission = "task-runtime", tc.readonly, tc.inherited
+			if _, _, err := s.startTaskAgent(context.Background(), &task, false); err != nil {
+				t.Fatal(err)
+			}
+			starts := f.started()
+			if len(starts) != 1 || starts[0]["permission_mode"] != tc.want || task.Permission != tc.want {
+				t.Fatalf("start=%v permission=%q, want %q", starts, task.Permission, tc.want)
+			}
+			prompt, _ := starts[0]["prompt"].(string)
+			wantCount := 0
+			if tc.readonly {
+				wantCount = 1
+			}
+			if got := strings.Count(prompt, prompts.RenderReadonlyTaskConstraint("")); got != wantCount {
+				t.Fatalf("read-only instruction count=%d, want %d: %q", got, wantCount, prompt)
+			}
+		})
+	}
+}

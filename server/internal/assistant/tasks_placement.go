@@ -809,6 +809,15 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 				mode = s.taskPermission(ctx, m.ID, nil)
 			}
 		}
+		// Windows Codex task coordination cannot use the read-only sandbox yet.
+		// Keep the task's read-only instruction above, and launch with writable permissions.
+		if t.Readonly && fit.agent == "codex" && s.devs != nil {
+			machine, _, _ := s.devs.MachineResources(m.ID)
+			if machinePlatformOS(machine) == "windows" {
+				mode = proto.ModeBypass
+				t.Permission = mode
+			}
+		}
 		params["permission_mode"] = mode
 	} // else none, plan included: a read-only task's first message carries the constraint (above)
 	if t.Ultracode != nil && *t.Ultracode {
