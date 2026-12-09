@@ -385,16 +385,23 @@ func TestConversationRouteAnswerInDoubtSaysAnAnswer(t *testing.T) {
 	if _, err := reviewErr(s, todo.ID, ryokanDecision()); err != nil {
 		t.Fatal(err)
 	}
-	round := viewRound(t, s, todo.ID, askDecisionPrefix)
+	round, sent := viewRound(t, s, todo.ID, askDecisionPrefix), len(sentToAgent(f))
 	st.failDecision.Store(true)
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/assistant/conversations/conv1/route",
 		strings.NewReader(`{"todo_id":"`+todo.ID+`","text":"Ryokan Hanami, please","asked_at":"`+round+`"}`)))
 	s.waitWorkEvents()
 	var reply map[string]any
-	if json.Unmarshal(rec.Body.Bytes(), &reply) != nil || rec.Code != http.StatusConflict || reply["code"] != codeSendInDoubt ||
+	if json.Unmarshal(rec.Body.Bytes(), &reply) != nil || rec.Code != http.StatusConflict || reply["code"] != "conflict" ||
+		reply["delivered"] != "none" || len(sentToAgent(f)) != sent {
+		t.Fatalf("failed decision record sent or returned wrong status: %d %s (sends=%d)", rec.Code, rec.Body, len(sentToAgent(f))-sent)
+	}
+	inDoubt := httptest.NewRecorder()
+	writeRouteError(inDoubt, wordsSent{db.ErrTodoNotFound}, answerInDoubtKeys)
+	reply = nil
+	if json.Unmarshal(inDoubt.Body.Bytes(), &reply) != nil || inDoubt.Code != http.StatusConflict || reply["code"] != codeSendInDoubt ||
 		reply["delivered"] != "yes" || reply["error"] != i18n.T(i18n.En, answerInDoubtKeys["yes"]) {
-		t.Fatalf("%d %s", rec.Code, rec.Body)
+		t.Fatalf("answer doubt wording: %d %s", inDoubt.Code, inDoubt.Body)
 	}
 }
 
