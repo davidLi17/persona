@@ -62,8 +62,8 @@ type doneSeenAgent struct {
 	resumed bool
 }
 
-// Closed tasks keep their backend checkout for a week so it can be resumed.
-const closedWorkspaceRetention = 7 * 24 * time.Hour
+// Closed tasks release clean checkouts on the next pass; their branches remain.
+const closedWorkspaceRetention = 0
 
 func (s *Service) taskCloseLoop(ctx context.Context) {
 	// A slow or disconnected node must not delay agent retirement.
@@ -78,7 +78,7 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 				return
 			case now := <-timer.C:
 				s.cleanupClosedTaskWorkspaces(ctx, now.Add(-closedWorkspaceRetention))
-				timer.Reset(time.Hour)
+				timer.Reset(taskCloseEvery)
 			}
 		}
 	}()
@@ -127,8 +127,12 @@ func (s *Service) cleanupClosedTaskWorkspaces(ctx context.Context, cutoff time.T
 		if ctx.Err() != nil {
 			return
 		}
-		if _, err := s.CleanupBackendWorkspace(ctx, todo, op, false, false, cutoff); err != nil {
+		if result, err := s.CleanupBackendWorkspace(ctx, todo, op, false, false, cutoff); err != nil {
 			s.logf("closed workspace %s retained: %v", op, err)
+		} else if result.Error != nil {
+			s.logf("closed workspace %s retained: %s", op, result.Error.Code)
+		} else if result.State == "removed" {
+			s.logf("closed workspace %s removed (branches retained)", op)
 		}
 	}
 }

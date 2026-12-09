@@ -1,3 +1,4 @@
+import { below } from "./node-path";
 // Comments on content (#2437, Moshi's "Comment"): the words picked in the transcript, or lines of a file or a diff,
 // each with a note of the reader's. A comment is one more entry in the composer's quote list (lib/drafts.ts DraftQuote
 // with `comment`), not a second mechanism: it waits as a card above the input and goes out in the same `> ` block in
@@ -208,8 +209,8 @@ export function fenceFor(code: string): string {
 /** The path as the agent reads it: relative to the session's folder when it is inside, else unchanged. */
 export function relativeTo(cwd: string | undefined, path: string): string {
   if (!cwd) return path;
-  const root = cwd.replace(/\/+$/, "");
-  return root && path.startsWith(root + "/") ? path.slice(root.length + 1) : path;
+  const rel = below(cwd, path);
+  return rel?.length ? rel.join("/") : path;
 }
 
 /** A code comment's quote: the lines (`lines` is everything in the range), cut to MAX_CODE_LINES. */

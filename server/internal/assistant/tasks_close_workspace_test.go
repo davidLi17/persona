@@ -5,15 +5,17 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
+	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
 
-func TestTaskCloseLoopCleansOnlyExpiredCleanWorkspaces(t *testing.T) {
+func TestTaskCloseLoopCleansClosedCleanWorkspaces(t *testing.T) {
 	ctx := t.Context()
 	database, err := db.Open(ctx, newMigratedDatabase(t, db.ManagerSet), db.ManagerSet)
 	if err != nil {
@@ -21,12 +23,24 @@ func TestTaskCloseLoopCleansOnlyExpiredCleanWorkspaces(t *testing.T) {
 	}
 	defer database.Close()
 	h := newWorkspaceTestHarness(t, repositorystore.New(database))
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.f.devices[0].Home = home
+	h.f.answerNode("workspace.naming.resolve", func(_ string, raw json.RawMessage) (any, error) {
+		var source workspacenaming.Source
+		if err := json.Unmarshal(raw, &source); err != nil {
+			return nil, err
+		}
+		return workspacenaming.Resolve(source, workspacenaming.NodeContext{Home: home}), nil
+	})
 	h.f.answerNode("task.workspace.capabilities", func(string, json.RawMessage) (any, error) {
 		return taskworkspace.Capabilities{Capability: taskworkspace.Capability, Start: true, EmptyRepositories: true}, nil
 	})
 	now := time.Now().UTC()
 	old, recent := now.Add(-8*24*time.Hour), now.Add(-time.Hour)
-	cases := map[string]*time.Time{"clean": &old, "dirty": &old, "reopened": &old, "recent": &recent, "open": nil}
+	cases := map[string]*time.Time{"clean": &old, "dirty": &old, "reopened": &old, "recent": &recent, "cancelled": &recent, "open": nil}
 	for id := range cases {
 		if err := database.CreateTodo(ctx, db.TodoRow{ID: id, Title: id, Origin: "chat", CreatedAt: old, UpdatedAt: old}); err != nil {
 			t.Fatal(err)
@@ -43,6 +57,11 @@ func TestTaskCloseLoopCleansOnlyExpiredCleanWorkspaces(t *testing.T) {
 		var saved string
 		if err := database.QueryRow(ctx, "UPDATE todos SET done_at=$1 WHERE id=$2 RETURNING id", done, id).Scan(&saved); err != nil {
 			t.Fatal(err)
+		}
+		if id == "cancelled" {
+			if err := database.QueryRow(ctx, "UPDATE todos SET done_by='cancelled' WHERE id=$1 RETURNING id", id).Scan(&saved); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	h.f.answerNode("task.workspace.inspect", func(_ string, raw json.RawMessage) (any, error) {
@@ -69,7 +88,7 @@ func TestTaskCloseLoopCleansOnlyExpiredCleanWorkspaces(t *testing.T) {
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, err
 		}
-		if req.Force || req.DeleteBranch {
+		if req.Force || req.DeleteBranch || !req.CheckIdle {
 			t.Error("automatic cleanup requested force or branch deletion")
 		}
 		calls <- req.Plan.Source.TodoID
@@ -89,12 +108,16 @@ func TestTaskCloseLoopCleansOnlyExpiredCleanWorkspaces(t *testing.T) {
 	for id := range calls {
 		cleaned = append(cleaned, id)
 	}
-	if len(cleaned) != 1 || cleaned[0] != "clean" {
-		t.Fatalf("cleanup calls = %v, want only expired clean workspace", cleaned)
+	counts := map[string]int{}
+	for _, id := range cleaned {
+		counts[id]++
+	}
+	if len(cleaned) != 3 || counts["clean"] != 1 || counts["recent"] != 1 || counts["cancelled"] != 1 {
+		t.Fatalf("cleanup calls = %v, want clean, recent and cancelled closed workspaces", cleaned)
 	}
 	for id := range cases {
 		r, err := h.st.(taskWorkspaceStore).TaskWorkspace(ctx, id, "operation_"+id)
-		if err != nil || (r.State == "removed") != (id == "clean") {
+		if err != nil || (r.State == "removed") != (id == "clean" || id == "recent" || id == "cancelled") {
 			t.Fatalf("workspace %s: %+v %v", id, r, err)
 		}
 	}

@@ -9,6 +9,7 @@ const CWD = "/work/demo";
 const holder = vi.hoisted(() => ({
   transcript: null as any,
   features: [] as string[],
+  cwd: "/work/demo",
 }));
 vi.mock("../chat/transcript-share", () => ({ useSharedTranscript: () => holder.transcript }));
 vi.mock("../../lib/store", async (importOriginal) => {
@@ -17,7 +18,7 @@ vi.mock("../../lib/store", async (importOriginal) => {
     ...actual,
     useStore: (selector: (state: any) => unknown) => selector({
       features: holder.features,
-      sessions: { m: [{ machine_id: "m", session_id: "s", cwd: CWD }] },
+      sessions: { m: [{ machine_id: "m", session_id: "s", cwd: holder.cwd }] },
       sessionSummaries: [],
     }),
   };
@@ -93,6 +94,7 @@ async function click(selector: string) {
 beforeEach(() => {
   sequence = 0;
   holder.features = [];
+  holder.cwd = CWD;
   localStorage.removeItem("persona.changesTreeWidth");
   host = document.createElement("div");
   document.body.append(host);
@@ -108,6 +110,17 @@ afterEach(() => {
 });
 
 describe("ChangesPanel", () => {
+  it("combines Windows file aliases across turns and shows both edits", async () => {
+    holder.cwd = "C:\\Work\\App";
+    transcript([user("u1"), ...edit("e1", "C:\\Work\\App\\a.ts", "old one", "new one"), user("u2"), ...edit("e2", "c:/work/app/A.ts", "old two", "new two")]);
+    render(opened("c:/WORK/app/a.ts", "call-e1"));
+    await click('[data-change-scope="session"]');
+    await until(() => host.querySelectorAll("[data-change-file]").length === 1);
+    const content = host.querySelector("[data-change-diff]")?.textContent;
+    expect(content).toContain("new one");
+    expect(content).toContain("new two");
+  });
+
   it("resizes the edited-file tree with keys, remembers it on reopen and resets it", async () => {
     transcript([user("u1"), ...edit("e1", `${CWD}/a.ts`, "old", "new")]);
     render();

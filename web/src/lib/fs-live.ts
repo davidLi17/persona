@@ -50,7 +50,7 @@ export interface FsWatchHandle {
 
 export function createFsLive(deps: FsLiveDeps) {
   const watchers = new Set<Watcher>();
-  const sent = new Map<string, string>(); // group → what the hub was last told (absent: nothing)
+  const sent = new Map<string, { want: string; cwd: string }>(); // stable wire spelling for the group's lifetime
   let started = false;
   let stops: Array<() => void> = [];
 
@@ -63,7 +63,7 @@ export function createFsLive(deps: FsLiveDeps) {
       git ||= w.opts.git;
       w.opts.paths.forEach((p) => paths.add(p));
     }
-    return { mid, cwd: [...watchers].find((w) => groupKey(w.opts.mid, w.opts.cwd) === key)?.opts.cwd ?? cwd, git, paths: [...paths].sort() };
+    return { mid, cwd: sent.get(key)?.cwd ?? [...watchers].find((w) => groupKey(w.opts.mid, w.opts.cwd) === key)?.opts.cwd ?? cwd, git, paths: [...paths].sort() };
   };
 
   const keys = () => new Set([...watchers].map((w) => groupKey(w.opts.mid, w.opts.cwd)));
@@ -73,11 +73,11 @@ export function createFsLive(deps: FsLiveDeps) {
     const u = union(key);
     const empty = !deps.visible() || (u.paths.length === 0 && !u.git);
     const want = empty ? "" : JSON.stringify([u.paths, u.git]);
-    if ((sent.get(key) ?? "") === want) return;
+    if ((sent.get(key)?.want ?? "") === want) return;
     if (!deps.isOpen()) return; // the hub is told on hello
     if (want === "" && !sent.has(key)) return;
     deps.send({ type: "fs_watch", machine_id: u.mid, cwd: u.cwd, paths: empty ? [] : u.paths, git: empty ? false : u.git });
-    if (want) sent.set(key, want);
+    if (want) sent.set(key, { want, cwd: u.cwd });
     else sent.delete(key);
   }
 

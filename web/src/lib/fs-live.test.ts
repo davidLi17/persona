@@ -65,6 +65,16 @@ it("routes Windows changes by identity while preserving the panel's requested sp
   expect(h.sent[0].cwd).toBe("c:/Work/App");
 });
 
+it("releases an aliased Windows watch with the same wire spelling that registered it", () => {
+  const h = harness();
+  const first = h.live.watch({ mid: "pc", cwd: "c:/Work/App", paths: ["c:/Work/App/src"], git: true }, () => {});
+  const second = h.live.watch({ mid: "pc", cwd: "C:\\WORK\\app\\", paths: ["C:\\WORK\\app\\docs"], git: true }, () => {});
+  first.stop();
+  second.stop();
+  expect(h.sent.every((m) => m.cwd === "c:/Work/App")).toBe(true);
+  expect(h.sent.at(-1)).toMatchObject({ paths: [], git: false });
+});
+
 describe("telling the hub", () => {
   it("sends the open folders when a panel starts and an empty set when the last one stops", () => {
     const h = harness();

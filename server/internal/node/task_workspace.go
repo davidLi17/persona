@@ -645,6 +645,9 @@ func (e *workspaceExecutor) inspectIdleWorkspace(ctx context.Context) *taskworks
 	if e.n.agentRunsIn(root) {
 		return taskworkspace.Failure("worktree_in_use", "inspect", j.OperationID, "", root)
 	}
+	if busy, err := workspaceProcessIn(root); err != nil || busy {
+		return taskworkspace.Failure("worktree_in_use", "inspect", j.OperationID, "", root)
+	}
 	if e.n.refreshHostInventory(ctx, true) != nil {
 		return taskworkspace.Failure("operation_unknown", "inspect", j.OperationID, "", root)
 	}

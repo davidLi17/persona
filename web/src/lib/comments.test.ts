@@ -62,6 +62,8 @@ describe("line ranges", () => {
     expect(diffLabel({ kind: "commit", sha: "0123456789abcdef" })).toBe("commit 01234567");
     expect(diffLabel({ kind: "review", scope: "turn", base: "", emptyBase: true, live: true })).toBe("turn ..live");
     expect(relativeTo("/work/app/", "/work/app/src/a.ts")).toBe("src/a.ts");
+    expect(relativeTo("C:\\Work\\App", "c:/work/app/src/a.ts")).toBe("src/a.ts");
+    expect(relativeTo("\\\\server\\share", "//SERVER/SHARE/file.txt")).toBe("file.txt");
     expect(relativeTo("/work/app", "/etc/hosts")).toBe("/etc/hosts");
     expect(relativeTo(undefined, "/etc/hosts")).toBe("/etc/hosts");
   });

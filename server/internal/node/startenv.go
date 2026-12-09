@@ -32,7 +32,7 @@ var startShellEnv = []string{
 // startShellEnvFor returns startShellEnv plus the node's 1Password CLI guard environment (op_guard.go) for Agent tabs.
 func startShellEnvFor(nodeDir string) []string {
 	env := append([]string(nil), startShellEnv...)
-	return append(env, opGuardEnvList(nodeDir)...)
+	return withBuildQueueEnv(append(env, opGuardEnvList(nodeDir)...), nodeDir)
 }
 
 // createStartSpace is launch.CreateSpace for a start's new tab: its shell starts with startShellEnv where the engine

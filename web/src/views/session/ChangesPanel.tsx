@@ -1,3 +1,4 @@
+import { pathKey, samePath } from "../../lib/node-path";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CHANGES_TREE_INDENT, CHANGES_TREE_INDENT_MAX_SHARE, CHANGES_DIFF_MIN, CHANGES_TREE_DEFAULT, CHANGES_TREE_MIN, CHANGES_TREE_MAX, CHANGES_TREE_WIDTH_KEY } from "../../lib/layout";
 import { TreePaneSplitter, useResizableTreeWidth } from "../../ui/TreePaneSplitter";
@@ -18,6 +19,8 @@ import { useMedia } from "../../ui/media-query";
 import { DiffBlocks, diffStats, editDiffs } from "../chat/ActionRow";
 import { useSharedTranscript } from "../chat/transcript-share";
 import type { Transcript } from "../chat/useTranscript";
+
+const sameFile = (a?: string, b?: string) => a === b || samePath(a ?? "", b ?? "");
 
 type Opened = Extract<Panel, { kind: "changes" }>;
 type Scope = "exchange" | "session";
@@ -71,7 +74,7 @@ function FileTree({ root, collapsed, toggle, select, selected }: {
           );
         })}
         {[...node.files].sort((a, b) => a.shown.localeCompare(b.shown)).map((file) => (
-          <button key={file.path} type="button" title={file.path} data-change-file={file.path} aria-current={selected === file.path ? "true" : undefined} onClick={() => select(file.path)} className={cx("flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-tree-row text-ink-2 transition-colors hover:bg-hover [@media(pointer:coarse)]:min-h-11", selected === file.path && "bg-hover-2 font-medium text-ink")}>
+          <button key={file.path} type="button" title={file.path} data-change-file={file.path} aria-current={sameFile(selected, file.path) ? "true" : undefined} onClick={() => select(file.path)} className={cx("flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-tree-row text-ink-2 transition-colors hover:bg-hover [@media(pointer:coarse)]:min-h-11", sameFile(selected, file.path) && "bg-hover-2 font-medium text-ink")}>
             <span className="min-w-0 flex-1 overflow-hidden">
               <span className="flex items-center gap-1.5" style={{ paddingLeft: `min(${(depth + 1) * CHANGES_TREE_INDENT}px, ${CHANGES_TREE_INDENT_MAX_SHARE * 100}%)` }}>
                 <Icon name="file" size={14} className="shrink-0 text-ink-3" />
@@ -139,12 +142,12 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
   const files = useMemo(() => {
     const map = new Map<string, ChangedFile>();
     const add = (file: ChangedFile) => {
-      const had = map.get(file.path);
+      const had = map.get(pathKey(file.path));
       if (had) {
         had.add += file.add;
         had.del += file.del;
         had.exact &&= file.exact;
-      } else map.set(file.path, { ...file });
+      } else map.set(pathKey(file.path), { ...file });
     };
     for (const segment of shown) {
       const counted = turnChanges(exchangeSteps(segment), cwd);
@@ -160,9 +163,9 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
     }
     return [...map.values()];
   }, [shown, edits, cwd]);
-  const selectedPath = files.some((file) => file.path === opened.at?.path) ? opened.at!.path : files[0]?.path ?? opened.at?.path;
-  const selectedFile = files.find((file) => file.path === selectedPath);
-  const selectedEdits = useMemo(() => edits.filter((edit) => edit.path === selectedPath), [edits, selectedPath]);
+  const selectedPath = files.some((file) => sameFile(file.path, opened.at?.path)) ? opened.at!.path : files[0]?.path ?? opened.at?.path;
+  const selectedFile = files.find((file) => sameFile(file.path, selectedPath));
+  const selectedEdits = useMemo(() => edits.filter((edit) => sameFile(edit.path, selectedPath)), [edits, selectedPath]);
   const editSignature = edits.map((edit) => edit.id).join("|");
   const scopeKey = scope === "session" ? "session" : turnId ?? "exchange";
   const historyReady = !resolvingCall && (scope !== "session" || (!tr.hasMore && !tr.loadingEarlier));
@@ -209,7 +212,7 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
     if (!fold.fold?.changes?.some((file) => file.path && changePath(file.path, cwd) === selectedPath)) return false;
     // A subscription replay can bring the same fold back after its expanded items landed. Only a direct edit from
     // inside this fold proves it is still expanded; an edit elsewhere in the exchange does not.
-    return foldFailures.current.has(fold.id) || !edits.some((edit) => edit.path === selectedPath && edit.seq >= fold.seq && edit.seq <= fold.fold!.through_seq);
+    return foldFailures.current.has(fold.id) || !edits.some((edit) => sameFile(edit.path, selectedPath) && edit.seq >= fold.seq && edit.seq <= fold.fold!.through_seq);
   }));
   const foldKey = selectedFolds.map((fold) => fold.id).join("|");
   const foldError = selectedFolds.map((fold) => foldFailures.current.get(fold.id)).find(Boolean) ?? "";
@@ -270,9 +273,9 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
       // Earlier pages and expanded folds cannot cross the covered tail. Deferring the pill while history loads must not
       // consume a genuinely appended edit into the ordinary seen-ID baseline.
       for (const edit of edits) {
-        if (edit.seq > prior.newest && !prior.ids.has(edit.id) && edit.path !== selectedPath) pendingLive.current.set(edit.id, { path: edit.path, seq: edit.seq });
+        if (edit.seq > prior.newest && !prior.ids.has(edit.id) && !sameFile(edit.path, selectedPath)) pendingLive.current.set(edit.id, { path: edit.path, seq: edit.seq });
       }
-      for (const [id, edit] of pendingLive.current) if (edit.path === selectedPath) pendingLive.current.delete(id);
+      for (const [id, edit] of pendingLive.current) if (sameFile(edit.path, selectedPath)) pendingLive.current.delete(id);
       const fresh = [...pendingLive.current.values()].sort((a, b) => a.seq - b.seq);
       setPending(historyReady && fresh.length ? { count: fresh.length, path: fresh.at(-1)!.path } : { count: 0, path: "" });
     }
@@ -283,10 +286,10 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
     const body = diffBody.current;
     if (!body) return;
     const old = anchor.current;
-    if (old.path === selectedPath && old.first && selectedEdits[0]?.id && old.first !== selectedEdits[0].id) {
+    if (sameFile(old.path, selectedPath) && old.first && selectedEdits[0]?.id && old.first !== selectedEdits[0].id) {
       const target = [...body.querySelectorAll<HTMLElement>("[data-change-id]")].find((el) => el.dataset.changeId === old.first);
       if (target) body.scrollTop = old.scroll + target.offsetTop - old.top;
-    } else if (old.path !== selectedPath) body.scrollTop = 0;
+    } else if (!sameFile(old.path, selectedPath)) body.scrollTop = 0;
     const first = [...body.querySelectorAll<HTMLElement>("[data-change-id]")].find((el) => el.dataset.changeId === selectedEdits[0]?.id);
     anchor.current = { path: selectedPath, first: selectedEdits[0]?.id ?? "", top: first?.offsetTop ?? 0, scroll: body.scrollTop };
   }, [editSignature, selectedPath]);
@@ -296,7 +299,7 @@ function ChangesPanelView({ mid, sid, opened, onClose, tr }: ChangesPanelProps &
       scrolledCall.current = undefined;
       return;
     }
-    if (scrolledCall.current?.call === call && scrolledCall.current.path === selectedPath) return;
+    if (scrolledCall.current?.call === call && sameFile(scrolledCall.current.path, selectedPath)) return;
     const body = diffBody.current;
     const target = body && [...body.querySelectorAll<HTMLElement>("[data-change-call]")].find((el) => el.dataset.changeCall === call || el.dataset.changeId === call);
     if (!body || !target) return;

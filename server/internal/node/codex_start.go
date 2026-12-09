@@ -906,6 +906,7 @@ func runStartFile(f codexStartFile, codex bool) error {
 		env = append(withoutEnv(env, []string{"PERSONA_CODEX_START"}), codexStartMarker)
 		explicit = append(explicit, codexStartMarker)
 	}
+	env = withBuildQueueEnv(env, nodeclient.DataDir())
 	if nodeDir := nodeclient.DataDir(); opGuardActive(nodeDir) {
 		env = withOpGuardEnv(env, nodeDir)
 		explicit = append(explicit, opGuardEnvList(nodeDir)...)
