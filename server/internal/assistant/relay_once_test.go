@@ -362,7 +362,7 @@ func TestQueuedOwnerInputSupervisionRelayRetry(t *testing.T) {
 			// The next input can appear without a stopped row between the two turns.
 			f.mu.Lock()
 			sent := f.sentItems[session]
-			f.setItems([]proto.Item{sent[len(sent)-1], {Seq: 2, Role: "user", Kind: proto.KindText, Text: "Show my result."}}...)
+			f.items = []proto.Item{sent[len(sent)-1], {Seq: 2, Role: "user", Kind: proto.KindText, Text: "Show my result."}}
 			delete(f.sentItems, session)
 			f.mu.Unlock()
 			if _, err := s.toolSupervisionFinish(ctx, session, silentSupervisionFinish); err == nil {
@@ -642,7 +642,7 @@ func TestRelayContextOnlyMatchesItsOwnPayload(t *testing.T) {
 	tries := relayTries(f, "conv1")
 	f.mu.Lock()
 	f.failAssistant = context.DeadlineExceeded
-	f.setItems([]proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(other), TS: time.Now()}}...)
+	f.items = []proto.Item{{Role: "user", Kind: proto.KindText, Text: relayDeliveryText(other), TS: time.Now()}}
 	f.mu.Unlock()
 	drainRelayTest(t, s, idle)
 	advanceRelayLook(t, s, "conv1", 1) // another context-only line from the same sender did not match

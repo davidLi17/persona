@@ -42,8 +42,15 @@ func TestAgentSendTaskMakesATask(t *testing.T) {
 	if v := todo.Supervision; v == nil || v.Supervisor != "conv1" || len(v.DoneWhen) != 1 || v.DoneWhen[0] != "表格链接贴回来" || v.ExpectMinutes != 40 {
 		t.Fatalf("supervision: %+v", todo.Supervision)
 	}
-	if got := feedKinds(s, "conv1"); got != "task,routed" {
+	if got := feedKinds(s, "conv1"); got != "task,routed" && got != "routed,task" {
 		t.Fatalf("feed: %s", got)
+	}
+	// The presented feed sorts timestamp ties by random ID. Check the actual append order for causality.
+	s.tasks.mu.Lock()
+	appended := slices.Clone(s.tasks.feed["conv1"])
+	s.tasks.mu.Unlock()
+	if len(appended) != 2 || appended[0].Kind != "task" || appended[1].Kind != "routed" {
+		t.Fatalf("feed append order: %+v", appended)
 	}
 	// the agent was running before the task: its card says so (#5096, the clients' Already active)
 	if got := taskCardWake(s, "conv1", todo.ID); got != wakeActive {
