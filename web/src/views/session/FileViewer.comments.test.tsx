@@ -185,12 +185,12 @@ describe("selection comments from the Agent's file panel", () => {
     await writeNote("Check this heading.");
     const text = await send();
     await act(async () => root.render(<><QuoteStack blocks={splitQuotes(text)!.quotes} mid={MID} sid={SID} /><SidePanel /></>));
-    // the bubble folds its comments into a chip (SentCommentsChip); its card holds each comment and its jump
+    // The row's details keep the file jump available alongside the full quote.
     const jumpButton = () => document.querySelector<HTMLButtonElement>('[data-sent-comments-popover] [data-comment-block="1"] button');
     const jump = async () => {
       expect(document.querySelector("[data-sent-comments-popover]")).toBeNull();
-      await vi.waitFor(() => expect(host.querySelector("[data-sent-comments-live]")).not.toBeNull());
-      act(() => host.querySelector<HTMLButtonElement>("[data-sent-comments-chip]")!.click());
+      await vi.waitFor(() => expect(host.querySelector("[data-sent-comment-details]")).not.toBeNull());
+      act(() => host.querySelector<HTMLButtonElement>("[data-sent-comment-details]")!.click());
       await vi.waitFor(() => expect(jumpButton()).not.toBeNull());
       await act(async () => jumpButton()!.click());
       expect(document.querySelector("[data-sent-comments-popover]")).toBeNull(); // a jump closes the card

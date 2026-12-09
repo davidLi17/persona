@@ -38,7 +38,7 @@ import { planProgress, workLineStyle } from "../../lib/work-groups";
 import { echoed, taggedSeen } from "../../lib/echo";
 import { AGENT_MESSAGE_HOLD_FEATURE, assertDelivered, isKept, keptBubble, showKept, shownUndelivered, type KeptReply } from "../../lib/undelivered";
 import { lazyPage } from "../../lib/lazy-page";
-import { acceptOutgoing, discardOutbox, forgetOutgoing, inSendOrder, keepFailed, keepOutgoing, noteWritten, outboxKey, placeFailed, registerOutboxRecheck, relayNotice, restoreOutbox, retryOutbox, SENT_GRACE_MS, settleOutbox, type DeliveryReply } from "../../lib/outbox";
+import { acceptOutgoing, discardOutbox, forgetOutgoing, inSendOrder, keepFailed, keepOutgoing, noteWritten, outboxKey, placeFailed, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, settleOutbox, type DeliveryReply } from "../../lib/outbox";
 import { apiOp } from "../../lib/ops";
 import { beginMessageSend, markMessageQueued, observeMessageItems, resumeMessageHandoff, settleMessageEcho, useMessageFeedback } from "../../lib/message-send";
 import { conversationKey, pickedLauncher, pickedModel, usePickedLauncher } from "../../lib/assistant-chat";
@@ -2085,6 +2085,14 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
 
   const compactResendCtl = useRef<AbortController | null>(null);
   const [compactingToResend, setCompactingToResend] = useState(false);
+  // Messages the conversation refused while compacting go again by themselves once it is not (#25317); a refusal that
+  // arrives after the row already shows compaction over is tried again on a slow tick.
+  useEffect(() => {
+    if (compacting) return;
+    retryCompactionWaiters(mid, sid);
+    const tick = setInterval(() => retryCompactionWaiters(mid, sid), 15_000);
+    return () => clearInterval(tick);
+  }, [compacting, mid, sid]);
   const itemsListeners = useRef(new Set<() => void>());
   useEffect(() => {
     itemsListeners.current.forEach((fn) => fn());
@@ -3439,7 +3447,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const leading = useMemo(() => (session && (modesOn || listedOn) ? <PermissionPicker session={session} assistant={assistant} /> : null), [session, modesOn, listedOn, assistant]);
   const planMode = usePlanMode(modesOn ? session : undefined, assistant);
   // the model pill: an Agent's (#5032), a Persona conversation's (#5033, its pick kept for the conversation)
-  const trailing = useMemo(() => (session ? assistant ? <AssistantModelPill session={session} /> : <AgentModelPill session={session} /> : null), [session, assistant]);
+  const trailing = useMemo(() => {
+    if (!session || (isAssistantChat && noRow)) return null;
+    return isAssistantChat ? <AssistantModelPill session={session} /> : <AgentModelPill session={session} />;
+  }, [session, isAssistantChat, noRow]);
 
   // the header's Team button (#5180): on a lead with workers, at every width (a phone has no other way to the panel); its dot
   // says a worker needs you while the panel is shut
