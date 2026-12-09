@@ -337,9 +337,10 @@ func (s *Service) replaceCrossHostDispatch(ctx context.Context, st taskWorkspace
 	return s.admitPreparedTaskWorkspace(ctx, t, op)
 }
 
-func (s *Service) inspectCrossHostWorkspace(ctx context.Context, old *taskworkspace.Record) (taskworkspace.Record, error) {
+func (s *Service) inspectCrossHostWorkspace(ctx context.Context, old *taskworkspace.Record, closedCleanup ...bool) (taskworkspace.Record, error) {
 	req := old.Request()
 	req.CheckIdle = true
+	req.ClosedCleanup = len(closedCleanup) > 0 && closedCleanup[0]
 	observed, err := s.backendWorkspaceCall(ctx, "inspect", req)
 	if err != nil {
 		return observed, err

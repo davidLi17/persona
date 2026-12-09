@@ -2,6 +2,7 @@ package node
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -76,4 +77,16 @@ func TestWindowsBuildQueueAcrossVolumes(t *testing.T) {
 		}
 	}
 	t.Logf("four native aliases share one cross-volume carrier (%d bytes)", carrier.Size())
+}
+
+func TestWindowsAgentStartKeepsShellProfilePath(t *testing.T) {
+	n := &Node{dir: t.TempDir()}
+	line := n.agentStartCommand("Write-Output ('PROFILE_PATH=' + $env:PATH)", powerShellQuote, "pwsh")
+	if !strings.Contains(line, " + $env:PATH;") || !strings.Contains(line, "PERSONA_BUILD_QUEUE_BIN") {
+		t.Fatalf("Agent start does not retain its PowerShell profile PATH: %s", line)
+	}
+	out, err := exec.Command("pwsh", "-NoProfile", "-Command", `$env:PATH='profile-only;'+$env:PATH; `+line).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "profile-only;") || !strings.Contains(string(out), filepath.Join(n.dir, "cache", "build-queue")) {
+		t.Fatalf("Agent command lost the terminal profile PATH: %v", err)
+	}
 }

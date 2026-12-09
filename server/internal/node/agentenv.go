@@ -102,6 +102,13 @@ func (n *Node) agentStartCommand(cmd string, q func(string) string, shells ...st
 	if powerShellPane(shells...) && n.dir != "" {
 		for _, kv := range withBuildQueueEnv(nil, n.dir) {
 			name, value, _ := strings.Cut(kv, "=")
+			if strings.EqualFold(name, "PATH") {
+				continue
+			}
+			if name == "PERSONA_BUILD_QUEUE_BIN" {
+				// Preserve PATH changes made by this terminal's PowerShell profile.
+				cmd = "$env:PATH = " + powerShellQuote(value+";") + " + $env:PATH; " + cmd
+			}
 			cmd = localEnvironment(name, value, cmd)
 		}
 		for _, name := range agentUnsetNames() {

@@ -144,7 +144,10 @@ type Record struct {
 }
 type Request struct {
 	// CheckIdle requests a fresh ownership check on inspect. Older nodes omit IdleChecked.
-	CheckIdle           bool                 `json:"check_idle,omitempty"`
+	CheckIdle bool `json:"check_idle,omitempty"`
+	// ClosedCleanup permits a clean checkout on another branch to be removed,
+	// preserving all branches. It requires CheckIdle and forbids Force/DeleteBranch.
+	ClosedCleanup       bool                 `json:"closed_cleanup,omitempty"`
 	WorkspaceID         string               `json:"workspace_id"`
 	OperationID         string               `json:"operation_id"`
 	PreviousOperationID string               `json:"previous_operation_id,omitempty"`

@@ -75,7 +75,7 @@ func TestWindowsDeployedTaskCloseWorkspace(t *testing.T) {
 	st := repositorystore.New(database)
 	h := newWorkspaceTestHarness(t, st)
 	h.f.devices[0].Home = home
-	for _, method := range []string{"task.workspace.capabilities", "task.workspace.prepare", "task.workspace.inspect", "task.workspace.cleanup"} {
+	for _, method := range []string{"task.workspace.capabilities", "task.workspace.prepare", "task.workspace.inspect", "task.workspace.cleanup", "task.workspace.cancel"} {
 		h.f.answerNode(method, func(_ string, raw json.RawMessage) (any, error) {
 			var result json.RawMessage
 			err := peer.Call(ctx, method, raw, &result)
@@ -112,8 +112,8 @@ func TestWindowsDeployedTaskCloseWorkspace(t *testing.T) {
 	if err := peer.Call(ctx, taskworkspace.LocalSourceMethod, taskworkspace.LocalSourceRequest{Cwd: repo}, &local); err != nil || local.Repository == nil {
 		t.Fatal(local, err)
 	}
-	roots, branches := map[string]string{}, map[string]string{}
-	for _, id := range []string{"clean", "dirty", "cancelled"} {
+	roots, branches, heads := map[string]string{}, map[string]string{}, map[string]string{}
+	for _, id := range []string{"clean", "dirty", "cancelled", "renamed", "detached"} {
 		now := time.Now().UTC()
 		if err := database.CreateTodo(ctx, db.TodoRow{ID: id, Title: id, Origin: "chat", CreatedAt: now, UpdatedAt: now}); err != nil {
 			t.Fatal(err)
@@ -149,8 +149,20 @@ func TestWindowsDeployedTaskCloseWorkspace(t *testing.T) {
 			t.Fatal(err)
 		}
 		if id != "dirty" {
+			if id == "renamed" {
+				git(root, "switch", "-c", "topic/completed")
+			}
+			if id == "detached" {
+				git(root, "checkout", "--detach")
+			}
 			git(root, "add", ".")
 			git(root, "commit", "-m", "Task result")
+			heads[id] = git(root, "rev-parse", "HEAD")
+		}
+		if id == "cancelled" {
+			if result, err := h.s.CancelBackendWorkspace(ctx, id, op); err != nil || result.State != "cancelled" {
+				t.Fatal(result, err)
+			}
 		}
 		var saved string
 		if err := database.QueryRow(ctx, "UPDATE todos SET done_at=$1,done_by=$2 WHERE id=$3 RETURNING id", time.Now().UTC(), map[bool]string{true: "cancelled", false: "review"}[id == "cancelled"], id).Scan(&saved); err != nil {
@@ -172,10 +184,17 @@ func TestWindowsDeployedTaskCloseWorkspace(t *testing.T) {
 			t.Fatalf("closed task checkout retained: %+v %v", r, statErr)
 		}
 		git(repo, "show-ref", "--verify", "refs/heads/"+branches[id])
+		if id != "dirty" {
+			refs := git(repo, "for-each-ref", "--format=%(refname)", "--contains="+heads[id], "refs/heads/")
+			if refs == "" {
+				t.Fatalf("committed task result lost its branch reference: %s", id)
+			}
+			t.Logf("task=%s result retained by %s", id, refs)
+		}
 		t.Logf("task=%s state=%s checkout_exists=%t branch_retained=%s", id, r.State, statErr == nil, branches[id])
 	}
 	if data, err := os.ReadFile(filepath.Join(deps, "keep.txt")); err != nil || string(data) != "shared dependency" {
 		t.Fatal("shared source dependency changed", err)
 	}
-	t.Log("shared dependency still exists at the original location after both clean checkouts were removed")
+	t.Log("shared dependency still exists at the original location after the four clean checkouts were removed")
 }

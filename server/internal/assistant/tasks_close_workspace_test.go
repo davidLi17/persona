@@ -88,7 +88,7 @@ func TestTaskCloseLoopCleansClosedCleanWorkspaces(t *testing.T) {
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, err
 		}
-		if req.Force || req.DeleteBranch || !req.CheckIdle {
+		if req.Force || req.DeleteBranch || !req.CheckIdle || !req.ClosedCleanup {
 			t.Error("automatic cleanup requested force or branch deletion")
 		}
 		calls <- req.Plan.Source.TodoID
