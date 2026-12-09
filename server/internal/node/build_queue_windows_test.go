@@ -81,7 +81,7 @@ func TestWindowsBuildQueueAcrossVolumes(t *testing.T) {
 
 func TestWindowsAgentStartKeepsShellProfilePath(t *testing.T) {
 	n := &Node{dir: t.TempDir()}
-	line := n.agentStartCommand("Write-Output ('PROFILE_PATH=' + $env:PATH)", powerShellQuote, "pwsh")
+	line := n.agentStartCommand("Write-Output ('PROFILE_PATH=' + $env:PATH)", powerShellQuote, windowsPowerShellPane)
 	if !strings.Contains(line, " + $env:PATH;") || !strings.Contains(line, "PERSONA_BUILD_QUEUE_BIN") {
 		t.Fatalf("Agent start does not retain its PowerShell profile PATH: %s", line)
 	}
