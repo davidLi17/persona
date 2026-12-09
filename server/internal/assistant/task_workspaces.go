@@ -276,7 +276,7 @@ func (s *Service) CleanupBackendWorkspace(ctx context.Context, id, op string, fo
 		return r, nil
 	}
 	if len(closedBefore) > 0 && (r.NodeOperationID == "" || r.NodeOperationID == r.OperationID) {
-		if _, err := s.inspectCrossHostWorkspace(ctx, r); err != nil {
+		if _, err := s.inspectCrossHostWorkspace(ctx, r, true); err != nil {
 			return r, err
 		}
 	}
@@ -324,6 +324,7 @@ func (s *Service) CleanupBackendWorkspace(ctx context.Context, id, op string, fo
 	req.Force = force
 	req.DeleteBranch = deleteBranch
 	req.CheckIdle = len(closedBefore) > 0
+	req.ClosedCleanup = len(closedBefore) > 0
 	result, err := s.backendWorkspaceCall(ctx, "cleanup", req)
 	if err != nil {
 		result = *r

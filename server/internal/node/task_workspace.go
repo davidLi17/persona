@@ -542,6 +542,9 @@ func (n *Node) taskWorkspace(ctx context.Context, method string, raw, start json
 		return e.fail("operation_conflict", method, "", j.Plan.RootPath), nil
 	}
 	j.Error = nil
+	if req.ClosedCleanup && (!req.CheckIdle || req.Force || req.DeleteBranch || method != "inspect" && method != "cleanup") {
+		return e.fail("invalid_input", method, "", j.Plan.RootPath), nil
+	}
 	switch method {
 	case devicewire.MethodStartBackendSession:
 		return e.startSession(ctx, req, start)
@@ -564,7 +567,7 @@ func (n *Node) taskWorkspace(ctx context.Context, method string, raw, start json
 				}
 			}
 			if r.State == "ready" && !r.Removed {
-				if code := e.inspect(ctx, r); code != "" {
+				if code := e.inspectCheckout(ctx, r, req.ClosedCleanup); code != "" {
 					r.Error = taskworkspace.Failure(code, "inspect", j.OperationID, r.RepoID, r.Path)
 					j.Error = r.Error
 				}

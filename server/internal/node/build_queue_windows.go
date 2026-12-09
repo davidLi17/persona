@@ -40,7 +40,9 @@ func ensureBuildQueue(nodeDir string) (string, error) {
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256(append(append([]byte{}, buildQueueScript...),
 		[]byte(fmt.Sprintf("%s:%d:%d", exe, info.Size(), info.ModTime().UnixNano()))...)))[:16]
-	root := filepath.Join(nodeDir, "cache", "build-queue", key)
+	// Stable paths let existing Agents use the current shim after an upgrade,
+	// instead of pinning another full server binary for every release.
+	root := filepath.Join(nodeDir, "cache", "build-queue", "native")
 	bin := filepath.Join(root, "bin")
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		return "", err
@@ -52,26 +54,38 @@ func ensureBuildQueue(nodeDir string) (string, error) {
 		}
 	}
 	carrier, linkInfo := exe, info
-	if cached, err := os.Stat(filepath.Join(root, "personad.exe")); err == nil {
-		carrier, linkInfo = filepath.Join(root, "personad.exe"), cached
-	}
 	for _, name := range []string{"go", "npm", "npx", "pnpm"} {
 		path := filepath.Join(bin, name+".exe")
 		if current, err := os.Stat(path); err == nil && os.SameFile(linkInfo, current) {
 			continue
 		}
-		err := os.Link(carrier, path)
+		tmp, err := os.CreateTemp(bin, "."+name+"-*")
+		if err != nil {
+			return "", err
+		}
+		tmpPath := tmp.Name()
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		err = os.Link(carrier, tmpPath)
 		if errors.Is(err, windows.ERROR_NOT_SAME_DEVICE) {
-			carrier, err = cacheBuildQueueCarrier(exe, root)
+			carrier, err = cacheBuildQueueCarrier(exe, root, key)
 			if err == nil {
 				linkInfo, err = os.Stat(carrier)
 			}
 			if err == nil {
-				err = os.Link(carrier, path)
+				err = os.Link(carrier, tmpPath)
 			}
 		}
-		if err != nil && !errors.Is(err, os.ErrExist) {
+		if err != nil {
 			return "", fmt.Errorf("build queue shim %s: %w", name, err)
+		}
+		if err := os.Rename(tmpPath, path); err != nil {
+			_ = os.Remove(tmpPath)
+			// A running alias may delay replacement on Windows. It uses the
+			// same script protocol; a later Agent start retries the replacement.
+			if _, exists := os.Stat(path); exists != nil {
+				return "", err
+			}
 		}
 	}
 	return bin, nil
@@ -79,10 +93,13 @@ func ensureBuildQueue(nodeDir string) (string, error) {
 
 // Hard links cannot span volumes. Keep one copy in the cache in that case;
 // all four command names still share one allocation on the destination volume.
-func cacheBuildQueueCarrier(exe, root string) (string, error) {
+func cacheBuildQueueCarrier(exe, root, key string) (string, error) {
 	path := filepath.Join(root, "personad.exe")
-	if _, err := os.Stat(path); err == nil {
-		return path, nil
+	stamp := filepath.Join(root, "carrier-key")
+	if data, err := os.ReadFile(stamp); err == nil && string(data) == key {
+		if _, err := os.Stat(path); err == nil {
+			return path, nil
+		}
 	}
 	source, err := os.Open(exe)
 	if err != nil {
@@ -103,9 +120,10 @@ func cacheBuildQueueCarrier(exe, root string) (string, error) {
 		return "", closeErr
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		if _, exists := os.Stat(path); exists != nil {
-			return "", err
-		}
+		return "", err
+	}
+	if err := os.WriteFile(stamp, []byte(key), 0600); err != nil {
+		return "", err
 	}
 	return path, nil
 }

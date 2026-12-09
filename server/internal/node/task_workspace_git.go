@@ -582,6 +582,10 @@ func (e *workspaceExecutor) checkRegistration(ctx context.Context, r *taskworksp
 	return ""
 }
 func (e *workspaceExecutor) inspect(ctx context.Context, r *taskworkspace.Instance) string {
+	return e.inspectCheckout(ctx, r, false)
+}
+
+func (e *workspaceExecutor) inspectCheckout(ctx context.Context, r *taskworkspace.Instance, closedCleanup bool) string {
 	if code := e.ownershipProblem(e.journal.Plan.RootPath); code != "" {
 		return code
 	}
@@ -592,8 +596,14 @@ func (e *workspaceExecutor) inspect(ctx context.Context, r *taskworkspace.Instan
 		return code
 	}
 	branch, err := workspaceReadGit(ctx, r.Path, "symbolic-ref", "--quiet", "--short", "HEAD")
-	if err != nil || branch != r.TaskBranch {
+	if !closedCleanup && (err != nil || branch != r.TaskBranch) {
 		return "workspace_drift"
+	}
+	if closedCleanup && err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return "inspection_failed"
+		}
 	}
 	head, err := workspaceReadGit(ctx, r.Path, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
@@ -752,7 +762,7 @@ func (e *workspaceExecutor) cleanup(ctx context.Context, req taskworkspace.Reque
 			continue
 		}
 		if !r.Removed {
-			if code := e.inspect(ctx, r); code != "" {
+			if code := e.inspectCheckout(ctx, r, req.ClosedCleanup); code != "" {
 				return e.fail(code, "cleanup", r.RepoID, r.Path)
 			}
 			if r.Dirty && !req.Force {
@@ -788,6 +798,11 @@ func (e *workspaceExecutor) cleanup(ctx context.Context, req taskworkspace.Reque
 		}
 		if !r.Removed && r.State == "ready" {
 			args := []string{"worktree", "remove"}
+			if req.ClosedCleanup {
+				if code := e.preserveClosedWorkspaceHead(ctx, r); code != "" {
+					return e.fail(code, "cleanup", r.RepoID, r.Path)
+				}
+			}
 			if req.Force {
 				args = append(args, "--force")
 			}
@@ -858,6 +873,43 @@ func (e *workspaceExecutor) cleanup(ctx context.Context, req taskworkspace.Reque
 	j.Error = nil
 	j.Cleanup.Removed = true
 	return j.Record
+}
+
+// A changed branch is harmless when cleanup keeps every branch. A detached
+// commit needs a local reference first so removing its reflog cannot lose it.
+func (e *workspaceExecutor) preserveClosedWorkspaceHead(ctx context.Context, r *taskworkspace.Instance) string {
+	head, err := workspaceReadGit(ctx, r.Path, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil || head != r.CurrentHead || len(head) < 12 {
+		return "workspace_drift"
+	}
+	if _, err = workspaceReadGit(ctx, r.Path, "symbolic-ref", "--quiet", "HEAD"); err == nil {
+		return ""
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return "inspection_failed"
+	}
+	refs, err := workspaceReadGit(ctx, r.Path, "for-each-ref", "--format=%(refname)", "--contains="+head, "refs/heads/")
+	if err != nil {
+		return "inspection_failed"
+	}
+	if refs != "" {
+		return ""
+	}
+	branch := "persona/reclaimed/" + taskworkspace.Hash(e.journal.WorkspaceID)[:12] + "-" + head[:12]
+	tip, err := workspaceBranchTip(ctx, r.CommonDir, "refs/heads/"+branch)
+	if err != nil || tip != "" && tip != head {
+		return "branch_conflict"
+	}
+	if tip == "" {
+		if _, err := e.git(ctx, r.CommonDir, "branch", "--", branch, head); err != nil {
+			return "cleanup_failed"
+		}
+	}
+	if e.n != nil && e.n.logger != nil {
+		e.n.logger.Printf("task workspace: detached commit retained on %s", branch)
+	}
+	return ""
 }
 
 func canDeleteTaskBranch(r *taskworkspace.Instance) bool {
