@@ -152,8 +152,8 @@ func TestTaskReviewDismissalAnswerDelivery(t *testing.T) {
 					e.f.failSend = errors.New("send refused")
 				}
 				ok, err := dismissalAnswer(e.s, entry)
-				if failure != "" {
-					if ok || err == nil || failure != "delivery" && !errors.Is(err, errAcceptStore) {
+				if failure != "" && failure != "delivery" {
+					if ok || !errors.Is(err, errAcceptStore) {
 						t.Fatalf("failed answer: %v, %v", ok, err)
 					}
 					st.failKey(taskReviewDismissalsKey, nil)
@@ -173,6 +173,9 @@ func TestTaskReviewDismissalAnswerDelivery(t *testing.T) {
 				before.Undone = true
 				assertAnswerDismissal(t, e.s, st, "task", before)
 				sent := len(sentToAgent(e.f))
+				if a, _ := e.s.askCopy("task"); failure == "delivery" && (sent != 0 || a.Answer == nil || a.Answer.Delivery == decisionAnswerSent) {
+					t.Fatalf("refused delivery: %d sends, receipt %+v", sent, a.Answer)
+				}
 				if ok, err := dismissalAnswer(e.s, entry); ok || err != nil || len(sentToAgent(e.f)) != sent {
 					t.Fatalf("answer replay: %v, %v", ok, err)
 				}
