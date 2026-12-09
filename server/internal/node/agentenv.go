@@ -100,6 +100,10 @@ func agentUnsetNames() []string {
 // PowerShell receives native environment statements; POSIX shells retain assignments.
 func (n *Node) agentStartCommand(cmd string, q func(string) string, shells ...string) string {
 	if powerShellPane(shells...) && n.dir != "" {
+		for _, kv := range withBuildQueueEnv(nil, n.dir) {
+			name, value, _ := strings.Cut(kv, "=")
+			cmd = localEnvironment(name, value, cmd)
+		}
 		for _, name := range agentUnsetNames() {
 			cmd = localUnset(name, cmd)
 		}

@@ -18,6 +18,7 @@ import (
 func (n *Node) nativeModelRunCodexCommand(ctx context.Context, launcher string, args []string, dir string, input *os.File) (*exec.Cmd, bool, error) {
 	source := modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin)
 	env := append(withoutEnv(os.Environ(), envNames(source)), source...)
+	env = withBuildQueueEnv(env, n.dir)
 	if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
 		cmd := exec.CommandContext(ctx, n.bin, append([]string{"launch", launcher}, args...)...)
 		cmd.Dir, cmd.Stdin, cmd.Env = dir, input, env

@@ -323,6 +323,7 @@ func (s *Service) CleanupBackendWorkspace(ctx context.Context, id, op string, fo
 	req := r.Request()
 	req.Force = force
 	req.DeleteBranch = deleteBranch
+	req.CheckIdle = len(closedBefore) > 0
 	result, err := s.backendWorkspaceCall(ctx, "cleanup", req)
 	if err != nil {
 		result = *r

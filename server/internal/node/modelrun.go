@@ -270,6 +270,7 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 		cmd.Dir, cmd.Stdin = dir, input
 	}
 	cmd.Env = append(cmd.Environ(), modelSourceEnvironment(modelhttp.Source{Role: "background"}, n.bin)...)
+	cmd.Env = withBuildQueueEnv(cmd.Env, n.dir)
 	return cmd, nil
 }
 

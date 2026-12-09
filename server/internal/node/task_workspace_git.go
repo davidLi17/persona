@@ -409,6 +409,7 @@ func (e *workspaceExecutor) materialize(ctx context.Context, r *taskworkspace.In
 	if e.n != nil && r.Input.Local != nil {
 		if src := worktreeMainCheckout(ctx, r.CommonDir); src != "" {
 			e.n.copyLocalFiles(ctx, src, r.Path)
+			e.n.shareWorktreeNodeModules(ctx, src, r.Path)
 		}
 	}
 	r.State = "ready"
@@ -706,6 +707,13 @@ func (e *workspaceExecutor) cleanup(ctx context.Context, req taskworkspace.Reque
 		result.Error = taskworkspace.Failure("worktree_in_use", "cleanup", j.OperationID, "", j.Plan.RootPath)
 		return result
 	}
+	if req.CheckIdle {
+		if problem := e.inspectIdleWorkspace(ctx); problem != nil {
+			result := j.Record
+			result.Error = problem
+			return result
+		}
+	}
 	if !e.owned(j.Plan.RootPath) {
 		if _, err := os.Lstat(j.Plan.RootPath); !errors.Is(err, os.ErrNotExist) || j.Cleanup == nil && !e.hasNoResources(j.Plan.RootPath) {
 			return e.fail("identity_mismatch", "cleanup", "", j.Plan.RootPath)
@@ -782,6 +790,10 @@ func (e *workspaceExecutor) cleanup(ctx context.Context, req taskworkspace.Reque
 			args := []string{"worktree", "remove"}
 			if req.Force {
 				args = append(args, "--force")
+			}
+			// Detach directory links before Git walks ignored dependencies on Windows.
+			if err := detachWorktreeNodeModules(r.Path); err != nil {
+				return e.fail("cleanup_failed", "cleanup", r.RepoID, r.Path)
 			}
 			if _, err := e.git(ctx, r.CommonDir, append(args, "--", r.Path)...); err != nil {
 				return e.fail("cleanup_failed", "cleanup", r.RepoID, r.Path)

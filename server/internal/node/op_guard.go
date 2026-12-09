@@ -192,6 +192,7 @@ func prependPathList(pathVal, dir string) string {
 
 // withOpGuardEnv returns env with the 1Password CLI guard variables set and the shim directory prepended to PATH.
 func withOpGuardEnv(env []string, nodeDir string) []string {
+	env = withBuildQueueEnv(env, nodeDir)
 	if !opGuardActive(nodeDir) {
 		return env
 	}
