@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -85,6 +86,7 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 	if cfg.tasksKernelOn() || !legacy {
 		p.tasks = make([]taskReadProjection, len(list))
 	}
+	checklist := s.modules.Loaded(modapi.PersonalTodosModule)
 	b := &s.tbriefs
 	b.mu.Lock()
 	for i := range facts {
@@ -104,7 +106,8 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		f.Superseded = superseded[f.ID]
 		if p.tasks != nil {
 			row := &list[i]
-			p.tasks[i].listed = row.hasChildren || workspaceHasTaskWork(row.Todo, len(reposByTodo[row.ID]) > 0)
+			p.tasks[i].listed = row.hasChildren || workspaceHasTaskWork(row.Todo, len(reposByTodo[row.ID]) > 0) ||
+				!checklist && !row.isConcern() && !isAskTodo(row.ID)
 		}
 		if brief := b.briefs[b.links[f.ID].Brief]; brief != nil {
 			contract := brief.contract()
@@ -148,10 +151,11 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		for i := range p.tasks {
 			task := &p.tasks[i].summary
 			if wait := waits[task.ID.String()]; wait != nil {
-				task.Phase, task.Wait = assistantwire.CoreTaskPhaseWaiting, wait
+				task.Phase, task.Wait, task.Idle = assistantwire.CoreTaskPhaseWaiting, wait, nil
 			}
 		}
 	}
+	s.taskBlockedBy(ctx, list, p.tasks)
 	if v2 && legacy {
 		for i := range p.views {
 			if p.views[i].Phase == assistantwire.TodoPhaseDone {
@@ -561,9 +565,9 @@ func parkedBlockerTodoID(t Todo) wireids.TodoID {
 }
 
 // Resolve the labels once per read, including targets outside the current page or view recheck.
-func (s *Service) resolveBlockerTodos(ctx context.Context, targets map[wireids.TodoID]projection.BlockerTodo) {
+func (s *Service) resolveBlockerTodos(ctx context.Context, targets map[wireids.TodoID]projection.BlockerTodo) map[wireids.TodoID]projection.BlockerTodo {
 	if len(targets) == 0 {
-		return
+		return targets
 	}
 	fallback := i18n.T(s.lang(ctx), "assistant-tasks.linked_task")
 	s.todos.mu.RLock()
@@ -593,7 +597,7 @@ func (s *Service) resolveBlockerTodos(ctx context.Context, targets map[wireids.T
 			}
 		}
 		if len(ids) == 0 {
-			return
+			return targets
 		}
 		verdicts := s.todoVerdicts(ctx, ids, nil, nil)
 		for id := range targets {
@@ -602,6 +606,7 @@ func (s *Service) resolveBlockerTodos(ctx context.Context, targets map[wireids.T
 			}
 		}
 	}
+	return targets
 }
 
 // populateTodoRepoGates computes and attaches the weakest-link Target Repo delivery gate summary
@@ -964,11 +969,14 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 	linked := hasParkInteractionLink(t.Supervision)
 	f := projection.Facts{ID: t.ID, Title: t.Title, DoneAt: t.DoneAt, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		Origin: t.Origin, PlanID: t.PlanID, StartError: t.StartError, DoneBy: t.DoneBy, ReopenedAt: t.ReopenedAt,
-		CancelledAt: t.CancelledAt, CancelledReason: t.CancelledReason, Quiet: t.Quiet, PRURL: t.PRURL,
+		CancelledAt: t.CancelledAt, CancelledReason: t.CancelledReason, Quiet: t.Quiet, PRURL: t.PRURL, WaitingKind: t.WaitingKind,
 		Phase: t.Phase, WaitState: t.WaitState, RuntimeAt: t.runtimeAt, ObservedWait: t.runtimeObservedWait,
 		DueAt: t.DueAt, DueDate: t.DueDate, Priority: t.Priority, Project: t.Project, Kind: t.Kind, SeenAt: t.SeenAt,
-		PartOf: t.PartOf, After: slices.Clone(t.After), ExternalRun: cloneExternalRun(t.ExternalRun), Loc: loc}
+		PartOf: t.PartOf, After: slices.Clone(t.After), ExternalRun: cloneExternalRun(t.ExternalRun), Loc: loc, WaitingOn: t.WaitingOn}
 	f.RepoGate = repoGateProjection(t.RepoGate)
+	if o := t.Orphaned; o != nil {
+		f.OrphanReason, f.OrphanSince = o.Reason, o.Since
+	}
 	if t.StartWaiting {
 		f.StartWait = t.startWait
 	} else if t.startWait != nil {

@@ -20,6 +20,7 @@ func TestCoreTaskToolLoading(t *testing.T) {
 	ft.f.hello.Assistant.MachineID = "mac"
 	s := ft.s
 	setSettings(t, s, func(v *Settings) {
+		v.TasksKernel.state = tasksKernelDisabled
 		v.Main = "main0001"
 		v.Leaders = []string{"lead0001"}
 	})

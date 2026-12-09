@@ -176,7 +176,7 @@ type Settings struct {
 	ConversationTagFilters []string `json:"conversation_tag_filters"`
 	// WorkGuide enables the on-demand work guide and tools. Nil defaults to on.
 	WorkGuide *bool `json:"work_guide,omitempty"`
-	// TasksKernel opts this assistant into the Task Kernel experiment (#19908). The default is off.
+	// TasksKernel enables Core Tasks by default. A saved explicit opt-out is respected.
 	TasksKernel tasksKernelSetting `json:"tasks_kernel,omitzero"`
 	// TodosV2 enables the unified New To-dos & Tasks experience (#14538, #14584). An unset preference defaults to on.
 	// An explicit false opts out.
@@ -564,7 +564,7 @@ func (s *Service) memoryExtensionStandingBytes(ctx context.Context) int {
 func (v Settings) workGuideOn() bool { return v.WorkGuide == nil || *v.WorkGuide }
 func (v Settings) todosV2On() bool   { return v.TodosV2 == nil || *v.TodosV2 }
 func (v Settings) tasksKernelOn() bool {
-	return v.TasksKernel.state == tasksKernelEnabled
+	return v.TasksKernel.state != tasksKernelDisabled
 }
 func (v Settings) restartAutoResumeOn() bool {
 	return v.RestartAutoResume != nil && *v.RestartAutoResume

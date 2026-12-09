@@ -18,6 +18,15 @@ import (
 type service struct {
 	port modapi.PersonalTodoPort
 	logf func(string, ...any)
+	// now is the clock the list's due buckets read; nil is the machine's.
+	now func() time.Time
+}
+
+func (s service) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 type createItemRequest struct {
@@ -32,6 +41,8 @@ type itemResponse struct {
 
 type listResponse struct {
 	Items []modapi.PersonalTodo `json:"items"`
+	// Due is the active items by when they are due (dueGroups), on the list route; the assistant's tool reads no due.
+	Due *dueBoard `json:"due,omitempty"`
 }
 
 func (s service) ownerRoute(next http.HandlerFunc) http.HandlerFunc {
@@ -54,6 +65,8 @@ func (s service) list(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	due := dueGroups(result.Items, s.clock(), s.port.Location(r.Context()))
+	result.Due = &due
 	writeJSON(w, http.StatusOK, result)
 }
 

@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -33,6 +34,7 @@ func createLegacyTask(t *testing.T, e *todoEnv, title string) Todo {
 
 func TestCoreTaskReadsShareTheTodoLedger(t *testing.T) {
 	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
+		setSettings(t, e.s, func(v *Settings) { v.TasksKernel.state = tasksKernelDisabled })
 		clock := newFakeClock()
 		e.s.tpush.mu.Lock()
 		e.s.tpush.after = clock.After
@@ -191,6 +193,13 @@ func TestCoreTaskReadsFilterBeforePagination(t *testing.T) {
 			{"needs_you", []string{quiet.ID, deferred.ID}},
 			{"closed", []string{recent.ID, finished.ID}},
 		} {
+			// The Windows clock can give adjacent fixture writes the same timestamp.
+			// The API then orders these rows by ID.
+			slices.SortFunc(tc.ids, func(a, b string) int {
+				first, _ := e.s.todoNow(a)
+				second, _ := e.s.todoNow(b)
+				return cmp.Or(second.UpdatedAt.Compare(first.UpdatedAt), strings.Compare(a, b))
+			})
 			path := listPath + "&filter=" + tc.filter
 			var cursor assistantwire.TaskPageCursor
 			for i, id := range tc.ids {
@@ -330,7 +339,7 @@ func TestCoreTaskReadPhasesAndLegacyRollups(t *testing.T) {
 					t.Errorf("%s list phase = %q, wait = %+v, want %q with no wait", row.Title, row.Phase, row.Wait, want)
 				}
 				detail := decodeTaskReply[taskDetails](t, e.must(http.MethodGet, "/api/v1/tasks/"+row.ID.String(), ""))
-				if detail.Task.TaskSummary != row {
+				if !bytes.Equal(mustJSON(detail.Task.TaskSummary), mustJSON(row)) {
 					t.Errorf("%s detail summary = %+v, list summary = %+v", row.Title, detail.Task.TaskSummary, row)
 				}
 			}

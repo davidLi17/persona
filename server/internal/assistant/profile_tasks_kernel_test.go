@@ -39,18 +39,18 @@ func TestTasksKernelSettingsLifecycle(t *testing.T) {
 		return state.SettingsRevision
 	}
 
-	defaultRevision := check(service, http.MethodGet, "", false, true)
-	if got := check(service, http.MethodPut, `{"tasks_kernel":true}`, true, true); got != defaultRevision {
-		t.Fatalf("enabling tasks_kernel changed the to-do settings revision to %q, want %q", got, defaultRevision)
+	defaultRevision := check(service, http.MethodGet, "", true, true)
+	if got := check(service, http.MethodPut, `{"tasks_kernel":false}`, false, true); got != defaultRevision {
+		t.Fatalf("disabling tasks_kernel changed the to-do settings revision to %q, want %q", got, defaultRevision)
 	}
 	if !slices.Contains(hub.events, string(assistantwire.SettingsChangedEventType)) {
-		t.Fatal("enabling tasks_kernel did not broadcast a settings change")
+		t.Fatal("disabling tasks_kernel did not broadcast a settings change")
 	}
 
 	reloaded := newServiceOn(t, hub, store)
 	reloaded.id = service.id
-	check(reloaded, http.MethodGet, "", true, true)
-	check(reloaded, http.MethodPut, `{"tasks_kernel":null}`, true, true)
+	check(reloaded, http.MethodGet, "", false, true)
+	check(reloaded, http.MethodPut, `{"tasks_kernel":true}`, true, true)
 	todosOptOutRevision := check(reloaded, http.MethodPut, `{"todos_v2":false}`, true, false)
 	if got := check(reloaded, http.MethodPut, `{"tasks_kernel":false}`, false, false); got != todosOptOutRevision {
 		t.Fatalf("disabling tasks_kernel changed the to-do settings revision to %q, want %q", got, todosOptOutRevision)

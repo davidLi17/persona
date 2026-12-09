@@ -33,14 +33,18 @@ type Facts struct {
 	CanonicalWaitTodo *BlockerTodo                    `json:"-"`
 	StartWait         *assistantwire.TodoWait         `json:"-"`
 	StartQueuedAt     time.Time                       `json:"-"`
-	ID                string                          `json:"id"`
-	Title             string                          `json:"title"`
-	DoneAt            *time.Time                      `json:"done_at"`
-	CreatedAt         time.Time                       `json:"created_at"`
-	UpdatedAt         time.Time                       `json:"updated_at"`
-	Origin            string                          `json:"origin,omitempty"`
-	PlanID            string                          `json:"plan_id,omitempty"`
-	StartError        string                          `json:"start_error,omitempty"`
+	// OrphanReason and OrphanSince: nobody is working on the open to-do, as the manager's orphan watch found (error,
+	// offline, closed or queued), and since when from stored facts; zero when none says (#24266).
+	OrphanReason string     `json:"-"`
+	OrphanSince  time.Time  `json:"-"`
+	ID           string     `json:"id"`
+	Title        string     `json:"title"`
+	DoneAt       *time.Time `json:"done_at"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	Origin       string     `json:"origin,omitempty"`
+	PlanID       string     `json:"plan_id,omitempty"`
+	StartError   string     `json:"start_error,omitempty"`
 	// DoneBy as the list sends it: auto, review (also for a cancellation: the ledger's cancelled state tells them
 	// apart), reported, or "" when the owner closed it.
 	DoneBy          string       `json:"done_by,omitempty"`
@@ -62,6 +66,11 @@ type Facts struct {
 	SeenAt          *time.Time   `json:"seen_at,omitempty"`
 	PartOf          string       `json:"part_of,omitempty"`
 	After           []string     `json:"after,omitempty"`
+	// WaitingKind and WaitingOn are the wait the owner or the assistant recorded on the to-do itself (todo_create,
+	// todo_update, task_create, task_update, PATCH /api/v1/todos/{id}). An external one places an open to-do that
+	// nothing else holds in Waiting (ledgerWait), so the pages say what the assistant saved.
+	WaitingKind string `json:"waiting_kind,omitempty"`
+	WaitingOn   string `json:"waiting_on,omitempty"`
 	// ExternalRun is the generic workflow run bound to the to-do (#16160); nil unless one is linked.
 	ExternalRun *assistantwire.TodoExternalRun `json:"external_run,omitempty"`
 	// Ask is the to-do's own open ask, DecisionReview its decision round and whether the owner chose Don't handle on it.
