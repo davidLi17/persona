@@ -144,6 +144,25 @@ func (n *Node) stopAssistantProcessAndForgetTasks(id string) {
 	n.rememberTasks(id, nil)
 }
 
+// waitRunnerRetiredForRestart waits for a stopped runner to release its conversation's launch slot before a retry.
+// Direct children have no per-conversation slot. The stop path has its own forced-exit fallback.
+func waitRunnerRetiredForRestart(p *assistantProc) {
+	if p == nil || p.runner == nil {
+		return
+	}
+	done := p.exitDone
+	if done == nil {
+		done = p.exited
+	}
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+	}
+}
+
 // takeAssistant removes id's process from this Node's and returns it (nil for none).
 func (n *Node) takeAssistant(id string) *assistantProc {
 	n.mu.Lock()
