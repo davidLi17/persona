@@ -273,7 +273,7 @@ func (e *Engine) TagItems(ctx context.Context, max int) (more bool, err error) {
 		}
 		var out itemTags
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-		err := e.modelFor("kb.items").JSONMax(cctx, prompts.RenderKBItems(owner), prompts.RenderKBItemsInput(in), 6000, &out)
+		err := jsonMaxNoThinking(cctx, e.modelFor("kb.items"), prompts.RenderKBItems(owner), prompts.RenderKBItemsInput(in), 6000, &out)
 		cancel()
 		if err != nil {
 			if deferred(ctx, err) {
@@ -460,13 +460,16 @@ func (e *Engine) SearchKindFiltered(query, kind string, messages bool, limit int
 	}
 	var files []ranked
 	for _, d := range o.files {
-		if !strings.HasPrefix(d.rel, kind+"/") {
+		if !strings.HasPrefix(d.rel, kind+"/") || !kbSearchAllowed(d.rel) {
 			continue
 		}
-		r := 2 * len(list) // a file of no listed entry (a doc without a title yet): last
+		r := 2 * len(list) // a file of no listed entry: last
 		if _, id, ok := entryOf(d.rel); ok {
 			if i, ok := rank[id]; ok {
 				r = i
+			} else if kind == KindDoc && e.isUntitledDocStub(d.rel) {
+				// Untitled docs/<id>.json stubs are hidden from List and Find; exclude them from docs search too.
+				continue
 			}
 		}
 		files = append(files, ranked{d, r})

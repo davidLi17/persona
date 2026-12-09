@@ -20,6 +20,19 @@ type Model interface {
 	JSONMax(ctx context.Context, system, user string, maxTokens int, out any) error
 }
 
+// noThinkingModel is optionally implemented by models that can disable extended thinking for structured writes.
+type noThinkingModel interface {
+	JSONMaxNoThinking(ctx context.Context, system, user string, maxTokens int, out any) error
+}
+
+// jsonMaxNoThinking calls m.JSONMaxNoThinking when available, falling back to m.JSONMax for test fakes.
+func jsonMaxNoThinking(ctx context.Context, m Model, system, user string, maxTokens int, out any) error {
+	if nt, ok := m.(noThinkingModel); ok {
+		return nt.JSONMaxNoThinking(ctx, system, user, maxTokens, out)
+	}
+	return m.JSONMax(ctx, system, user, maxTokens, out)
+}
+
 // NewModel is a Model that calls the provider cfg names: the client the engine's models are, for a caller that has
 // only a config (a live check of the recordings' writers, which are outside this package and the core's client).
 func NewModel(cfg aiwire.Config) Model { return ai.New(cfg) }
@@ -195,7 +208,7 @@ func (e *Engine) Compress(ctx context.Context, c *Chat) error {
 	var d chatDigest
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	if err := e.modelFor("kb.compress").JSONMax(cctx, prompts.RenderKBCompress(owner), in, 4000, &d); err != nil {
+	if err := jsonMaxNoThinking(cctx, e.modelFor("kb.compress"), prompts.RenderKBCompress(owner), in, 4000, &d); err != nil {
 		return e.compressFailed(ctx, c, err)
 	}
 	fresh, ok := e.Store.Chat(c.ID)

@@ -82,14 +82,15 @@ type Service struct {
 	speakerTurnsImport bool
 	inSpace            map[string]bool
 
-	trans        transcribers
-	meetingModel kb.Model
-	kbDir        string
-	kbOff        bool
-	eng          *kb.Engine
-	ctx          context.Context
-	stop         context.CancelFunc
-	logs         []string
+	trans             transcribers
+	meetingModel      kb.Model
+	kbDir             string
+	kbOff             bool
+	eng               *kb.Engine
+	ctx               context.Context
+	stop              context.CancelFunc
+	channelsPushedCnt int
+	logs              []string
 }
 
 var errKBOff = errors.New("the knowledge base is off")
@@ -365,9 +366,13 @@ func (s *Service) NoteCard(_ context.Context, source string, _ assistantwire.Not
 	s.cards = append(s.cards, source)
 	s.mu.Unlock()
 }
-func (s *Service) Answered(error) bool                                 { return false }
-func (s *Service) PushRefused(error) bool                              { return false }
-func (s *Service) ChannelsPushed(machine, session, title, body string) {}
+func (s *Service) Answered(error) bool    { return false }
+func (s *Service) PushRefused(error) bool { return false }
+func (s *Service) ChannelsPushed(machine, session, title, body string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.channelsPushedCnt++
+}
 func (s *Service) FeishuPushKeyed(context.Context, string, string, string, string, string) error {
 	return nil
 }
