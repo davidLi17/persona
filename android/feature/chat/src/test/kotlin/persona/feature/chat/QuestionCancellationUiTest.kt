@@ -60,7 +60,7 @@ class QuestionCancellationUiTest {
             }
         }
         rule.onNodeWithText(blocked).assertExists()
-        rule.onNodeWithText("1. JSON").assertIsNotEnabled()
+        rule.onNodeWithText("JSON").assertIsNotEnabled()
 
         answerQuestions = true
         val output = File("build/codex-desktop-question-shots").also { it.mkdirs() }
@@ -69,14 +69,14 @@ class QuestionCancellationUiTest {
             dark = darkTheme
             rule.waitForIdle()
             rule.onNodeWithText(blocked).assertDoesNotExist()
-            rule.onNodeWithText("1. JSON").assertIsEnabled()
+            rule.onNodeWithText("JSON").assertIsEnabled()
             val bitmap = rule.onNodeWithTag("codex-question").captureToImage().asAndroidBitmap()
             File(output, "${nextStyle.name.lowercase()}-${if (darkTheme) "dark" else "light"}.png").outputStream().use {
                 assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
             }
         }
 
-        rule.onNodeWithText("1. JSON").performClick()
+        rule.onNodeWithText("JSON").performClick()
         assertEquals(listOf(Resolution(answers = mapOf("Choose a format" to "JSON"))), sent)
     }
 
@@ -97,7 +97,7 @@ class QuestionCancellationUiTest {
         requests = listOf(question.copy(id = "work_new", toolName = "persona_triage"))
         rule.onAllNodesWithText("Choose a format").onFirst().assertIsDisplayed()
         rule.onNodeWithContentDescription(close).assertIsEnabled()
-        rule.onNodeWithText("1. JSON").performClick()
+        rule.onNodeWithText("JSON").performClick()
         assertEquals("work_new" to Resolution(answers = mapOf("Choose a format" to "JSON")), sent.last())
         assertEquals(2, sent.size)
     }
@@ -121,9 +121,9 @@ class QuestionCancellationUiTest {
         requests = listOf(second, third)
         rule.onAllNodesWithText("First card?").assertCountEquals(0)
         rule.onAllNodesWithText("Second card?").onFirst().assertIsDisplayed()
-        rule.onNode(hasText("1. JSON") and hasAnyAncestor(hasTestTag("pending-card-second"))).performClick()
+        rule.onNode(hasText("JSON") and hasAnyAncestor(hasTestTag("pending-card-second"))).performClick()
         assertEquals(listOf("second"), sent)
-        rule.onNode(hasText("1. JSON") and hasAnyAncestor(hasTestTag("pending-card-third"))).performClick()
+        rule.onNode(hasText("JSON") and hasAnyAncestor(hasTestTag("pending-card-third"))).performClick()
         assertEquals(listOf("second", "third"), sent)
     }
 
@@ -134,11 +134,11 @@ class QuestionCancellationUiTest {
                 InteractionPanel(listOf(triageQuestion), null, 600.dp, null, emptySet(), { _, resolution -> sent += resolution }, null, {})
             }
         }
-        rule.onNodeWithContentDescription("Collapse").performClick()
+        rule.onNodeWithContentDescription("Collapse").assertDoesNotExist()
         assertTrue(sent.isEmpty())
         rule.onNodeWithContentDescription(close).assertIsEnabled()
-        rule.onNodeWithContentDescription("Expand").performClick()
-        rule.onNodeWithText("2. 先不管，稍后再验收").performClick()
+        rule.onNodeWithContentDescription("Expand").assertDoesNotExist()
+        rule.onNodeWithText("先不管，稍后再验收").performClick()
         assertEquals(listOf(Resolution(answers = mapOf("手机准备好验收了吗？" to "先不管，稍后再验收"))), sent)
     }
 
@@ -203,17 +203,17 @@ class QuestionCancellationUiTest {
         rule.onNodeWithContentDescription(close).assertIsNotEnabled()
     }
 
-    @Test fun collapseDoesNotAnswerAndNormalOptionStillAnswers() {
+    @Test fun compactQuestionHasNoCollapseAndNormalOptionStillAnswers() {
         val sent = mutableListOf<Resolution>()
         rule.setContent {
             PersonaTheme(reduceMotion = true) {
                 InteractionPanel(listOf(question), null, 600.dp, null, emptySet(), { _, resolution -> sent += resolution }, null, {})
             }
         }
-        rule.onNodeWithContentDescription("Collapse").performClick()
+        rule.onNodeWithContentDescription("Collapse").assertDoesNotExist()
         assertTrue(sent.isEmpty())
-        rule.onNodeWithContentDescription("Expand").performClick()
-        rule.onNodeWithText("1. JSON").performClick()
+        rule.onNodeWithContentDescription("Expand").assertDoesNotExist()
+        rule.onNodeWithText("JSON").performClick()
         assertEquals(listOf(Resolution(answers = mapOf("Choose a format" to "JSON"))), sent)
     }
 
