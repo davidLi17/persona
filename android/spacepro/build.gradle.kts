@@ -83,7 +83,6 @@ android {
 dependencies {
     implementation(project(":core:contracts"))
     implementation(project(":core:domain"))
-    implementation(project(":core:designsystem"))
     implementation(project(":core:hub"))
     implementation(project(":core:demo"))
     implementation(project(":core:terminal"))

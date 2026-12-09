@@ -3,6 +3,18 @@ package persona.spacepro.ui
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import persona.core.contracts.QuestionOption
+import persona.core.domain.answer.Delegated
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.runtime.DisposableEffect
@@ -62,7 +74,6 @@ import persona.core.contracts.AgentState
 import persona.core.contracts.Interaction
 import persona.core.contracts.SessionKey
 import persona.core.domain.answer.AnswerAction
-import persona.core.designsystem.CompactQuestionFields
 import persona.core.domain.answer.AnswerBuilder
 import persona.core.domain.answer.QuestionAnswers
 import persona.core.domain.answer.AnswerDraft
@@ -710,14 +721,68 @@ private fun SpatialQuestionForm(interaction: Interaction, onResolve: (AnswerActi
     var draft by remember(interaction.id, interaction.questions) { mutableStateOf(AnswerDraft()) }
     val questions = interaction.questions.orEmpty()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        CompactQuestionFields(
-            questions, draft, { draft = it }, { onResolve(AnswerAction.Submit, it) },
-            inputHint = stringResource(R.string.spacepro_question_other),
-            enabled = !interaction.answerLocked,
-            bodyStyle = spatialBodyStyle(), detailStyle = spatialMetaStyle(),
-            ink = PicoTheme.colorScheme.labelPrimary, muted = PicoTheme.colorScheme.labelSecondary,
-            accent = PicoTheme.colorScheme.fillPrimary, line = PicoTheme.colorScheme.labelTertiary.copy(alpha = 0.3f),
-        )
+        val recommendation = interaction.delegate?.recommend?.trim().orEmpty()
+        val parts = if (questions.size > 1) recommendation.split("；") else listOf(recommendation)
+        var detail by remember(interaction.id) { mutableStateOf<QuestionOption?>(null) }
+        questions.forEachIndexed { qi, question ->
+            val recommendations = if (parts.size == questions.size) Delegated.labels(parts[qi], question).orEmpty() else emptyList()
+            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(question.question, style = spatialBodyStyle(), color = PicoTheme.colorScheme.labelPrimary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    question.options.forEachIndexed { oi, option ->
+                        val shown = AnswerBuilder.display(option.label)
+                        val selected = option.label in draft.picks[question.question].orEmpty()
+                        val recommended = shown.recommended || option.label in recommendations
+                        val outline = if (recommended) PicoTheme.colorScheme.fillPrimary else PicoTheme.colorScheme.labelTertiary
+                        Column(
+                            Modifier.widthIn(max = 180.dp).clip(RoundedCornerShape(8.dp))
+                                .background(PicoTheme.colorScheme.labelPrimary.copy(alpha = if (selected) 0.08f else 0f))
+                                .border(if (selected) 2.dp else 1.dp, outline, RoundedCornerShape(8.dp))
+                                .semantics { this.selected = selected }
+                                .combinedClickable(enabled = !interaction.answerLocked,
+                                    role = if (question.multiSelect) Role.Checkbox else Role.RadioButton,
+                                    onLongClick = { detail = option },
+                                    onClick = {
+                                        val next = QuestionAnswers.pick(questions, draft, qi, oi)
+                                        draft = next
+                                        if (QuestionAnswers.submitOnPick(questions, next)) onResolve(AnswerAction.Submit, next)
+                                    })
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                        ) {
+                            Text(shown.text, style = spatialBodyStyle(),
+                                color = if (recommended) PicoTheme.colorScheme.fillPrimary else PicoTheme.colorScheme.labelPrimary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            option.description?.takeIf(String::isNotBlank)?.let {
+                                Text(it, style = spatialMetaStyle(), color = PicoTheme.colorScheme.labelSecondary,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                val value = draft.other[question.question].orEmpty()
+                val hint = stringResource(R.string.spacepro_question_other)
+                BasicTextField(
+                    value = value,
+                    onValueChange = { draft = draft.copy(page = 0, other = draft.other + (question.question to it)) },
+                    enabled = !interaction.answerLocked, minLines = 1, maxLines = 6,
+                    textStyle = spatialBodyStyle().copy(color = PicoTheme.colorScheme.labelPrimary),
+                    cursorBrush = SolidColor(PicoTheme.colorScheme.fillPrimary),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, PicoTheme.colorScheme.labelTertiary.copy(alpha = 0.3f),
+                        RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
+                    decorationBox = { field -> Box {
+                        if (value.isEmpty()) Text(hint, style = spatialBodyStyle(), color = PicoTheme.colorScheme.labelSecondary)
+                        field()
+                    } },
+                )
+            }
+        }
+        detail?.let { option ->
+            Text(AnswerBuilder.display(option.label).text, style = spatialBodyStyle())
+            Text(option.description.orEmpty(), style = spatialMetaStyle())
+            Button(onClick = { detail = null }, size = ButtonDefaults.Regular) {
+                Text(stringResource(R.string.spacepro_close), style = spatialMetaStyle())
+            }
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Button(
                 onClick = { onResolve(AnswerAction.Submit, draft.copy(page = 0)) },
