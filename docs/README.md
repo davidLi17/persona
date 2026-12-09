@@ -72,3 +72,8 @@ Issue and PR numbers in lines written up to 2026-11-07 (check `git blame`) refer
 - Run `python3 scripts/test/test_doc_paths.py`, `python3 scripts/test/test_doc_go_paths.py`, and
   `python3 scripts/test/test_readme_languages.py` after changing document or asset paths, and
   `python3 scripts/test/test_doc_sections.py` after renaming a heading: names quoted after a doc path must still match one.
+
+## Self-deployment
+
+- [Self-deployment principles](self-deploy/SELF-DEPLOY.md)
+- [Selected upstream fixes](self-deploy/absorb-checklist.md)

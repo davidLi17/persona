@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"github.com/nwverse/persona/server/internal/assistant/todohandoff"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"testing"
@@ -217,7 +218,7 @@ func TestExtractTodoHandoffTranscriptAttributesMessageSourceToPersona(t *testing
 		{Role: "user", Kind: proto.KindText, From: "reviewer", Text: "Peer review comment"},
 	}
 
-	_, _, _, turns := extractTodoHandoffTranscript(items)
+	_, _, _, turns := todohandoff.ExtractTranscript(items)
 	wantSpeakers := []string{"user", "persona", "persona", "persona", "user", "agent:reviewer"}
 	if len(turns) != len(wantSpeakers) {
 		t.Fatalf("got %d turns, want %d: %+v", len(turns), len(wantSpeakers), turns)

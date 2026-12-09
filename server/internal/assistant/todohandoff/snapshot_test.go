@@ -251,6 +251,21 @@ func TestExtractTranscriptStripsNestedPriorHandoffBlocks(t *testing.T) {
 	}
 }
 
+func TestExtractTranscriptKeepsAutomaticMessageProvenance(t *testing.T) {
+	items := []proto.Item{
+		{Role: "user", Kind: proto.KindText, Text: "Original owner request"},
+		{Role: "user", Kind: proto.KindText, Text: "Automatic supervisor update", Source: &proto.MessageSource{Kind: proto.SourceSupervision}},
+	}
+	_, _, _, turns := ExtractTranscript(items)
+	if len(turns) != 2 || turns[0].Speaker != "user" || turns[1].Speaker != "persona" {
+		t.Fatalf("handoff lost the distinction between owner and automatic input: %+v", turns)
+	}
+	initial, _, _, _ := ResolveInitialPrompt("", "todo_1", "box", "session", turns[1:], false)
+	if strings.Contains(initial, "Automatic supervisor update") {
+		t.Fatalf("automatic input became the owner's initial request: %q", initial)
+	}
+}
+
 func TestRenderSnapshotOrdinaryLongTurnAndExtremeOverflow(t *testing.T) {
 	t.Run("ordinary_long_turn_marks_truncation_explicitly", func(t *testing.T) {
 		data := baseHandoffData()

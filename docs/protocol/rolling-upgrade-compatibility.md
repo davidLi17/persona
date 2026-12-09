@@ -774,4 +774,3 @@ delivery went (`todo.answer_delivery`, offered by the hub's hello as `todo_answe
 | Older hub, new manager | The hub reads a `200` `pending` as delivered, as with #24952's manager; its hello has no `todo_answer_delivery`, so the manager tells it nothing. |
 | New hub, new manager | Pending is `unknown`, then `delivered` or `failed` once settled; a refusal is `failed`, the answer kept. A settlement the hub missed while the manager was away is told again when it connects (answers settled in the last day). |
 | Older app | It reads `todo_send_state` as before; `unknown` then a later final state for the same op id. |
-

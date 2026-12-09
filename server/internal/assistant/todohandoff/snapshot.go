@@ -74,7 +74,7 @@ func ResolveInitialPrompt(todoNotes, todoID, sourceMachine, sourceSession string
 	notes := CleanText(stripPriorTodoHandoff(transcript.StripInjected(todoNotes)))
 	notesHint := todoNotesSourceHint(todoID)
 	transcriptHint := TranscriptSourceHint(sourceMachine, sourceSession)
-	hasOpening := !transcriptTruncated && len(turns) > 0 && turns[0].Speaker != "assistant"
+	hasOpening := !transcriptTruncated && len(turns) > 0 && turns[0].Speaker == "user"
 
 	switch {
 	case notes == "" && hasOpening:
