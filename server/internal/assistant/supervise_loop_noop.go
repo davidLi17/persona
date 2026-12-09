@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"slices"
 	"strings"
 	"time"
@@ -43,7 +44,7 @@ func nativeLoopStart(items []proto.Item) proto.Item {
 			sawEnd = true
 		case it.NativeLoopID != "":
 			return it
-		case it.Wake, it.Kind == proto.KindText && it.Role == "user":
+		case it.Wake, it.Kind == proto.KindText && it.Role == "user" && prompts.ItemSource(it) == nil:
 			return proto.Item{} // a different wake or input superseded the scheduled check
 		}
 	}

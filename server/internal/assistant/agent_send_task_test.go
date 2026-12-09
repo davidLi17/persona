@@ -31,8 +31,8 @@ func TestAgentSendTaskMakesATask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sent := sentToAgent(f); len(sent) != 1 || sent[0] != "把周报数据拉一下" {
-		t.Fatalf("sent %q", sent)
+	if sent, src := sentToAgent(f), sentSources(f); len(sent) != 1 || sent[0] != "把周报数据拉一下" || src[0] != "conversation conv1" {
+		t.Fatalf("sent %q from %v", sent, src) // Persona's own send carries its source (#26538)
 	}
 	todo := onlyTodo(s)
 	if !strings.Contains(res, todo.ID) || todo.Title != "拉周报数据" || todo.Origin != "conv1" || todo.Notes != "把周报数据拉一下" ||
@@ -42,8 +42,15 @@ func TestAgentSendTaskMakesATask(t *testing.T) {
 	if v := todo.Supervision; v == nil || v.Supervisor != "conv1" || len(v.DoneWhen) != 1 || v.DoneWhen[0] != "表格链接贴回来" || v.ExpectMinutes != 40 {
 		t.Fatalf("supervision: %+v", todo.Supervision)
 	}
-	if got := feedKinds(s, "conv1"); got != "task,routed" {
+	if got := feedKinds(s, "conv1"); got != "task,routed" && got != "routed,task" {
 		t.Fatalf("feed: %s", got)
+	}
+	// The presented feed sorts timestamp ties by random ID. Check the actual append order for causality.
+	s.tasks.mu.Lock()
+	appended := slices.Clone(s.tasks.feed["conv1"])
+	s.tasks.mu.Unlock()
+	if len(appended) != 2 || appended[0].Kind != "task" || appended[1].Kind != "routed" {
+		t.Fatalf("feed append order: %+v", appended)
 	}
 	// the agent was running before the task: its card says so (#5096, the clients' Already active)
 	if got := taskCardWake(s, "conv1", todo.ID); got != wakeActive {
@@ -648,7 +655,7 @@ func TestAgentSendExitToAnotherConversationsAgentIsRefused(t *testing.T) {
 				res != "Sent to peer0001 on box." {
 				t.Fatalf("/exit from the supervisor: %q %v", res, err)
 			}
-			if sent := sentToAgent(f); !slices.Equal(sent, []string{"/exit", "/exit", "/exit", "/exit", "/exit"}) {
+			if sent := sentToAgent(f); !slices.Equal(sent, []string{"/exit", "/exit", "/exit", "/exit", "/exit"}) || sentSources(f)[0] != "" {
 				t.Fatalf("sent %q", sent)
 			}
 			// With an attachment the text is no command (the node closes nothing): it goes as any reply does.

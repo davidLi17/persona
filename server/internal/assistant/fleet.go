@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
+	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -166,8 +167,8 @@ type fleetBook struct {
 	// (reconcilePhoneAsks, #21671).
 	preparedEnded map[string]time.Time
 
-	// reanswered: the "Change answer" messages sent to agents, by interaction and answers (fleet_delegate.go): each goes once.
-	reanswered map[string]bool
+	// reanswered: "Change answer" deliveries reserved or sent, by interaction and answers (fleet_delegate.go): each goes once.
+	reanswered reanswerReservations
 
 	undelivered heldActs // answers the manager's own Action did not take yet
 
@@ -182,6 +183,7 @@ type fleetBook struct {
 	follows  map[[2]string]bool // the conversations the channels follow (fleet_follow.go)
 	// unsettled: follows the devices did not take (fleet_follow.go): the next follow asks them again
 	unsettled map[[2]string]bool
+	mcpOps    mcpdedup.Deduper
 }
 
 // fleetReport is what the session lists are decorated with from the assistant's snapshot.

@@ -747,3 +747,19 @@ python3 -I scripts/test/test_rolling_compatibility.py --workspace <private-works
 本地隔离验收通过：8 个真实 hub／manager 与 fixture／真实 node 组合；新网页和 Android 分别对真实旧 hub＋旧／新 manager 完成实际发送、同 ID 重试仅执行一次和 `done` receipt；服务端 91 包、9,179 个通过测试事件（含子测试）、零失败，53 个可选／平台／helper 跳过；网页 5,025 通过、1 可选 live 跳过，构建通过；Android 10 个模块 2,501 通过、零失败、8 个可选 live 跳过（1 个本兼容探针、7 个新主分支的原生扩展 showcase 场景），APK 重新打包通过。可选 live 探针随后在显式私有环境中另行执行，不把默认跳过当作实测。
 
 网页最终深浅色截图已经查看，只有合成 fixture 数据。SDK、runtime 集成、配置／安装／发布产物及精确标识／隐私／文档路径守卫通过；最初失败和修正细节保留在验收记录。CI 停用，未运行，不能写为通过。没有线上验证或部署；没有 Android 真机／模拟器原地升级与视觉验收，原生系统身份、Watch 在途传输及 Xcode 26.0 验证不由本线程宣称完成。
+
+### A recorded answer's delivery (`delivered: "pending"`, `delivery_ref`, `todo.answer_delivery`, #25289)
+
+A manager records an owner's answer before its Agent has it (#24952). One whose send is in doubt is answered `200`
+`delivered: "pending"` with a `delivery_ref`; one the Agent's computer refused, typing nothing, is the refusal with
+`recorded: true`. The hub keeps a pending answer's op id `unknown` and settles it when the manager tells it how the
+delivery went (`todo.answer_delivery`, offered by the hub's hello as `todo_answer_delivery`). No route or column.
+
+| Pair | What happens |
+| --- | --- |
+| New hub, older manager (before #24952) | Answers are not recorded first: no `pending`, as before. |
+| New hub, #24952's manager | Its `pending` answers have no `delivery_ref`: `unknown` until the op id is asked again; a refusal says `pending` and stays `unknown` instead of `failed`. |
+| Older hub, new manager | The hub reads a `200` `pending` as delivered, as with #24952's manager; its hello has no `todo_answer_delivery`, so the manager tells it nothing. |
+| New hub, new manager | Pending is `unknown`, then `delivered` or `failed` once settled; a refusal is `failed`, the answer kept. A settlement the hub missed while the manager was away is told again when it connects (answers settled in the last day). |
+| Older app | It reads `todo_send_state` as before; `unknown` then a later final state for the same op id. |
+

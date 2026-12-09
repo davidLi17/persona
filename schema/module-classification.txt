@@ -85,6 +85,7 @@ go server/internal/archguard/domainrules core
 go server/internal/archguard/wirecount core
 go server/internal/assistant core
 go server/internal/assistant/agentdays core
+go server/internal/assistant/agentdelivery core
 go server/internal/assistant/agenthighlights core
 go server/internal/assistant/agenthighlights/agenthighlightsadapt core
 go server/internal/assistant/agenthighlights/agenthighlightstest core
@@ -130,6 +131,7 @@ go server/internal/assistant/launch core
 go server/internal/assistant/launcherlist core
 go server/internal/assistant/launch/launchadapt core
 go server/internal/assistant/launch/launchtest core
+go server/internal/assistant/mcpdedup core
 go server/internal/assistant/memrecall core
 go server/internal/assistant/ownercard core
 go server/internal/assistant/ownerwords core
@@ -146,6 +148,7 @@ go server/internal/assistant/privacy core
 go server/internal/assistant/readonlycmd core
 go server/internal/assistant/repository core
 go server/internal/assistant/repositorystore core
+go server/internal/assistant/routinecheck core
 go server/internal/assistant/saved core
 go server/internal/assistant/segmentrotate core
 go server/internal/assistant/spaceorder core

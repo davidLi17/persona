@@ -26,12 +26,14 @@ func (s *Service) acceptLoop(ctx context.Context) {
 	deploys := time.NewTicker(time.Minute)
 	defer deploys.Stop()
 	s.verifySupervisedAsks(ctx) // the asks its supervisor passed while this hub was older (#3240)
+	s.replayPendingDecisionAnswers(ctx, 2*decisionSweepEvery)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-due.C:
 			s.goSweepDecisionDeadlines(time.Now())
+			s.replayPendingDecisionAnswers(ctx, 2*decisionSweepEvery) // and tells the hub how the last ones went (#25289)
 		case <-deploys.C:
 			s.sweepDeploys(time.Now()) // held tasks whose deploy landed (deploy_check.go)
 		case <-tick.C:

@@ -1,3 +1,4 @@
+import { recordedRefusal } from "../lib/answer-taken";
 // Overview's cross-direction to-do decisions in the top-level Needs you section: lazy-loaded only when open
 // `needs_user` to-do decisions exist so the cold first screen stays under FIRST_SCREEN_BUDGET.
 import { useState } from "react";
@@ -62,10 +63,11 @@ function OverviewDecisionRow({ todo }: { todo: Todo }) {
     setSending(option);
     try {
       const res = await acceptBrief(todo.id, ask.asked_at, { option }, todo.manager || defaultManager());
-      setAnswered(res === "handled" ? t("assistant-brief.handled") : res === "recorded" ? t("assistant-brief.recorded_not_delivered") : t("assistant-decisionrow.chosen", { option }));
+      setAnswered(res === "handled" ? t("assistant-brief.handled") : res === "recorded" ? t("assistant-brief.recorded_not_delivered") : res === "pending" ? t("assistant-brief.recorded_pending_delivery") : t("assistant-decisionrow.chosen", { option }));
       if (res === "handled") void refreshTodos();
     } catch (e) {
-      toast(t("assistant-brief.accept_failed", { error: errorText(e) }), "error");
+      if (recordedRefusal(e)) toast(t("assistant-brief.recorded_refused")); // kept; choosing again sends it (#25289)
+      else toast(t("assistant-brief.accept_failed", { error: errorText(e) }), "error");
     } finally {
       setSending(null);
     }

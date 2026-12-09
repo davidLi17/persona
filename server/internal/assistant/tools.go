@@ -784,6 +784,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		// pictures in the <attached_images> block a picture sent straight to the agent ends with (#2437).
 		params := sendParams(c.SessionID, text, a.DismissNotice)
 		params["steer"] = true // agent_send interjections steer a running turn mid-turn instead of waiting in a local queue
+		params["message_source"] = prompts.SentSource(self, text)
 		inputID := ""
 		if handoff != nil {
 			inputID = handoff.ID

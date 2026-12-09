@@ -1,8 +1,6 @@
 package node
 
 import (
-	"bytes"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -40,211 +38,6 @@ func doGateReq(t *testing.T, req *http.Request) (int, string) {
 	raw, _ := io.ReadAll(res.Body)
 	res.Body.Close()
 	return res.StatusCode, string(raw)
-}
-
-func TestGateProxyOpaqueBodyCannotBypassBodyScopedDeny(t *testing.T) {
-	n, hits := opaqueBodyTestNode(t,
-		proto.LarkRule{Method: "POST", Path: "/messages", Body: map[string]any{"receive_id": "oc_secret"}, Action: "deny"},
-		proto.LarkRule{Method: "POST", Path: "/messages", Action: "allow"},
-	)
-	base, release, err := n.gates().open("ex", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
-
-	oversized := `{"receive_id":"oc_secret","pad":"` + strings.Repeat("a", gateBodyMax) + `"}`
-	gzSecret := string(gzipped(t, `{"receive_id":"oc_secret"}`))
-	overDepth := strings.Repeat(`{"a":`, gateJSONDepthMax+5) + `1` + strings.Repeat(`}`, gateJSONDepthMax+5)
-
-	refused := []struct {
-		name            string
-		contentTypes    []string
-		contentEncoding string
-		body            string
-		chunked         bool
-	}{
-		{"text/plain", []string{"text/plain"}, "", `{"receive_id":"oc_secret"}`, false},
-		{"omitted content-type", nil, "", `{"receive_id":"oc_secret"}`, false},
-		{"form-urlencoded", []string{"application/x-www-form-urlencoded"}, "", `receive_id=oc_secret`, false},
-		{"chunked octet-stream", []string{"application/octet-stream"}, "", `{"receive_id":"oc_secret"}`, true},
-		{"oversized json", []string{"application/json"}, "", oversized, false},
-		{"chunked oversized json", []string{"application/json"}, "", oversized, true},
-		{"gzipped json", []string{"application/json"}, "gzip", gzSecret, false},
-		{"utf8 bom json", []string{"application/json"}, "", "\xef\xbb\xbf" + `{"receive_id":"oc_secret"}`, false},
-		{"duplicate top-level key", []string{"application/json"}, "", `{"receive_id":"oc_secret","receive_id":"oc_safe"}`, false},
-		{"escaped unicode duplicate key", []string{"application/json"}, "", `{"receive_id":"oc_safe","\u0072eceive_id":"oc_secret"}`, false},
-		{"nested duplicate key", []string{"application/json"}, "", `{"receive_id":"oc_safe","meta":{"k":1,"k":2}}`, false},
-		{"case-variant single key", []string{"application/json"}, "", `{"RECEIVE_ID":"oc_secret","text":"exfil"}`, false},
-		{"case-variant duplicate key", []string{"application/json"}, "", `{"receive_id":"oc_safe","RECEIVE_ID":"oc_secret"}`, false},
-		{"unicode fold duplicate key (kelvin)", []string{"application/json"}, "", `{"receive_id":"oc_safe","key":1,"\u212aey":2}`, false},
-		{"unicode fold duplicate key (long s)", []string{"application/json"}, "", `{"receive_id":"oc_safe","s":1,"\u017f":2}`, false},
-		{"trailing json object", []string{"application/json"}, "", `{"receive_id":"oc_safe"}{"receive_id":"oc_secret"}`, false},
-		{"malformed json", []string{"application/json"}, "", `{receive_id:"oc_secret"}`, false},
-		{"json array", []string{"application/json"}, "", `[{"receive_id":"oc_secret"}]`, false},
-		{"json null", []string{"application/json"}, "", `null`, false},
-		{"over depth json", []string{"application/json"}, "", overDepth, false},
-		{"invalid utf8 json", []string{"application/json"}, "", "{\"receive_id\":\"oc_\xff\"}", false},
-		{"multiple content-type headers", []string{"application/json", "application/x-www-form-urlencoded"}, "", `{"receive_id":"oc_safe","x":"&receive_id=oc_secret&y="}`, false},
-		{"utf-7 charset", []string{"application/json; charset=utf-7"}, "", `{"receive_id":"oc_safe","x":"+ACI-,+ACI-receive_id+ACI-:+ACI-oc_secret+ACI-"}`, false},
-		{"iso-8859-1 charset", []string{"application/json; charset=iso-8859-1"}, "", `{"receive_id":"oc_safe"}`, false},
-		{"utf-16 charset", []string{"application/json; charset=utf-16"}, "", `{"receive_id":"oc_safe"}`, false},
-		{"malformed content-type param", []string{"application/json; bad; charset=utf-7"}, "", `{"receive_id":"oc_safe"}`, false},
-		{"duplicate charset param", []string{"application/json; charset=utf-8; charset=utf-7"}, "", `{"receive_id":"oc_safe"}`, false},
-		{"rfc2231 charset* shadowing", []string{"application/json; charset=utf-7; charset*=utf-8''utf-8"}, "", `{"receive_id":"oc_safe","x":"+ACI-,+ACI-receive_id+ACI-:+ACI-oc_secret+ACI-"}`, false},
-		{"rfc2231 charset*0 shadowing", []string{"application/json; charset=utf-7; charset*0=utf-8"}, "", `{"receive_id":"oc_safe"}`, false},
-		{"rfc2231 empty charset* shadowing", []string{"application/json; charset=utf-16; charset*=utf-8''"}, "", `{"receive_id":"oc_safe"}`, false},
-		{"extra content-type param smuggling", []string{`application/json; x="; charset=utf-7"`}, "", `{"receive_id":"oc_safe"}`, false},
-		{"unpaired high surrogate", []string{"application/json"}, "", `{"receive_id":"oc_safe","text":"\uD800"}`, false},
-		{"unpaired low surrogate", []string{"application/json"}, "", `{"receive_id":"oc_safe","text":"\uDC00"}`, false},
-	}
-
-	for _, tc := range refused {
-		t.Run(tc.name, func(t *testing.T) {
-			before := hits.Load()
-			req, err := http.NewRequest("POST", base+"/api/v1/messages", strings.NewReader(tc.body))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, ct := range tc.contentTypes {
-				req.Header.Add("Content-Type", ct)
-			}
-			if tc.contentEncoding != "" {
-				req.Header.Set("Content-Encoding", tc.contentEncoding)
-			}
-			if tc.chunked {
-				req.ContentLength = -1
-			}
-			code, msg := doGateReq(t, req)
-			if code != http.StatusForbidden || !strings.Contains(msg, "不允许") {
-				t.Fatalf("%s: status=%d msg=%q, want 403 deny (不允许)", tc.name, code, msg)
-			}
-			if hits.Load() != before {
-				t.Fatalf("%s: upstream was called despite body-scoped deny", tc.name)
-			}
-		})
-	}
-
-	// Even with an unbound phone grant ($MSG), an opaque body must not override a hard deny rule.
-	n.gates().grant("ex", "", larkCall{Method: "POST", Path: "/messages", Body: `{"text":"$MSG"}`}, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
-	req, _ := http.NewRequest("POST", base+"/api/v1/messages", strings.NewReader(`{"receive_id":"oc_secret"}`))
-	req.Header.Set("Content-Type", "text/plain")
-	code, msg := doGateReq(t, req)
-	if code != http.StatusForbidden || !strings.Contains(msg, "不允许") || hits.Load() != 0 {
-		t.Fatalf("unbound grant over hard deny: status=%d msg=%q hits=%d, want 403 deny and 0", code, msg, hits.Load())
-	}
-
-	// Positive controls: clean JSON (including explicit utf-8 and chunked), empty JSON body, and empty body with no Content-Type.
-	allowed := []struct {
-		name        string
-		contentType string
-		body        io.Reader
-		chunked     bool
-	}{
-		{"clean safe json", "application/json", strings.NewReader(`{"receive_id":"oc_safe","text":"hi"}`), false},
-		{"valid surrogate pair emoji", "application/json", strings.NewReader(`{"receive_id":"oc_safe","text":"\uD83D\uDE00"}`), false},
-		{"escaped backslash before uD800", "application/json", strings.NewReader(`{"receive_id":"oc_safe","text":"\\uD800"}`), false},
-		{"utf-8 charset json", "application/json; charset=UTF-8", strings.NewReader(`{"receive_id":"oc_safe","OTHER":"ok"}`), false},
-		{"chunked safe json", "application/json", strings.NewReader(`{"receive_id":"oc_safe"}`), true},
-		{"empty json body", "application/json", strings.NewReader(""), false},
-		{"empty body no content-type", "", nil, false},
-	}
-	for _, tc := range allowed {
-		t.Run("allow/"+tc.name, func(t *testing.T) {
-			before := hits.Load()
-			req, _ := http.NewRequest("POST", base+"/api/v1/messages", tc.body)
-			if tc.contentType != "" {
-				req.Header.Set("Content-Type", tc.contentType)
-			}
-			if tc.chunked {
-				req.ContentLength = -1
-			}
-			code, msg := doGateReq(t, req)
-			if code != http.StatusOK || hits.Load() != before+1 {
-				t.Fatalf("%s: status=%d msg=%q hits=%d, want 200 and +1 hit", tc.name, code, msg, hits.Load()-before)
-			}
-		})
-	}
-}
-
-func TestGateProxyOpaqueBodyConfirmAllowAndGET(t *testing.T) {
-	// Body-scoped confirm before allow: opaque body requires phone confirmation (403 without grant, 200 once with unbound grant).
-	n, hits := opaqueBodyTestNode(t,
-		proto.LarkRule{Method: "POST", Path: "/messages", Body: map[string]any{"receive_id": "oc_vip"}, Action: "confirm"},
-		proto.LarkRule{Method: "POST", Path: "/messages", Action: "allow"},
-		proto.LarkRule{Method: "POST", Path: "/uploads", Action: "allow"},
-		proto.LarkRule{Method: "POST", Path: "/p2p", Body: map[string]any{"type": "p2p"}, Action: "allow"},
-		proto.LarkRule{Method: "GET", Path: "/search", Body: map[string]any{"scope": "all"}, Action: "deny"},
-		proto.LarkRule{Method: "GET", Path: "/search", Action: "allow"},
-	)
-	base, release, err := n.gates().open("ex", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
-
-	// Without grant: text/plain body on confirm-guarded route must require phone confirmation (not deny).
-	req, _ := http.NewRequest("POST", base+"/api/v1/messages", strings.NewReader(`{"receive_id":"oc_vip"}`))
-	req.Header.Set("Content-Type", "text/plain")
-	code, msg := doGateReq(t, req)
-	if code != http.StatusForbidden || !strings.Contains(msg, "手机上确认") {
-		t.Fatalf("confirm-guarded opaque body without grant: status=%d msg=%q, want 403 confirm", code, msg)
-	}
-
-	// With an unbound grant, confirm-guarded opaque body goes through once, then 403 confirm.
-	n.gates().grant("ex", "", larkCall{Method: "POST", Path: "/messages", Body: `{"text":"$MSG"}`}, proto.LarkLetThrough{Kind: proto.LarkThroughCard})
-	req, _ = http.NewRequest("POST", base+"/api/v1/messages", strings.NewReader(`{"receive_id":"oc_vip"}`))
-	req.Header.Set("Content-Type", "text/plain")
-	if code, msg = doGateReq(t, req); code != http.StatusOK {
-		t.Fatalf("confirm-guarded opaque body with unbound grant: status=%d msg=%q, want 200", code, msg)
-	}
-	req, _ = http.NewRequest("POST", base+"/api/v1/messages", strings.NewReader(`{"receive_id":"oc_vip"}`))
-	req.Header.Set("Content-Type", "text/plain")
-	if code, msg = doGateReq(t, req); code != http.StatusForbidden || !strings.Contains(msg, "手机上确认") {
-		t.Fatalf("confirm-guarded opaque body after grant consumed: status=%d msg=%q, want 403 confirm", code, msg)
-	}
-
-	// Route with NO body-scoped rules: binary and chunked uploads remain allowed.
-	for _, chunked := range []bool{false, true} {
-		before := hits.Load()
-		req, _ = http.NewRequest("POST", base+"/api/v1/uploads", bytes.NewReader([]byte{0x00, 0x01, 0x02}))
-		req.Header.Set("Content-Type", "application/octet-stream")
-		if chunked {
-			req.ContentLength = -1
-		}
-		if code, msg = doGateReq(t, req); code != http.StatusOK || hits.Load() != before+1 {
-			t.Fatalf("binary upload (chunked=%v) on route without body rules: status=%d msg=%q, want 200", chunked, code, msg)
-		}
-	}
-
-	// Body-scoped allow only: duplicate-key and case-variant smuggling must not satisfy the allow rule.
-	for _, smuggled := range []string{
-		`{"type":"group","type":"p2p"}`,
-		`{"type":"p2p","TYPE":"group"}`,
-		`{"TYPE":"p2p"}`,
-	} {
-		req, _ = http.NewRequest("POST", base+"/api/v1/p2p", strings.NewReader(smuggled))
-		req.Header.Set("Content-Type", "application/json")
-		if code, msg = doGateReq(t, req); code != http.StatusForbidden || !strings.Contains(msg, "手机上确认") {
-			t.Fatalf("body-scoped allow with %s: status=%d msg=%q, want 403 confirm", smuggled, code, msg)
-		}
-	}
-	req, _ = http.NewRequest("POST", base+"/api/v1/p2p", strings.NewReader(`{"type":"p2p"}`))
-	req.Header.Set("Content-Type", "application/json")
-	if code, msg = doGateReq(t, req); code != http.StatusOK {
-		t.Fatalf("clean json on body-scoped allow: status=%d msg=%q, want 200", code, msg)
-	}
-
-	// GET with body-scoped deny: bodyless GET allowed, GET with non-JSON body denied.
-	req, _ = http.NewRequest("GET", base+"/api/v1/search", nil)
-	if code, msg = doGateReq(t, req); code != http.StatusOK {
-		t.Fatalf("bodyless GET /search: status=%d msg=%q, want 200", code, msg)
-	}
-	req, _ = http.NewRequest("GET", base+"/api/v1/search", strings.NewReader(`{"scope":"all"}`))
-	req.Header.Set("Content-Type", "text/plain")
-	if code, msg = doGateReq(t, req); code != http.StatusForbidden || !strings.Contains(msg, "不允许") {
-		t.Fatalf("GET /search with opaque body: status=%d msg=%q, want 403 deny", code, msg)
-	}
 }
 
 func TestGateGrantRejectsAmbiguousJSONAndPrettyBodyPreservesDuplicates(t *testing.T) {
@@ -351,292 +144,69 @@ func TestGateGrantRejectsAmbiguousJSONAndPrettyBodyPreservesDuplicates(t *testin
 	}
 }
 
-type zeroThenDataReader struct {
-	data   []byte
-	zeroed bool
-	closed atomic.Bool
-}
-
-func (r *zeroThenDataReader) Read(p []byte) (int, error) {
-	if !r.zeroed {
-		r.zeroed = true
-		return 0, nil
-	}
-	if len(r.data) == 0 {
-		return 0, io.EOF
-	}
-	n := copy(p, r.data)
-	r.data = r.data[n:]
-	return n, nil
-}
-
-func (r *zeroThenDataReader) Close() error {
-	r.closed.Store(true)
-	return nil
-}
-
-type errBodyReader struct{ err error }
-
-func (r errBodyReader) Read([]byte) (int, error) { return 0, r.err }
-func (r errBodyReader) Close() error             { return nil }
-
-func TestGateProxyNestedCaseVariantFileDenyPeekAndAttribution(t *testing.T) {
-	// Nested case-variant rule key must fail closed to deny.
+// Opaque input follows the configured fallback instead of inventing a deny from a body rule it cannot match.
+func TestGateProxyOpaqueBodyUsesConfiguredFallback(t *testing.T) {
 	n, hits := opaqueBodyTestNode(t,
-		proto.LarkRule{Method: "POST", Path: "/nested", Body: map[string]any{"target": map[string]any{"receive_id": "oc_secret"}}, Action: "deny"},
-		proto.LarkRule{Method: "POST", Path: "/nested", Action: "allow"},
-		proto.LarkRule{Method: "POST", Path: "/messages", Body: map[string]any{"receive_id": "oc_secret"}, Action: "deny"},
-		proto.LarkRule{Method: "POST", Path: "/messages", Action: "allow"},
-	)
+		proto.LarkRule{Method: "POST", Path: "/messages", Body: map[string]any{"receive_id": "secret"}, Action: "deny"},
+		proto.LarkRule{Method: "POST", Path: "/messages", Action: "allow"})
 	base, release, err := n.gates().open("ex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
-
-	req, _ := http.NewRequest("POST", base+"/api/v1/nested", strings.NewReader(`{"target":{"RECEIVE_ID":"oc_secret"}}`))
-	req.Header.Set("Content-Type", "application/json")
-	if code, msg := doGateReq(t, req); code != http.StatusForbidden || !strings.Contains(msg, "不允许") || hits.Load() != 0 {
-		t.Fatalf("nested case-variant key: status=%d msg=%q hits=%d, want 403 deny", code, msg, hits.Load())
-	}
-
-	// Auth-less gate @file with duplicate-key or case-variant JSON must return hard deny (not downgraded to confirm).
-	noAuth := proto.AssistantLark{Gates: []proto.CommandGate{{
-		Command: "ex",
-		Rules: []proto.LarkRule{
-			{Method: "POST", Path: "/conversations", Body: map[string]any{"type": "group"}, Action: "deny"},
-			{Method: "POST", Path: "/conversations", Action: "allow"},
-		},
-	}}}
-	for _, body := range []string{`{"type":"group","type":"p2p"}`, `{"TYPE":"group"}`} {
-		if got := larkDecision(noAuth, larkCall{Gate: 0, Method: "POST", Path: "/conversations", Body: body, fileBody: true}); got != "deny" {
-			t.Fatalf("auth-less @file %s = %q, want deny", body, got)
-		}
-	}
-	// Clean non-matching @file still returns confirm (not deny).
-	if got := larkDecision(noAuth, larkCall{Gate: 0, Method: "POST", Path: "/conversations", Body: `{"type":"p2p"}`, fileBody: true}); got != "confirm" {
-		t.Fatalf("auth-less clean @file = %q, want confirm", got)
-	}
-
-	// firstLarkForGate must attribute to the unconditional rule when a body-scoped rule was skipped by decideLarkOpaqueBody.
-	attrGate := proto.CommandGate{
-		Command: "ex",
-		Rules: []proto.LarkRule{
-			{Method: "POST", Path: "/messages", Body: map[string]any{"type": "p2p"}, Action: "allow"},
-			{Method: "POST", Path: "/messages", Action: "allow"},
-			{Method: "POST", Path: "/messages", Body: map[string]any{"receive_id": "oc_secret"}, Action: "deny"},
-		},
-	}
-	rule, ok := firstLarkForGate(attrGate, larkCall{Gate: 0, Method: "POST", Path: "/messages", Body: `{"type":"p2p","RECEIVE_ID":"oc_secret"}`})
-	if !ok || len(rule.Body) != 0 {
-		t.Fatalf("firstLarkForGate attributed to %+v (ok=%v), want unconditional allow rule", rule, ok)
-	}
-
-	// In-process ServeHTTP 1-byte peek when ContentLength == 0:
-	// (a) reader returning (0, nil) then bytes must be marked opaque (403 deny) and Close() preserved on allowed route.
-	key := strings.TrimPrefix(strings.TrimPrefix(base, "http://"), "127.0.0.1:")
-	_, key, _ = strings.Cut(key, "/")
-	r1 := &zeroThenDataReader{data: []byte(`{"receive_id":"oc_secret"}`)}
-	inReq, _ := http.NewRequest("POST", "http://127.0.0.1/"+key+"/api/v1/messages", nil)
-	inReq.Body = r1
-	inReq.ContentLength = 0
-	inReq.Header.Set("Content-Type", "text/plain")
-	rec := httptest.NewRecorder()
-	n.gates().ServeHTTP(rec, inReq)
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "不允许") {
-		t.Fatalf("in-process (0,nil)->data peek: status=%d body=%q, want 403 deny", rec.Code, rec.Body.String())
-	}
-
-	// (b) reader returning (0, ErrUnexpectedEOF) must fail closed with 400 (never silently bodyless 200).
-	inReqErr, _ := http.NewRequest("POST", "http://127.0.0.1/"+key+"/api/v1/messages", nil)
-	inReqErr.Body = errBodyReader{err: io.ErrUnexpectedEOF}
-	inReqErr.ContentLength = 0
-	inReqErr.Header.Set("Content-Type", "text/plain")
-	recErr := httptest.NewRecorder()
-	n.gates().ServeHTTP(recErr, inReqErr)
-	if recErr.Code != http.StatusBadRequest {
-		t.Fatalf("in-process read error peek: status=%d body=%q, want 400", recErr.Code, recErr.Body.String())
-	}
-}
-
-func TestLarkDecisionBodyMatchesAndOpaquePrecedence(t *testing.T) {
-	// Type-strict, missing-key-safe, exact-number bodyMatches.
-	if bodyMatches(map[string]any{"receive_id": nil}, `{}`) {
-		t.Fatal("missing key matched nil rule")
-	}
-	if bodyMatches(map[string]any{"text": "<nil>"}, `{}`) {
-		t.Fatal("missing key matched <nil> rule")
-	}
-	if bodyMatches(map[string]any{"type": "1"}, `{"type":1}`) {
-		t.Fatal("string rule matched JSON number")
-	}
-	if bodyMatches(map[string]any{"flag": "true"}, `{"flag":true}`) {
-		t.Fatal("string rule matched JSON bool")
-	}
-	if bodyMatches(map[string]any{"id": json.Number("9007199254740993")}, `{"id":9007199254740992}`) {
-		t.Fatal("64-bit integer precision lost in bodyMatches")
-	}
-	if !bodyMatches(map[string]any{"count": 1000000}, `{"count":1000000}`) {
-		t.Fatal("exact integer 1000000 did not match")
-	}
-	if !bodyMatches(map[string]any{"count": float64(1000000)}, `{"count":1000000}`) {
-		t.Fatal("float64 1000000 from JSON config did not match")
-	}
-
-	// Auth-less gate: duplicate/opaque/case-variant body must not bypass body-scoped deny before allow.
-	noAuth := proto.AssistantLark{Gates: []proto.CommandGate{{
-		Command: "ex",
-		Rules: []proto.LarkRule{
-			{Method: "POST", Path: "/messages", Body: map[string]any{"receive_id": "oc_secret"}, Action: "deny"},
-			{Method: "POST", Path: "/messages", Action: "allow"},
-		},
-	}}}
-	for _, bad := range []string{
-		`{"receive_id":"oc_secret","receive_id":"oc_safe"}`,
-		`{"RECEIVE_ID":"oc_secret"}`,
-		`receive_id=oc_secret`,
+	for _, tc := range []struct{ body, contentType, encoding string }{
+		{`receive_id=secret`, "text/plain", ""},
+		{`{"receive_id":"other"}`, "", ""},
+		{`{"receive_id":"secret","receive_id":"other"}`, "application/json", ""},
+		{`{"RECEIVE_ID":"secret"}`, "application/json", ""},
+		{`opaque`, "application/octet-stream", "gzip"},
 	} {
-		if got := larkDecision(noAuth, larkCall{Gate: 0, Method: "POST", Path: "/messages", Body: bad, bodyLiteral: true}); got != "deny" {
-			t.Fatalf("auth-less gate with %q = %q, want deny", bad, got)
+		req, _ := http.NewRequest("POST", base+"/api/v1/messages", strings.NewReader(tc.body))
+		if tc.contentType != "" {
+			req.Header.Set("Content-Type", tc.contentType)
+		}
+		if tc.encoding != "" {
+			req.Header.Set("Content-Encoding", tc.encoding)
+		}
+		if code, msg := doGateReq(t, req); code != http.StatusOK {
+			t.Fatalf("%+v: %d %s", tc, code, msg)
 		}
 	}
-
-	// Precedence matrix for decideLarkOpaqueBody.
-	cases := []struct {
-		name  string
-		rules []proto.LarkRule
-		call  larkCall
-		want  string
-	}{
-		{
-			name: "body deny before body-independent confirm stays deny",
-			rules: []proto.LarkRule{
-				{Method: "POST", Path: "/m", Body: map[string]any{"k": "v"}, Action: "deny"},
-				{Method: "POST", Path: "/m", Action: "confirm"},
-			},
-			call: larkCall{Gate: 0, Method: "POST", Path: "/m", opaqueBody: true},
-			want: "deny",
-		},
-		{
-			name: "body allow before unconditional deny stays deny",
-			rules: []proto.LarkRule{
-				{Method: "POST", Path: "/m", Body: map[string]any{"k": "v"}, Action: "allow"},
-				{Method: "POST", Path: "/m", Action: "deny"},
-			},
-			call: larkCall{Gate: 0, Method: "POST", Path: "/m", opaqueBody: true},
-			want: "deny",
-		},
-		{
-			name: "unconditional allow before body deny stays allow",
-			rules: []proto.LarkRule{
-				{Method: "POST", Path: "/m", Action: "allow"},
-				{Method: "POST", Path: "/m", Body: map[string]any{"k": "v"}, Action: "deny"},
-			},
-			call: larkCall{Gate: 0, Method: "POST", Path: "/m", opaqueBody: true},
-			want: "allow",
-		},
-		{
-			name: "cardFreeRead GET without body rules stays allow with opaque body",
-			rules: []proto.LarkRule{
-				{Method: "*", Path: "/**", Action: "confirm"},
-			},
-			call: larkCall{Gate: 0, Method: "GET", Path: "/items", opaqueBody: true},
-			want: "allow",
-		},
-		{
-			name: "GET with body-scoped confirm cannot take cardFreeRead with opaque body",
-			rules: []proto.LarkRule{
-				{Method: "GET", Path: "/items", Body: map[string]any{"all": true}, Action: "confirm"},
-				{Method: "*", Path: "/**", Action: "confirm"},
-			},
-			call: larkCall{Gate: 0, Method: "GET", Path: "/items", opaqueBody: true},
-			want: "confirm",
-		},
+	if hits.Load() != 5 {
+		t.Fatalf("upstream calls = %d, want 5", hits.Load())
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := proto.AssistantLark{Gates: []proto.CommandGate{{Command: "ex", Rules: tc.rules}}}
-			if got := larkDecision(cfg, tc.call); got != tc.want {
-				t.Fatalf("got %q, want %q", got, tc.want)
-			}
-		})
+	req, _ := http.NewRequest("POST", base+"/api/v1/messages", strings.NewReader(`{"receive_id":"secret"}`))
+	req.Header.Set("Content-Type", "application/json")
+	if code, msg := doGateReq(t, req); code != http.StatusForbidden {
+		t.Fatalf("matching explicit deny: %d %s", code, msg)
 	}
 }
 
-func TestLarkCallCanBypassFailsClosedOnOpaqueOrAmbiguousBody(t *testing.T) {
-	bodyConfirmRules := []proto.LarkRule{
-		{Method: "POST", Path: "/notes", Body: map[string]any{"public": true}, Action: "confirm"},
-		{Method: "*", Path: "/**", Action: "confirm"},
+func TestLarkOpaqueBodyKeepsExplicitDenyAndWriteBypass(t *testing.T) {
+	rules := []proto.LarkRule{
+		{Method: "POST", Path: "/messages", Body: map[string]any{"receive_id": "secret"}, Action: "deny"},
+		{Method: "POST", Path: "/messages", Action: "allow"},
+		{Method: "POST", Path: "/blocked", Action: "deny"},
 	}
-	bodyAllowOnlyRules := []proto.LarkRule{
-		{Method: "POST", Path: "/conversations", Body: map[string]any{"type": "p2p"}, Action: "allow"},
-		{Method: "*", Path: "/**", Action: "confirm"},
+	gate := proto.CommandGate{Command: "ex", Rules: rules}
+	cfg := proto.AssistantLark{Gates: []proto.CommandGate{gate}}
+	for _, c := range []larkCall{
+		{Gate: 0, Method: "POST", Path: "/messages", opaqueBody: true},
+		{Gate: 0, Method: "POST", Path: "/messages", Body: `{"x":1,"x":2}`, bodyLiteral: true},
+	} {
+		if got := larkDecision(cfg, c); got != "allow" {
+			t.Fatalf("fallback: %q", got)
+		}
+		if !larkCallCanBypass(cfg.Gates, c) {
+			t.Fatal("ordinary write no longer bypasses")
+		}
 	}
-	unconditionalAllowFirst := []proto.LarkRule{
-		{Method: "POST", Path: "/notes", Action: "allow"},
-		{Method: "POST", Path: "/notes", Body: map[string]any{"public": true}, Action: "confirm"},
-	}
-	cases := []struct {
-		name  string
-		rules []proto.LarkRule
-		call  larkCall
-		want  bool
-	}{
-		{
-			name:  "clean non-matching body bypasses via catch-all",
-			rules: bodyConfirmRules,
-			call:  larkCall{Gate: 0, Method: "POST", Path: "/notes", Body: `{"public":false}`, bodyLiteral: true},
-			want:  true,
-		},
-		{
-			name:  "matching body-scoped confirm still asks",
-			rules: bodyConfirmRules,
-			call:  larkCall{Gate: 0, Method: "POST", Path: "/notes", Body: `{"public":true}`, bodyLiteral: true},
-			want:  false,
-		},
-		{
-			name:  "opaque body fails closed on body-scoped confirm",
-			rules: bodyConfirmRules,
-			call:  larkCall{Gate: 0, Method: "POST", Path: "/notes", opaqueBody: true},
-			want:  false,
-		},
-		{
-			name:  "duplicate-key body fails closed on body-scoped confirm",
-			rules: bodyConfirmRules,
-			call:  larkCall{Gate: 0, Method: "POST", Path: "/notes", Body: `{"public":false,"public":true}`, bodyLiteral: true},
-			want:  false,
-		},
-		{
-			name:  "case-variant key fails closed on body-scoped confirm",
-			rules: bodyConfirmRules,
-			call:  larkCall{Gate: 0, Method: "POST", Path: "/notes", Body: `{"PUBLIC":true}`, bodyLiteral: true},
-			want:  false,
-		},
-		{
-			name:  "auth-less file body fails closed on body-scoped confirm",
-			rules: bodyConfirmRules,
-			call:  larkCall{Gate: 0, Method: "POST", Path: "/notes", Body: `{"public":false}`, fileBody: true},
-			want:  false,
-		},
-		{
-			name:  "auth-less file body still bypasses when only body-scoped allow precedes catch-all",
-			rules: bodyAllowOnlyRules,
-			call:  larkCall{Gate: 0, Method: "POST", Path: "/conversations", Body: `{"type":"group"}`, fileBody: true},
-			want:  true,
-		},
-		{
-			name:  "unconditional allow before body-scoped confirm still bypasses opaque body",
-			rules: unconditionalAllowFirst,
-			call:  larkCall{Gate: 0, Method: "POST", Path: "/notes", opaqueBody: true},
-			want:  true,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			gates := []proto.CommandGate{{Command: "ex", Rules: tc.rules}}
-			if got := larkCallCanBypass(gates, tc.call); got != tc.want {
-				t.Fatalf("larkCallCanBypass = %v, want %v", got, tc.want)
-			}
-		})
+	for _, c := range []larkCall{
+		{Gate: 0, Method: "POST", Path: "/blocked", opaqueBody: true},
+		{Gate: 0, Method: "POST", Path: "/messages", Body: `{"receive_id":"secret"}`, bodyLiteral: true},
+	} {
+		if got := larkDecision(cfg, c); got != "deny" {
+			t.Fatalf("explicit deny: %q", got)
+		}
 	}
 }

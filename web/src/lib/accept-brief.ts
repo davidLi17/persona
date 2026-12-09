@@ -1,3 +1,4 @@
+import { answerTaken } from "./answer-taken";
 import { api, ApiError, enc, isNetworkFailure } from "./api";
 import { stampedHeaders } from "./manager-choice";
 import { refreshTodos } from "./store";
@@ -42,11 +43,13 @@ async function postAccept(todoId: string, askedAt: string, answer?: AskAnswer, m
  *  throws, since nothing was taken: the Agent's node refusing it (dialog_open: a dialog has its terminal, #7343) is 423
  *  with that code, or a 409 with it from a hub built between the two.
  *  `answer`: a decision's option or fixed response instead of its recommendation. */
-export async function acceptBrief(todoId: string, askedAt: string, answer?: AskAnswer, manager?: string): Promise<"accepted" | "recorded" | "handled"> {
+export type AcceptBriefResult = "accepted" | "recorded" | "pending" | "handled";
+
+export async function acceptBrief(todoId: string, askedAt: string, answer?: AskAnswer, manager?: string): Promise<AcceptBriefResult> {
   try {
     const res = await postAccept(todoId, askedAt, answer, manager);
     void refreshTodos();
-    return res.delivered === "none" ? "recorded" : "accepted";
+    return answerTaken(res.delivered);
   } catch (e) {
     if (e instanceof ApiError && e.status === 409 && (!e.code || e.code === "conflict")) return "handled";
     throw e;

@@ -407,6 +407,8 @@ type TodoDecisionRuleSuggestion struct {
 
 // TodoDecisionAsk: the to-do's own answerable ask. Expired multi-question forms are handled separately on the to-do.
 type TodoDecisionAsk struct {
+	Delivery       string                      `json:"delivery,omitempty"`
+	Chosen         string                      `json:"chosen,omitempty"`
 	Outcome        string                      `json:"outcome,omitempty"`
 	Verdict        string                      `json:"verdict"`
 	Summary        string                      `json:"summary,omitempty"`

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"slices"
 	"strings"
 	"sync"
@@ -361,7 +362,7 @@ func (s *Service) handoffUserTurn(ctx context.Context, machine, self string) boo
 		if it.Role != "user" || it.Kind == proto.KindToolResult || it.ToolUseID != "" { // a tool's result (its pictures too)
 			continue
 		}
-		if it.Source != nil || it.Injected != nil || it.From != "" || it.Task != nil || it.Wake {
+		if it.Source != nil || it.Injected != nil || it.From != "" || it.Task != nil || it.Wake || prompts.ItemSource(it) != nil {
 			return false
 		}
 		words := it.Text
@@ -636,7 +637,7 @@ type handoffClaim struct {
 // claimHandoffLocked records, under s.fleet.mu as hand-off card id is claimed with r, whether r is an approval from a
 // device the hub vouched for. Claims left behind by a tool that stopped waiting go after an hour.
 func (s *Service) claimHandoffLocked(id string, r proto.Resolution, approver *assistantwire.HandoffApprover) {
-	if approver == nil || approver.DeviceID == "" || !proto.SecretHandoffApproves(r) || r.AnsweredBy != "" || r.Remembered {
+	if !approver.AllowsHandoff() || !proto.SecretHandoffApproves(r) || r.AnsweredBy != "" || r.Remembered {
 		delete(s.fleet.handoffBy, id)
 		return
 	}

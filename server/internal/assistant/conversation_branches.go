@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"net/http"
 	"slices"
 	"strings"
@@ -459,7 +460,7 @@ func isRewindSnapshotUserItem(it proto.Item) bool {
 	if it.Queued || it.Wake || it.From != "" || it.Injected != nil || it.Task != nil {
 		return false
 	}
-	if it.Source != nil {
+	if it.Source != nil || prompts.ItemSource(it) != nil {
 		return false
 	}
 	return true
