@@ -1594,13 +1594,12 @@ internal fun ShellTopNavigationPages(
     extensionPages: List<persona.core.contracts.api.ExtensionUiPlace>,
     showWorkspaceBoard: Boolean = false,
 ): List<NavItem> {
-    val starredPages = starredState?.count?.let { count ->
+    val starredPages = starredState?.count?.let {
         listOf(
             NavItem(
                 "starred",
                 stringResource(persona.feature.assistant.R.string.assistant_starred_title),
                 PersonaIcons.pluginStar,
-                badge = count,
             ),
         )
     }.orEmpty()
