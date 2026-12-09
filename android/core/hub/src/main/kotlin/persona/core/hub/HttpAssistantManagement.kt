@@ -514,6 +514,49 @@ class HttpAssistantManagement private constructor(
         }
     }
 
+    override suspend fun repositories(): RepositoryCatalog = try {
+        JsonCodec.decodeFromJsonElement(assistant("GET", "repositories"))
+    } catch (failure: HubFailure) {
+        if (failure.status == 404 || failure.status == 405) throw UnsupportedOperationException("Repositories unavailable") else throw failure
+    }
+
+    override suspend fun repositoryProviders(): List<RepositoryProvider> = try {
+        assistant("GET", "repositories", "providers").list<RepositoryProvider>("providers")
+            .ifEmpty { DefaultRepositoryProviders }
+    } catch (failure: HubFailure) {
+        if (failure.status == 404 || failure.status == 405) DefaultRepositoryProviders else throw failure
+    }
+
+    override suspend fun previewRepository(url: String, provider: String): RepositoryPreview {
+        val body = buildJsonObject {
+            put("url", url.trim())
+            put("provider", provider.trim())
+        }
+        return JsonCodec.decodeFromJsonElement(assistant("POST", "repositories", "preview", body = body))
+    }
+
+    private fun repoId(id: String): String {
+        require(id.isNotBlank() && id != "." && id != ".." && '/' !in id && '\\' !in id)
+        return id
+    }
+
+    override suspend fun createRepository(input: RepositoryInput): RepositoryBinding =
+        JsonCodec.decodeFromJsonElement(assistant("POST", "repositories", body = input.toJson()).getValue("repository"))
+
+    override suspend fun updateRepository(id: String, input: RepositoryInput): RepositoryBinding =
+        JsonCodec.decodeFromJsonElement(assistant("PUT", "repositories", repoId(id), body = input.toJson()).getValue("repository"))
+
+    override suspend fun deleteRepository(id: String): RepositoryRemoval =
+        JsonCodec.decodeFromJsonElement(assistant("DELETE", "repositories", repoId(id)))
+
+    override suspend fun restoreRepository(id: String, receipt: String): RepositoryBinding {
+        require(receipt.isNotBlank())
+        return JsonCodec.decodeFromJsonElement(
+            assistant("POST", "repositories", repoId(id), "restore", body = buildJsonObject { put("receipt", receipt) })
+                .getValue("repository"),
+        )
+    }
+
     companion object {
         internal const val MODEL_PICK_TIMEOUT_SECONDS = 40L
     }

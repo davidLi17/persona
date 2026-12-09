@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="assistant_governance_repositories_title">リポジトリ</string>
+  <string name="assistant_governance_repositories_subtitle">このアシスタントに紐づけた Git リポジトリ</string>
+  <string name="assistant_governance_repositories_add">リポジトリを追加</string>
+  <string name="assistant_governance_repositories_edit">リポジトリを編集</string>
+  <string name="assistant_governance_repositories_empty_title">リポジトリが未登録です</string>
+  <string name="assistant_governance_repositories_empty_body">GitHub・GitLab・拡張プロバイダーのリポジトリを紐づけると、タスクにリポジトリや Issue / PR を関連付けできます。</string>
+  <string name="assistant_governance_repositories_url">リポジトリ URL</string>
+  <string name="assistant_governance_repositories_url_placeholder">https://github.com/org/repo</string>
+  <string name="assistant_governance_repositories_provider">プロバイダー</string>
+  <string name="assistant_governance_repositories_provider_auto">自動検出</string>
+  <string name="assistant_governance_repositories_preview">URL を検証</string>
+  <string name="assistant_governance_repositories_preview_ok">認識済み: %1$s（%2$s）</string>
+  <string name="assistant_governance_repositories_name">表示名</string>
+  <string name="assistant_governance_repositories_name_placeholder">任意の短い名前</string>
+  <string name="assistant_governance_repositories_aliases">エイリアス</string>
+  <string name="assistant_governance_repositories_aliases_placeholder">カンマ区切りのエイリアス（最大10件）</string>
+  <string name="assistant_governance_repositories_purpose">用途</string>
+  <string name="assistant_governance_repositories_purpose_placeholder">このリポジトリの役割</string>
+  <string name="assistant_governance_repositories_workflow">デフォルトのタスク連携方式</string>
+  <string name="assistant_governance_repositories_workflow_default">デフォルト</string>
+  <string name="assistant_governance_repositories_workflow_isolated">独立</string>
+  <string name="assistant_governance_repositories_workflow_shared">共有ブランチ</string>
+  <string name="assistant_governance_repositories_saved">%1$s を保存しました</string>
+  <string name="assistant_governance_repositories_delete">リポジトリを削除</string>
+  <string name="assistant_governance_repositories_delete_title">「%1$s」を削除しますか？</string>
+  <string name="assistant_governance_repositories_delete_body">このリポジトリの紐づけを解除します。削除直後は元に戻せます。</string>
+  <string name="assistant_governance_repositories_removed">%1$s を削除しました</string>
+  <string name="assistant_governance_repositories_undo">元に戻す</string>
+  <string name="assistant_governance_repositories_restored">%1$s を復元しました</string>
+  <string name="assistant_governance_repositories_url_required">リポジトリ URL を入力してください。</string>
+  <string name="assistant_governance_repositories_validation_metadata">名前とエイリアスは各80文字以内（最大10件）、用途は500文字以内にしてください。</string>
+    <string name="assistant_governance_load_failed">データを読み込めませんでした。接続後に再試行してください。</string>
+</resources>

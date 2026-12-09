@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="assistant_governance_repositories_title">Repositories</string>
+  <string name="assistant_governance_repositories_subtitle">Git repositories bound to this assistant</string>
+  <string name="assistant_governance_repositories_add">Add repository</string>
+  <string name="assistant_governance_repositories_edit">Edit repository</string>
+  <string name="assistant_governance_repositories_empty_title">No repositories bound</string>
+  <string name="assistant_governance_repositories_empty_body">Bind GitHub, GitLab, or provider repositories so tasks can attach repos, issues, and pull requests.</string>
+  <string name="assistant_governance_repositories_url">Repository URL</string>
+  <string name="assistant_governance_repositories_url_placeholder">https://github.com/org/repo</string>
+  <string name="assistant_governance_repositories_provider">Provider</string>
+  <string name="assistant_governance_repositories_provider_auto">Auto-detect</string>
+  <string name="assistant_governance_repositories_preview">Verify URL</string>
+  <string name="assistant_governance_repositories_preview_ok">Resolved: %1$s (%2$s)</string>
+  <string name="assistant_governance_repositories_name">Display name</string>
+  <string name="assistant_governance_repositories_name_placeholder">Optional short name</string>
+  <string name="assistant_governance_repositories_aliases">Aliases</string>
+  <string name="assistant_governance_repositories_aliases_placeholder">Comma-separated aliases (max 10)</string>
+  <string name="assistant_governance_repositories_purpose">Purpose</string>
+  <string name="assistant_governance_repositories_purpose_placeholder">What lives in this repository</string>
+  <string name="assistant_governance_repositories_workflow">Default task workflow</string>
+  <string name="assistant_governance_repositories_workflow_default">Default</string>
+  <string name="assistant_governance_repositories_workflow_isolated">Isolated</string>
+  <string name="assistant_governance_repositories_workflow_shared">Shared branch</string>
+  <string name="assistant_governance_repositories_saved">Saved %1$s</string>
+  <string name="assistant_governance_repositories_delete">Remove repository</string>
+  <string name="assistant_governance_repositories_delete_title">Remove %1$s?</string>
+  <string name="assistant_governance_repositories_delete_body">The repository will be unbound from this assistant. You can undo right after removing.</string>
+  <string name="assistant_governance_repositories_removed">Removed %1$s</string>
+  <string name="assistant_governance_repositories_undo">Undo</string>
+  <string name="assistant_governance_repositories_restored">Restored %1$s</string>
+  <string name="assistant_governance_repositories_url_required">Enter a repository URL.</string>
+  <string name="assistant_governance_repositories_validation_metadata">Name and aliases max 80 chars (up to 10 aliases); purpose max 500 chars.</string>
+    <string name="assistant_governance_load_failed">Couldn\'t load data. Retry when connected.</string>
+</resources>

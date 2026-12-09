@@ -45,7 +45,9 @@ object AssistantSettingsPreview {
     @Volatile var open: String? = null
 }
 
-private enum class SettingsPart { Home, Notes, Memory, MemoryFile, Places, PlaceEditor, Proactive, Skills, Prompts }
+internal enum class AssistantSettingsStart { Home, Repositories, Skills }
+
+private enum class SettingsPart { Home, Notes, Memory, MemoryFile, Places, PlaceEditor, Proactive, Skills, Prompts, Repositories, RepositoryEditor }
 private enum class SettingsSheet { Machine, Zone }
 
 /**
@@ -71,13 +73,15 @@ internal fun AssistantSettingsScreen(
     initialManager: String? = null,
     /** Existing manager API shared by Settings; test hosts may provide it through [management] or the composition local. */
     managers: HubManagers? = management as? HubManagers ?: LocalAssistantManagers.current,
+    /** Entry destination when opened from Settings home directly (e.g. Repositories or Skills). */
+    initialStart: AssistantSettingsStart = AssistantSettingsStart.Home,
 ) {
     // The current assistant's profile (docs/assistant/managers.md "Clients"); another one current, the page reads that one's.
     val owner = initialManager?.takeIf(String::isNotBlank) ?: persona.core.designsystem.currentAssistant().id
-    key(management, owner) {
+    key(management, owner, initialStart) {
         val scoped = remember(management, owner) { management.forManager(owner) }
         AssistantSettingsDetails(scoped, machines, onBack, onMoved, inPlace, onOpenConversation, onModelConfiguration,
-            onStandingAuthorizations, owner, conversations, managers)
+            onStandingAuthorizations, owner, conversations, managers, initialStart)
     }
 }
 
@@ -87,6 +91,7 @@ private fun AssistantSettingsDetails(
     inPlace: Boolean, onOpenConversation: (SessionKey) -> Unit, onModelConfiguration: ((String, String) -> Unit)?,
     onStandingAuthorizations: (() -> Unit)?,
     owner: String, conversations: AssistantRepository?, managers: HubManagers?,
+    initialStart: AssistantSettingsStart,
 ) {
     val context = LocalContext.current
     val moved by rememberUpdatedState(onMoved)
@@ -101,6 +106,11 @@ private fun AssistantSettingsDetails(
     val feedback = LocalAppFeedback.current
     val savedPrompts = LocalSavedPromptsStore.current
     val preview = remember { AssistantSettingsPreview.open.also { AssistantSettingsPreview.open = null } }
+    val rootPart = when (initialStart) {
+        AssistantSettingsStart.Home -> SettingsPart.Home
+        AssistantSettingsStart.Repositories -> SettingsPart.Repositories
+        AssistantSettingsStart.Skills -> SettingsPart.Skills
+    }
     var part by rememberSaveable { mutableStateOf(when (preview) {
         "notes" -> SettingsPart.Notes
         "memory", "memory-file", "memory-edit", "memory-delete" -> SettingsPart.Memory
@@ -109,7 +119,8 @@ private fun AssistantSettingsDetails(
         "proactive" -> SettingsPart.Proactive
         "skills" -> SettingsPart.Skills
         "prompts" -> SettingsPart.Prompts
-        else -> SettingsPart.Home
+        "repositories" -> SettingsPart.Repositories
+        else -> rootPart
     }) }
     var memoryName by rememberSaveable { mutableStateOf<String?>(null) }
     var placeId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -127,6 +138,10 @@ private fun AssistantSettingsDetails(
         scope.launch { conversations?.let { assistantAttempt { it.refresh() } } }
     }
     // Read each time the page opens, like iOS: a skill put on the machine shows up without a refresh.
+    var repoId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(part == SettingsPart.Repositories) {
+        if (part == SettingsPart.Repositories) controller.loadRepositories()
+    }
     LaunchedEffect(part == SettingsPart.Skills) {
         if (part == SettingsPart.Skills) controller.loadSkills()
     }
@@ -155,12 +170,13 @@ private fun AssistantSettingsDetails(
         val style = if (notice.error) FeedbackStyle.Error else FeedbackStyle.Info
         if (feedback?.notice(notice.text.resolve(resources), style) == true) controller.clearNotice()
     }
-    BackHandler(part != SettingsPart.Home || inPlace) {
+    BackHandler(part != rootPart || inPlace) {
         when (part) {
-            SettingsPart.Home -> onBack()
+            rootPart -> onBack()
             SettingsPart.MemoryFile -> part = SettingsPart.Memory
             SettingsPart.PlaceEditor -> part = SettingsPart.Places
-            else -> part = SettingsPart.Home
+            SettingsPart.RepositoryEditor -> part = SettingsPart.Repositories
+            else -> part = rootPart
         }
     }
     // With the shell's notice the page draws none of its own (not even for the frame before it is handed over).
@@ -239,11 +255,28 @@ private fun AssistantSettingsDetails(
             onSave = { place -> controller.savePlace(place) },
             onDelete = { place -> controller.deletePlace(place) },
         )
-        SettingsPart.Skills -> SkillsPart(shown.skills, machineName, onBack = { part = SettingsPart.Home },
+        SettingsPart.Skills -> SkillsPart(shown.skills, machineName,
+            onBack = { if (rootPart == SettingsPart.Skills) onBack() else part = SettingsPart.Home },
             onRefresh = { scope.launch { controller.loadSkills() } })
         // Keeps its own sub-pages and back; back on its first page returns here (the handler above).
         SettingsPart.Proactive -> AssistantProactiveScreen(onBack = { part = SettingsPart.Home }, onOpenConversation = onOpenConversation,
             onModelConfiguration = onModelConfiguration?.let { open -> { purpose -> open(purpose, owner) } }, management = management, machines = machines)
+        SettingsPart.Repositories -> RepositoriesListPart(
+            state = shown,
+            onBack = { if (rootPart == SettingsPart.Repositories) onBack() else part = SettingsPart.Home },
+            onRefresh = { scope.launch { controller.loadRepositories() } },
+            onAdd = { repoId = null; part = SettingsPart.RepositoryEditor },
+            onEdit = { id -> repoId = id; part = SettingsPart.RepositoryEditor },
+            onUndo = { controller.undoDeleteRepository() },
+        )
+        SettingsPart.RepositoryEditor -> RepositoryEditorPart(
+            state = shown,
+            repoId = repoId,
+            onBack = { part = SettingsPart.Repositories },
+            onPreview = { url, prov -> controller.previewRepository(url, prov) },
+            onSave = { id, input -> controller.saveRepository(id, input) },
+            onDelete = { repo -> controller.deleteRepository(repo) },
+        )
     }
     when (sheet) {
         SettingsSheet.Machine -> MachineSheet(machines, state.config?.machineId, onDismiss = { sheet = null }) {

@@ -28,6 +28,30 @@ import persona.core.designsystem.icons.PersonaIcons
 class SidebarPageSectionsTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun taskAndPersonalEntriesOpenTheirOwnPages() {
+        val visits = mutableListOf<String>()
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                val entries = buildSidebarPageEntries(
+                    onInbox = null, inboxCount = 0, showTodos = true, onTodos = null, todoCount = 0,
+                    showSchedule = false, showKnowledge = false, onHealth = null, onInfo = {},
+                    pages = emptyList(), onPage = {}, shadedPlace = null,
+                    tasksSplit = SidebarTasksSplit(
+                        onCoreTasks = { visits += "tasks" },
+                        onPersonalTodos = { visits += "personal" },
+                    ),
+                )
+                LazyColumn {
+                    sidebarPageSections(entries, SidebarPrefs(), drawer = true, merged = false,
+                        moreExpanded = false, onToggleMore = {})
+                }
+            }
+        }
+        rule.onNodeWithText("Tasks").performClick()
+        rule.onNodeWithText("Personal To-dos").performClick()
+        assertEquals(listOf("tasks", "personal"), visits)
+    }
+
     @Test fun defaultVisibilityMatchesWebTopPagesGroupedExtensionsAndMoreFolding() {
         var opened: String? = null
         var moreExpanded by mutableStateOf(false)
