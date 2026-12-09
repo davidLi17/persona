@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"github.com/nwverse/persona/server/internal/wireids"
 	"slices"
 	"strings"
@@ -1717,7 +1718,7 @@ func (s *Service) sendToTaskAgent(ctx context.Context, conversation, todoID stri
 			body["answer"] = short
 		}
 	}
-	it, err := s.appendFeed(sctx, conversation, feedRouted, todoID, body)
+	it, err := s.appendFeed(postCtx, conversation, feedRouted, todoID, body)
 	if err != nil { // its agent has the text
 		return FeedItem{}, wordsSent{err}
 	}

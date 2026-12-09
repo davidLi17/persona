@@ -103,6 +103,10 @@ func (s *Service) todoAcceptRoute() {
 			writeTypedNothing(w, http.StatusUnprocessableEntity, "todo_close_not_confirmed", err)
 			return
 		}
+		if errors.Is(err, errAskStale) {
+			apierr.Write(w, http.StatusConflict, i18n.Err("assistant-feishu_cards.already_handled"))
+			return
+		}
 		if errors.Is(err, errDecisionOption) {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return

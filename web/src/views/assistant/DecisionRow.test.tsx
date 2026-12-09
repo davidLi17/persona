@@ -482,7 +482,6 @@ describe("a decision in the Needs you tray", () => {
     await act(async () => putTodo({ ...todo, origin: undefined, view: { ...todo.view, asks: [own] } as Todo["view"] }));
     history.replaceState(null, "", "/todos");
     refusal = { outcome: "answered", ask: own.id, delivered: "pending", delivery_ref: "todo_a@ref" };
-    openWrite();
     const input = row().querySelector<HTMLTextAreaElement>("[data-decision-reply] textarea")!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Try again tomorrow.");

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestisRewindSnapshotUserItemIgnoresAutomatedMessageSource(t *testing.T) {
+func TestIsRewindSnapshotUserItemIgnoresAutomatedMessageSource(t *testing.T) {
 	persistedSupervision := prompts.MessageSourceText(
 		"Review round reminder.",
 		&proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: "conv-sup"},
@@ -70,7 +70,7 @@ func TestisRewindSnapshotUserItemIgnoresAutomatedMessageSource(t *testing.T) {
 	}
 }
 
-func TestnativeLoopStartIgnoresAutomatedMessageSourceItems(t *testing.T) {
+func TestNativeLoopStartIgnoresAutomatedMessageSourceItems(t *testing.T) {
 	fire := proto.Item{ID: "fire-1", Role: "system", Kind: proto.KindNotice, Wake: true, NativeLoopID: "job-1"}
 	reply := proto.Item{ID: "a-1", Role: "assistant", Kind: proto.KindText, Text: "noop"}
 	end := proto.Item{ID: "end-1", Kind: "turn_duration"}
@@ -195,7 +195,7 @@ func TestnativeLoopStartIgnoresAutomatedMessageSourceItems(t *testing.T) {
 	}
 }
 
-func TestextractTodoHandoffTranscriptAttributesMessageSourceToPersona(t *testing.T) {
+func TestExtractTodoHandoffTranscriptAttributesMessageSourceToPersona(t *testing.T) {
 	persistedSupervision := prompts.MessageSourceText(
 		"Please re-run the test suite.",
 		&proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: "conv-sup"},
