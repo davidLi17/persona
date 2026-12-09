@@ -1,6 +1,7 @@
 package segmentrotate
 
 import (
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -17,11 +18,11 @@ import (
 // prevents snowball growth across repeated rotations while staying coordinated with live
 // snapshots, Conversation Topics, and RecoveryOnly compaction recovery.
 const (
-	SummaryMaxBytes     = 12000
+	SummaryMaxBytes     = textfmt.HandoffSummaryMaxBytes
 	RecentMaxTurns      = 12
 	RecentTurnMaxBytes  = 1200
 	RecentTotalMaxBytes = 6000
-	BlockMaxBytes       = 16 * 1024
+	BlockMaxBytes       = SummaryMaxBytes + RecentTotalMaxBytes + 4096
 	MetaMaxBytes        = 256
 )
 

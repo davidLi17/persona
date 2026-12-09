@@ -486,7 +486,7 @@ func TestAssistantRuntimeHandoffClipsAgyCheckpointSummaryUTF8Bytes(t *testing.T)
 	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
 	n, host, _ := runtimeCompactFixture(t)
 	conv := strings.TrimPrefix(runtimeCompactTestID, agyAgent+"-")
-	bigSummary := strings.Repeat("界", 5000) // 15,000 UTF-8 bytes
+	bigSummary := strings.Repeat("界", 10000) // 30,000 UTF-8 bytes: exceeds the shared 24 KiB ceiling.
 	line := fmt.Sprintf(`{"step_index":0,"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","created_at":"2026-11-30T10:00:00Z","content":%q}`+"\n", bigSummary)
 	agyTestFile(t, n.agyDataRoot(), conv, line)
 
