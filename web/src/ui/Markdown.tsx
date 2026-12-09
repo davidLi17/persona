@@ -17,12 +17,13 @@ import { lazyPage } from "../lib/lazy-page";
 import { ExternalImage } from "./ExternalImage";
 import { ReplyPicturesContext } from "./reply-pictures-context";
 import { LocalImageRun, ReplyImagesRun, useReplyImages } from "./reply-images-lazy";
-import { AssistantCard, CARD_LANGUAGES } from "./AssistantCard";
+import { AssistantCard, CARD_LANGUAGES, CardItem } from "./AssistantCard";
 import { rehypePathLinks, textPaths, writtenText } from "./PathLinks";
 import { usePathLinks } from "../lib/path-presence";
 import { StreamChunk } from "./stream/Chunk";
-import { splitChunks } from "./stream/chunks";
-import { codeHighlight, hasLanguageFence, HighlightWanted, useAskHighlight, useBlockHighlight, useHighlight } from "./stream/highlight";
+import { assistantBlocks, type AssistantBlock } from "../lib/assistant-blocks";
+import { longMarkdownBlocks, splitChunks, type LongMarkdownBlock } from "./stream/chunks";
+import { canHighlightCode, codeHighlight, hasLanguageFence, HighlightWanted, useAskHighlight, useBlockHighlight, useHighlight } from "./stream/highlight";
 import { useMath } from "./stream/math";
 import { useReplyMotion } from "./stream/motion";
 import { repairStreamingMarkdown } from "./stream/repair";
@@ -429,7 +430,7 @@ function renderPre(children: React.ReactNode) {
   const code = () => textOf(children).replace(/\n$/, "");
   if (hasClass(codeClass(children), "math-display")) return <div className="whitespace-pre-wrap" data-math-pending="display">{`$$\n${code()}\n$$`}</div>;
   const lang = codeLanguage(children);
-  if (lang === "mermaid") return <MermaidPre>{children}</MermaidPre>;
+  if (lang === "mermaid" && canHighlightCode(textOf(children))) return <MermaidPre>{children}</MermaidPre>;
   // the assistant's cards (#1850): drawn with the extensions' components; a block that does not read stays code
   if (CARD_LANGUAGES.includes(lang)) return <AssistantCard lang={lang} code={textOf(children)} fallback={<CodeBlock lang={lang}>{children}</CodeBlock>} />;
   return <CodeBlock lang={lang}>{children}</CodeBlock>;
@@ -571,6 +572,7 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
             type="button"
             aria-label={t("ui-markdown.copy_code")}
             title={t("ui-markdown.copy_code")}
+            data-code-copy=""
             onClick={handleCopy}
             className={`touch-hit inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 transition-colors duration-150 ${
               copied ? "text-green" : "text-ink-3 hover:bg-hover-2 hover:text-ink focus-visible:text-ink"
@@ -583,6 +585,7 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
             type="button"
             aria-label={t("ui-markdown.toggle_wrap")}
             title={t("ui-markdown.toggle_wrap")}
+            data-code-wrap=""
             aria-pressed={wrapped}
             onClick={() => setWrapped((w) => !w)}
             className={`touch-hit inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 transition-colors duration-150 ${
@@ -723,17 +726,123 @@ function componentsFor(mid: string, cwd: string | undefined, readOnly = false): 
  */
 export const MarkdownOverride = createContext<{ source: string; text: string; rehype: PluggableList; components: Components; key: string } | null>(null);
 
-export const Markdown = memo(function Markdown({ text: own, small, compact, mid, cwd, streaming, fade, lineBreaks, askImages, readOnly, replyItem }: { text: string; small?: boolean; compact?: boolean; mid?: string; cwd?: string; streaming?: boolean; fade?: boolean; lineBreaks?: boolean; askImages?: boolean; readOnly?: boolean; replyItem?: string }) {
+type MarkdownProps = { text: string; small?: boolean; compact?: boolean; mid?: string; cwd?: string; streaming?: boolean; fade?: boolean; lineBreaks?: boolean; askImages?: boolean; readOnly?: boolean; replyItem?: string };
+const MAX_RICH_TEXT_CHARS = 250_000;
+
+export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const override = useContext(MarkdownOverride);
-  const over = override?.source === own ? override : null;
-  const raw = over ? over.text : own;
+  const over = override?.source === props.text ? override : null;
+  const text = useThrottledText(over?.text ?? props.text, Boolean(props.streaming));
+  return text.length > MAX_RICH_TEXT_CHARS
+    ? <LongMarkdown {...props} text={text} over={over} />
+    : <RichMarkdown {...props} text={text} over={over} />;
+});
+
+// Only an indivisible oversized block takes this path; surrounding blocks keep their usual formatting.
+function MarkdownText({ text, small, compact }: MarkdownProps) {
+  return <div className={`prose-j whitespace-pre-wrap [overflow-wrap:anywhere] ${small ? "prose-sm" : ""} ${compact ? "prose-compact" : ""}`}>{text}</div>;
+}
+
+type RenderProps = MarkdownProps & { over: React.ContextType<typeof MarkdownOverride> };
+type LongPart =
+  | { start: number; card: AssistantBlock }
+  | { start: number; code: { lang: string; content: string } }
+  | { start: number; text: string };
+
+function groupProse(prose: string, offset: number, blocks: LongMarkdownBlock[], maxGroupChars: number): LongPart[] {
+  const parts: LongPart[] = [];
+  let start = 0;
+  let previous = 0;
+  const flush = (next: number) => {
+    if (next > start) parts.push({ start: offset + start, text: prose.slice(start, next) });
+    start = next;
+  };
+  for (const block of blocks) {
+    if (block.end - start > maxGroupChars) flush(previous);
+    if (block.code) {
+      parts.push({ start: offset + block.start, code: block.code });
+      start = block.end;
+    } else if (block.end - block.start > maxGroupChars) {
+      flush(block.end);
+    }
+    previous = block.end;
+  }
+  flush(prose.length);
+  return parts;
+}
+
+function longParts(text: string): { parts: LongPart[]; definitions: string } {
+  const parts: LongPart[] = [];
+  const definitions: string[] = [];
+  // The Hub's fence scanner owns card ranges and ordinals, even for invalid or unfinished cards.
+  const cards = assistantBlocks(text);
+  const addProse = (offset: number, end: number) => {
+    const prose = text.slice(offset, end).replace(/\r\n?/g, "\n");
+    if (!prose.trim()) return;
+    if (prose.length <= MAX_RICH_TEXT_CHARS && !/^ {0,3}\[/m.test(prose)) {
+      parts.push({ start: offset, text: prose });
+      return;
+    }
+    const scanned = longMarkdownBlocks(prose, MAX_RICH_TEXT_CHARS);
+    for (const definition of scanned.definitions) definitions.push(definition);
+    for (const part of groupProse(prose, offset, scanned.blocks, MAX_RICH_TEXT_CHARS)) parts.push(part);
+  };
+  let start = 0;
+  for (const card of cards) {
+    addProse(start, card.start);
+    parts.push({ start: card.start, card });
+    start = card.end;
+  }
+  addProse(start, text.length);
+  const prefix = definitions.length ? definitions.join("\n") + "\n\n" : "";
+  const maxWithDefinitions = MAX_RICH_TEXT_CHARS - prefix.length;
+  if (maxWithDefinitions <= 0 || !prefix) return { parts, definitions: prefix };
+  return {
+    // Keep space for the shared definitions when several otherwise small blocks fill a group. An indivisible
+    // block that fits alone still gets rich rendering even if there is no room for the shared definitions.
+    parts: parts.flatMap((part) => {
+      if (!("text" in part) || part.text.length <= maxWithDefinitions ||
+          part.text.length > MAX_RICH_TEXT_CHARS || !part.text.includes("[")) return [part];
+      const { blocks } = longMarkdownBlocks(part.text, MAX_RICH_TEXT_CHARS);
+      return groupProse(part.text, part.start, blocks, maxWithDefinitions);
+    }),
+    definitions: prefix,
+  };
+}
+
+function LongMarkdown({ text, ...props }: RenderProps) {
+  const { parts, definitions } = useMemo(() => longParts(text), [text]);
+  const item = useContext(CardItem);
+  return (
+    <ReplyStreaming.Provider value={Boolean(props.streaming)}>
+      {parts.map((part) => {
+        if ("text" in part) {
+          if (part.text.length > MAX_RICH_TEXT_CHARS) {
+            return <MarkdownText key={part.start} text={part.text} small={props.small} compact={props.compact} />;
+          }
+          // Keep the first definition in source order when more than one span defines the same label.
+          const prefix = part.text.includes("[") && definitions.length + part.text.length <= MAX_RICH_TEXT_CHARS ? definitions : "";
+          return <RichMarkdown key={part.start} {...props} text={prefix + part.text} />;
+        }
+        const proseClass = `prose-j ${props.small ? "prose-sm" : ""} ${props.compact ? "prose-compact" : ""}`;
+        if ("card" in part) {
+          const { card } = part;
+          const code = <div className={proseClass}><CodeBlock lang={card.language}><code>{card.raw}</code></CodeBlock></div>;
+          return <AssistantCard key={part.start} lang={card.language} code={card.raw} block={!item || item.text === text ? card : undefined} fallback={code} />;
+        }
+        return <div key={part.start} className={proseClass}><CodeBlock lang={part.code.lang}><code>{part.code.content}</code></CodeBlock></div>;
+      })}
+    </ReplyStreaming.Provider>
+  );
+}
+
+function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, lineBreaks, askImages, readOnly, replyItem, over }: RenderProps) {
   const inheritedReadOnly = useReadOnlyFile();
   const ro = Boolean(readOnly || inheritedReadOnly);
   const components = useMemo<Components>(() => {
     const base = mid ? componentsFor(mid, cwd, ro) : markdownComponents;
     return over ? { ...base, ...over.components } : base;
   }, [mid, cwd, ro, over]);
-  const text = useThrottledText(raw, Boolean(streaming));
   const motion = useReplyMotion();
   const wordFade = useWordFade(Boolean(streaming) && motion, Boolean(fade && !streaming) && motion, text);
   const settled = streaming ? writtenText(text) : text;
@@ -808,7 +917,7 @@ export const Markdown = memo(function Markdown({ text: own, small, compact, mid,
       </ReplyPicturesContext.Provider>
     </HighlightWanted.Provider>
   );
-});
+}
 
 // remark-cjk-friendly: **bold** right next to full-width CJK punctuation is still emphasis (CommonMark's flanking rules miss it).
 const REMARK: PluggableList = [remarkGfm, remarkMath, remarkCjkFriendly];

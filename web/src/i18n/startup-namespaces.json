@@ -444,6 +444,7 @@
   "todos.status_",
   "ui-assistantcard.cannot_open",
   "ui-assistantcard.from_card",
+  "ui-assistantcard.unavailable",
   "ui-atoms",
   "ui-attachmenttray",
   "ui-errornotice",
