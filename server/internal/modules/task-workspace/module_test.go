@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -193,24 +192,12 @@ func (w *testWords) RunOwnerUtteranceTriage(context.Context) error {
 
 // The module is what runs the triage of the owner's words: it adds the job its manifest declares, and the job runs the
 // port's triage loop; a host with no port (registration-only) gets no job.
-func TestTaskWorkspaceRunsTheOwnerWordsTriage(t *testing.T) {
-	words := &testWords{}
-	h := &testHost{mux: http.NewServeMux(), words: words}
+func TestTaskWorkspaceDoesNotAutomaticallyCreateTasks(t *testing.T) {
+	h := &testHost{mux: http.NewServeMux(), words: &testWords{}}
 	if err := (Module{}).Register(h); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains((Module{}).Info().BackgroundJobs, ownerWordsTriageJob) {
-		t.Fatalf("the manifest's background_jobs %v lack %q", (Module{}).Info().BackgroundJobs, ownerWordsTriageJob)
-	}
-	run, ok := h.jobs[ownerWordsTriageJob]
-	if !ok || len(h.jobs) != 1 {
-		t.Fatalf("jobs = %v, want only %q", slices.Collect(maps.Keys(h.jobs)), ownerWordsTriageJob)
-	}
-	if err := run(t.Context()); err != nil || words.runs != 1 {
-		t.Fatalf("the job ran the triage %d times (err %v), want once", words.runs, err)
-	}
-	bare := &testHost{mux: http.NewServeMux()}
-	if err := (Module{}).Register(bare); err != nil || len(bare.jobs) != 0 {
-		t.Fatalf("without a port: err %v, jobs %d, want none", err, len(bare.jobs))
+	if len(h.jobs) != 0 || slices.Contains((Module{}).Info().BackgroundJobs, "owner-words-triage") {
+		t.Fatalf("automatic task creation must stay disabled: jobs=%v", h.jobs)
 	}
 }
