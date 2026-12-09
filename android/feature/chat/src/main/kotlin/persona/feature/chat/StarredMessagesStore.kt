@@ -236,7 +236,9 @@ class StarredMessagesStore(
             val now = state.value
             val removedRef = now.refs[source] == targetId
             val nextRefs = if (removedRef) now.refs - source else now.refs
-            val nextCount = if (removedRef) now.count?.minus(1)?.coerceAtLeast(0) else now.count
+            // Legacy snapshots can be absent from verified refs while still contributing to the total.
+            val removedSnapshot = now.snapshots.any { it.id == targetId }
+            val nextCount = if (removedRef || removedSnapshot) now.count?.minus(1)?.coerceAtLeast(0) else now.count
             val nextSnapshots = now.snapshots.filterNot { it.id == targetId }
             mutable.value = now.copy(
                 refs = nextRefs,

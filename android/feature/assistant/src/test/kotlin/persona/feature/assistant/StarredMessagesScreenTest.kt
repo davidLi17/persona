@@ -54,6 +54,7 @@ class StarredMessagesScreenTest {
     ) : StarredMessagesApi {
         val items = initial.toMutableList()
         var failNextAdd = false
+        var failNextRemove = false
         override suspend fun index() = StarredIndex(
             refs = items.map { StarredReference(it.id!!, it.machineId, it.sessionId, it.itemId, it.conversation, it.sourceFingerprint) },
             canWrite = canWrite,
@@ -69,6 +70,10 @@ class StarredMessagesScreenTest {
             return saved
         }
         override suspend fun remove(id: String): StarredSnapshot? {
+            if (failNextRemove) {
+                failNextRemove = false
+                error("remove failed")
+            }
             val found = items.firstOrNull { it.id == id } ?: return null
             items.remove(found)
             return found
@@ -140,6 +145,40 @@ class StarredMessagesScreenTest {
         rule.onNodeWithTag("starred-unstar").performClick()
         rule.waitUntil(5000) { rule.onAllNodesWithText("Release Checklist").fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithText("No matching messages").assertIsDisplayed()
+        assertEquals(1, api.items.size)
+        assertEquals(1, store.state.value.count)
+    }
+
+    @Test fun removingLastLegacySnapshotUpdatesTotalAndPersistsAfterReload() {
+        val api = FakeApi(listOf(sampleStars().first().copy(itemId = "line7#0")))
+        val store = StarredMessagesStore(api, offered = true)
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                StarredMessagesScreen(store = store, onBack = {}, onOpenOriginal = {})
+            }
+        }
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Release Checklist").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, store.state.value.count)
+        assertEquals(0, store.state.value.refs.size)
+
+        api.failNextRemove = true
+        rule.onNodeWithTag("starred-unstar").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Release Checklist").assertIsDisplayed()
+        assertEquals(1, api.items.size)
+        assertEquals(1, store.state.value.count)
+
+        rule.onNodeWithTag("starred-unstar").performClick()
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Release Checklist").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("No starred messages").assertIsDisplayed()
+        assertEquals(0, api.items.size)
+        assertEquals(0, store.state.value.count)
+        assertEquals(0, store.state.value.pending.size)
+
+        kotlinx.coroutines.runBlocking { store.refresh() }
+        rule.waitForIdle()
+        assertEquals(0, store.state.value.count)
+        assertEquals(0, store.state.value.snapshots.size)
     }
 
     @Test fun undoRestoresRemovedStarAfterCardDisposalAndSurfacesFailure() {
