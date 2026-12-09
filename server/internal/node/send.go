@@ -100,6 +100,9 @@ func (n *Node) paneFor(ctx context.Context, id string) (string, error) {
 }
 
 func (n *Node) send(ctx context.Context, id, text string, images []proto.Image, opts sendOpts) error {
+	if opts.TerminalInstance != "" && n.terminalInstance(ctx, id) != opts.TerminalInstance {
+		return n.terminalUnavailable(ctx)
+	}
 	// A new turn must not start while the previous turn's checkpoint is still reading the working tree: otherwise
 	// edits made by this turn would be attributed to the previous one (#12533).
 	if err := n.waitCheckpoint(ctx, id); err != nil {
@@ -121,6 +124,18 @@ func (n *Node) send(ctx context.Context, id, text string, images []proto.Image, 
 
 // sendLocked sends to the agent with its input lock held.
 func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.Image, opts sendOpts) error {
+	if opts.TerminalInstance != "" {
+		if n.terminalInstance(ctx, id) != opts.TerminalInstance {
+			return n.terminalUnavailable(ctx)
+		}
+		if a, ok := n.agent(id); !ok {
+			return n.terminalUnavailable(ctx)
+		} else if a.AgentStatus == proto.StatusWorking {
+			return n.terminalBusy(ctx)
+		}
+		opts.ApplySwitch, opts.SwitchNow, opts.CompactIfFull = false, false, false
+	}
+
 	if err := n.a2aSendReady(ctx, id); err != nil {
 		return err
 	}
@@ -143,18 +158,20 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		}
 		opts.ApplySwitch = true
 	}
-	if route, ok := sessionRouteFrom(ctx); ok && route.Kind == proto.SessionRouteAppServer {
-		return n.sendCodex(ctx, id, text, images)
-	}
-	if handled, err := n.sendCreatedCodexApp(ctx, id, text, images); handled {
-		return err
-	}
-	if route, ok := sessionRouteFrom(ctx); !ok || route.Kind != proto.SessionRouteTerminal {
-		if n.externalCodex(id) {
-			if n.codexResumable(ctx, id) { // nothing runs it: a stopped agent takes no messages (stopped.go, #4754)
-				return n.stoppedRefusal(id)
-			}
+	if opts.TerminalInstance == "" {
+		if route, ok := sessionRouteFrom(ctx); ok && route.Kind == proto.SessionRouteAppServer {
 			return n.sendCodex(ctx, id, text, images)
+		}
+		if handled, err := n.sendCreatedCodexApp(ctx, id, text, images); handled {
+			return err
+		}
+		if route, ok := sessionRouteFrom(ctx); !ok || route.Kind != proto.SessionRouteTerminal {
+			if n.externalCodex(id) {
+				if n.codexResumable(ctx, id) { // nothing runs it: a stopped agent takes no messages (stopped.go, #4754)
+					return n.stoppedRefusal(id)
+				}
+				return n.sendCodex(ctx, id, text, images)
+			}
 		}
 	}
 	selected, err := n.sessionSelectedSkills(ctx, id, text)
@@ -165,6 +182,9 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		return r
 	}
 	if _, live := n.agent(id); !live {
+		if opts.TerminalInstance != "" {
+			return n.terminalUnavailable(ctx)
+		}
 		// A claude in a pane Persona drives is typed into that pane below, not handed to an outside inbox and not
 		// resumed. One outside Persona's panes (the desktop app, another terminal) uses its peer inbox, or a
 		// refusal saying why not; never a second claude on the same transcript (claudebg.go).
@@ -179,6 +199,9 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		return n.exitAgent(ctx, id)
 	}
 	pane, err := n.paneFor(ctx, id)
+	if err != nil && opts.TerminalInstance != "" {
+		return n.terminalUnavailable(ctx)
+	}
 	if err != nil {
 		ctx = n.withResumeHost(ctx, id)
 	}
@@ -218,6 +241,9 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 				return derr
 			}
 			if useQueue {
+				if opts.TerminalInstance != "" {
+					return n.terminalBusy(ctx)
+				}
 				return n.sendCodexQueuedAppServer(ctx, id, text, images)
 			}
 		}
@@ -311,7 +337,7 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 			return err
 		}
 	}
-	if kind == "claude" {
+	if kind == "claude" && opts.TerminalInstance == "" {
 		// A queued ultracode switch goes in before this message while Claude rests; at work, the message joins Claude's
 		// own queue and the switch waits for the turn to end (ultracode.go). Whatever becomes of the switch (its
 		// ultracode_note says), the message is sent: only a command that may still sit in the input box is not typed
@@ -363,6 +389,16 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 	wasWorking := false
 	if current, ok := n.agent(id); ok {
 		wasWorking = current.AgentStatus == proto.StatusWorking
+	}
+	if opts.TerminalInstance != "" {
+		if n.terminalInstance(ctx, id) != opts.TerminalInstance {
+			return n.terminalUnavailable(ctx)
+		}
+		if a, ok := n.agent(id); !ok {
+			return n.terminalUnavailable(ctx)
+		} else if a.AgentStatus == proto.StatusWorking {
+			return n.terminalBusy(ctx)
+		}
 	}
 	typedAt := time.Now()
 	if kind == "codex" && codexWaitsForPaste() && host.ParsePane(pane).Kind != host.Botmux {

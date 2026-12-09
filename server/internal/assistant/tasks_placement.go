@@ -903,6 +903,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		permMode, _ := params["permission_mode"].(string)
 		t.deferredStart = &deferredTaskStart{text: deferredText, images: append([]proto.Image(nil), deferredImages...), clientMsgID: clientMsgID, permissionMode: permMode}
 	}
+	params["supervised_task"] = true
 	callNode := func() error {
 		if err := s.checkContinuationScope(t); err != nil {
 			return err

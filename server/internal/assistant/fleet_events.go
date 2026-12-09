@@ -436,6 +436,14 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 			return nil, true, err
 		}
 		session := p.SessionID.String()
+		if p.LocalTerminal != "" {
+			ctx = withLocalTerminal(ctx, machine, session, p.LocalTerminal)
+			if !s.localTerminalAllowed(ctx, machine, session) {
+				p.LocalTerminal = ""
+			} else {
+				p.Assistant = true
+			}
+		}
 		ctx = withNodeCallerCwd(ctx, machine, session, p.CallerCwd)
 		if p.VisibilityOnly {
 			decision := s.toolVisibilityDecision(ctx, machine, session, false)
@@ -473,6 +481,12 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		p, err := mcpdedup.DecodeRequest(params)
 		if err != nil {
 			return nil, true, err
+		}
+		if p.LocalTerminal() != "" {
+			ctx = withLocalTerminal(ctx, machine, p.SessionID(), p.LocalTerminal())
+			if !s.localTerminalAllowed(ctx, machine, p.SessionID()) {
+				return proto.TextResult(localTerminalRefusal().Error(), true), true, nil
+			}
 		}
 		ctx = withNodeCallerCwd(ctx, machine, p.SessionID(), p.CallerCwd())
 		ctx = devicewire.WithSourcePermission(ctx, proto.SourcePermission{})

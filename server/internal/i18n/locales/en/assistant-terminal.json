@@ -1,0 +1,4 @@
+{
+  "unavailable": "The original terminal session is no longer available. Nothing was sent.",
+  "busy": "The original terminal session is busy. The message must stay queued for this session."
+}

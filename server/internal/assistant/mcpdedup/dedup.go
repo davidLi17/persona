@@ -358,6 +358,7 @@ func (d *Deduper) Cleanup(ctx context.Context, st Store) {
 // such as call_id and wait_updates are intentionally excluded so retries over a new connection match the same digest.
 func Digest(machine string, req Request) string {
 	payload := struct {
+		LocalTerminal          string `json:"local_terminal,omitempty"`
 		Machine                string `json:"machine"`
 		SessionID              string `json:"session_id"`
 		Name                   string `json:"name"`
@@ -368,6 +369,7 @@ func Digest(machine string, req Request) string {
 		VisibilityUnattributed bool   `json:"visibility_unattributed"`
 		VerifiedEventCaller    bool   `json:"verified_event_caller"`
 	}{
+		LocalTerminal:          req.localTerminal,
 		Machine:                machine,
 		SessionID:              req.sessionID,
 		Name:                   req.name,

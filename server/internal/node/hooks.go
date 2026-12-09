@@ -286,6 +286,12 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 		}
 		// The assistant's only when the node says so too (clicall.go mcpSession).
 		session, assistant, rt := n.mcpSession(c, req)
+		terminal := ""
+		if !assistant {
+			if id, instance := n.localTerminalCaller(ctx, c, req); id != "" {
+				session, terminal = id, instance
+			}
+		}
 		if assistant {
 			session = n.canonicalAssistantSession(session)
 		}
@@ -304,6 +310,7 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			mcpSID = n.guestMCPSessionID(session)
 		}
 		params := mcpToolsParams(req.Input, mcpSID, assistant, guest)
+		params.LocalTerminal = terminal
 		params.CallerCwd = n.mcpCallerCwd(c, session)
 		// A supervision round's process asks for its narrower set (assistant_round.go); a manager that does not know
 		// it gives the whole list.
@@ -344,6 +351,12 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 		}
 		var res proto.ToolResult
 		session, assistant, rt := n.mcpSession(c, req)
+		terminal := ""
+		if !assistant {
+			if id, instance := n.localTerminalCaller(ctx, c, req); id != "" {
+				session, terminal = id, instance
+			}
+		}
 		if assistant {
 			session = n.canonicalAssistantSession(session)
 		}
@@ -387,6 +400,9 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			resp = toolVisibilityDenied()
 			break
 		}
+		if terminal != "" {
+			ctx = context.WithValue(ctx, terminalCallerKey{}, terminal)
+		}
 		if req.Name == toolMailSaveAttachment { // writes on this machine (mailattachment.go)
 			resp = n.saveMailAttachment(ctx, req.Args, sid, assistant, guest)
 			break
@@ -408,7 +424,7 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			mcpSID = n.guestMCPSessionID(sid)
 		}
 		params := map[string]any{"name": req.Name, "args": req.Args, "session_id": mcpSID,
-			"assistant": assistant, "guest": guest, "op_id": mcpOpID(req.OpID)}
+			"assistant": assistant, "guest": guest, "op_id": mcpOpID(req.OpID), "local_terminal": terminal}
 		if req.Name == assistantwire.ExpandEventTool {
 			params["verified_event_caller"] = true
 		}

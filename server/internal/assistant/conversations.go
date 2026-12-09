@@ -278,6 +278,8 @@ func validSessionID(id string) bool { return sessionIDRe.MatchString(id) }
 // --- messages between conversations ---
 
 type relayMsg struct {
+	TerminalInstance string `json:"terminal_instance,omitempty"`
+	TargetMachine    string `json:"target_machine,omitempty"`
 	// OnceID preserves a relay's delivery identity when its queued text is refreshed
 	// (supervision digest refresh or a consumed detached continuation).
 	OnceID string `json:"once_id,omitempty"`
@@ -1189,6 +1191,8 @@ func (msg relayMsg) source() *proto.MessageSource {
 		return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Persona"}
 	}
 	switch msg.Tool {
+	case terminalFollowupTool:
+		return &proto.MessageSource{Kind: proto.SourceFollowup, Title: msg.FromTitle}
 	case "conversation_send", "conversation_new":
 		return &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: msg.From, Title: msg.FromTitle}
 	case superviseTool:
@@ -1230,6 +1234,13 @@ func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg rela
 // sendRelay performs the assistant.send RPC for a relayed message without marking supervision delivery complete.
 // Supervision callers confirm the user item in the destination transcript before completing delivery (#12567).
 func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMsg) (superviseRoundReply, bool, error) {
+	if msg.TerminalInstance != "" {
+		if msg.TargetMachine != machine {
+			return superviseRoundReply{}, false, localTerminalRefusal()
+		}
+		return superviseRoundReply{}, false, s.sendTerminal(ctx, machine, to, msg.TerminalInstance, msg.Text, relayMsgID(to, msg), msg.source())
+	}
+
 	if !supervisionRelayAllowed(s.supervisionMode(ctx), msg) {
 		return superviseRoundReply{}, false, errSupervisionSuppressed // the last look before the send: a timer or a drain that was already running
 	}
@@ -1579,6 +1590,9 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 	now := time.Now()
 	for i, c := range list {
 		id := c.SessionID
+		if len(b.st.Queue[id]) > 0 && b.st.Queue[id][0].TerminalInstance != "" && b.st.Queue[id][0].TargetMachine != machine {
+			continue
+		}
 		if len(b.st.Queue[id]) == 0 || b.replacing[id] || undeliveredWaiting[i] {
 			continue
 		}

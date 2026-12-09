@@ -40,7 +40,8 @@ var askLaterKeep = 24 * time.Hour
 
 // askLater is the record of a question asked without waiting, until its conversation was told how it ended.
 type askLater struct {
-	Interaction proto.Interaction `json:"interaction"`
+	TerminalInstance string            `json:"terminal_instance,omitempty"`
+	Interaction      proto.Interaction `json:"interaction"`
 	// Message is what the conversation is told, set once the card ended; EndedAt is when.
 	Message string    `json:"message,omitempty"`
 	EndedAt time.Time `json:"ended_at,omitzero"`
@@ -73,7 +74,7 @@ func (s *Service) askLaterStart(ctx context.Context, ix proto.Interaction) (stri
 		b.mu.Unlock()
 		return "", fmt.Errorf("not asked: %d questions asked with wait false still wait for the user (at most %d)", len(b.list), askLaterMax)
 	}
-	b.list = append(b.list, askLater{Interaction: ix})
+	b.list = append(b.list, askLater{Interaction: ix, TerminalInstance: terminalIdentity(ctx, ix.MachineID, ix.SessionID)})
 	if err := s.saveAskLaterLocked(ctx); err != nil {
 		b.list = slices.DeleteFunc(b.list, func(a askLater) bool { return a.Interaction.ID == ix.ID })
 		b.mu.Unlock()
@@ -218,7 +219,7 @@ func (s *Service) askLaterEnded(ctx context.Context, q *question, r proto.Resolu
 	if !ok {
 		return errors.New("the question's record can't be read or written")
 	}
-	a := askTodo{TodoID: ix.ID, MachineID: ix.MachineID, SessionID: ix.SessionID}
+	a := askTodo{TodoID: ix.ID, MachineID: ix.MachineID, SessionID: ix.SessionID, TerminalInstance: s.askTerminalInstance(ix.ID)}
 	title := "提问「" + clip(oneLine(questionLine(ix)), 40) + "」" // i18n-ignore: a label of the relay queue, as a task notice's
 	// The owner's answer goes in though they are talking in the conversation (relayMsg.Owner); a card that closed or
 	// ran out is the system's to tell and waits for them as any late answer does (relay_presence.go).
@@ -339,4 +340,17 @@ func (s *Service) askLaterExpired(ix proto.Interaction, r proto.Resolution) bool
 		return true
 	}
 	return r.Dismiss && r.Reason == "" && r.AnsweredBy == "" && len(r.Answers) == 0 && !time.Now().Before(ix.ExpiresAt)
+}
+
+// askTerminalInstance retains the original transport for async answers and deadline-created todos.
+func (s *Service) askTerminalInstance(id string) string {
+	b := &s.askLaters
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, a := range b.list {
+		if a.Interaction.ID == id {
+			return a.TerminalInstance
+		}
+	}
+	return ""
 }

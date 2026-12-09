@@ -34,6 +34,7 @@ func MergeNodeSession(newer *NodeSession, older NodeSession) {
 	newer.startUnknownOverride = &mergedStartUnknown
 
 	newer.RemoteAgent = newer.RemoteAgent || older.RemoteAgent
+	newer.SupervisedTask = newer.SupervisedTask || older.SupervisedTask
 	newer.RuntimeAssistant = newer.RuntimeAssistant || older.RuntimeAssistant
 	newer.IsSubagent = newer.IsSubagent || older.IsSubagent
 	// external_resume is written on every put, so the SQL COALESCE over an existing boolean keeps the first put's

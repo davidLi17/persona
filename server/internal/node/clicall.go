@@ -38,11 +38,15 @@ var errNoPeer = errors.New("the process at the other end of a socket is not know
 
 // assistantCaller is the assistant conversation whose process is c's peer or an ancestor of it.
 func (n *Node) assistantCaller(c net.Conn) (string, bool) {
-	pid, err := peerPID(c)
+	pid, err := ccPluginPeerPID(c)
 	if err != nil {
 		return "", false
 	}
-	return n.assistantOf(pid, parentPID)
+	line := verifiedTerminalLineage(pid)
+	if n.supervisedTerminalSession(line) != "" {
+		return "", false
+	}
+	return n.assistantOf(pid, terminalParent(line))
 }
 
 // assistantOf is the assistant conversation whose process is pid or an ancestor of it (parent gives a process's).
@@ -156,8 +160,16 @@ func (n *Node) mcpSession(c net.Conn, req sockRequest) (string, bool, *runtimeCo
 		}
 		return req.SessionID, false, nil
 	}
-	pid, err := peerPID(c)
-	if id, rt, ok := n.mcpAssistantOf(pid, err, parentPID, req.SessionID); ok {
+	pid, err := ccPluginPeerPID(c)
+	parent := parentPID
+	if err == nil {
+		line := verifiedTerminalLineage(pid)
+		if worker := n.supervisedTerminalSession(line); worker != "" {
+			return worker, false, nil
+		}
+		parent = terminalParent(line)
+	}
+	if id, rt, ok := n.mcpAssistantOf(pid, err, parent, req.SessionID); ok {
 		return id, true, rt
 	}
 	n.logf("%s: the caller (pid %d) says it is the assistant, but its process is not one Persona runs for the assistant: answered as an agent's", req.Kind, pid)
@@ -353,6 +365,22 @@ func verifiedSessionRequiredMsg(name string) string {
 // task_plan, the decisions of the Agent's own to-do, …). A call that names no known Agent session gets the assistant's
 // check below, unchanged; no Agent-side exception grants connector access.
 func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.ToolResult {
+	if id, instance := n.localTerminalCaller(ctx, c, req); id != "" {
+		var res proto.ToolResult
+		if n.peer == nil {
+			return proto.TextResult("Persona hub is not connected", true)
+		}
+		ctx = context.WithValue(ctx, terminalCallerKey{}, instance)
+		if req.Name == toolMailSaveAttachment {
+			return n.saveMailAttachment(ctx, req.Args, id, false, false)
+		}
+		params := map[string]any{"name": req.Name, "args": req.Args, "session_id": id, "assistant": false, "local_terminal": instance}
+		if err := n.peer.Call(ctx, "mcp.call", params, &res); err != nil {
+			return proto.TextResult(err.Error(), true)
+		}
+		return res
+	}
+
 	boundAsst, isAsstCaller := n.assistantCaller(c)
 	if slices.Contains(callerTools, req.Name) {
 		session, assistant := "", false
@@ -469,6 +497,9 @@ func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.T
 // a2aCaller binds a shell or MCP process to a local execution session. The
 // requested session alone is never sufficient to read another agent's mailbox.
 func (n *Node) a2aCaller(ctx context.Context, c net.Conn, req sockRequest, claimed string) (string, bool) {
+	if id, _ := n.localTerminalCaller(ctx, c, req); id != "" && (claimed == "" || claimed == id) {
+		return id, false
+	}
 	if id, ok := n.assistantCaller(c); ok {
 		n.mu.Lock()
 		p := n.procs[id]

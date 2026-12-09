@@ -49,7 +49,7 @@ func (n *Node) saveMailAttachment(ctx context.Context, args json.RawMessage, ses
 			return out, errors.New("Persona hub is not connected")
 		}
 		err := n.peer.Call(ctx, proto.MethodMailAttachment, proto.MailAttachmentRequest{AccountID: a.AccountID, UID: a.UID,
-			Mailbox: a.Mailbox, AttachmentID: a.AttachmentID, SessionID: session, Assistant: assistant, Guest: guest}, &out)
+			Mailbox: a.Mailbox, AttachmentID: a.AttachmentID, SessionID: session, Assistant: assistant, Guest: guest, LocalTerminal: terminalContextInstance(ctx)}, &out)
 		return out, err
 	})
 }

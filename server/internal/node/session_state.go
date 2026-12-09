@@ -19,6 +19,7 @@ import (
 // is Persona's (takesReport, close and decorate's StartedByPersona go by that): what the node only observes of the
 // user's own sessions never goes in (ultracode.go keeps that in memory, #5510).
 type stateFile struct {
+	authorityLoaded bool
 	// persistMu orders each snapshot and Sessions mutation with its persist callback. Acquire it before mu and release
 	// it only after persist returns; neither n.mu nor mu is held across persist. Node recovery/ultracode writers take
 	// their recoveryPersistMu / ultracodeState.persistMu before this lock (releasing n.mu after their own snapshots),
@@ -36,7 +37,10 @@ type stateFile struct {
 }
 
 type sessionState struct {
-	ModelSource modelhttp.Source `json:"model_source,omitzero"`
+	SupervisedPending bool `json:"supervised_pending,omitempty"`
+	// SupervisedTask is permanent dispatch provenance, independent of task placement or completion.
+	SupervisedTask bool             `json:"supervised_task,omitempty"`
+	ModelSource    modelhttp.Source `json:"model_source,omitzero"`
 
 	SegmentRetired bool `json:"segment_retired,omitempty"`
 	// RetiredAtEpoch and MinSegmentEpoch are the segment's optional monotonic fence (#18578): the logical epoch its
@@ -271,6 +275,7 @@ func (s *stateFile) merge(m map[string]sessionState) {
 }
 
 func (v *sessionState) keepLaunchMetadata(previous sessionState) {
+	v.SupervisedTask = v.SupervisedTask || previous.SupervisedTask || previous.TaskID != ""
 	v.Cwd = cmp.Or(v.Cwd, previous.Cwd)
 	v.Launcher = cmp.Or(v.Launcher, previous.Launcher)
 	v.InheritedTitle = cmp.Or(v.InheritedTitle, previous.InheritedTitle)
@@ -293,6 +298,7 @@ func observationOnly(v sessionState) bool {
 // beginLoad and endLoad bracket loading the hub's copy (loading).
 func (s *stateFile) beginLoad() {
 	s.mu.Lock()
+	s.authorityLoaded = false
 	if s.loading == nil {
 		s.loading = make(chan struct{})
 	}
@@ -803,10 +809,18 @@ func (s *stateFile) delete(id string) {
 	defer s.persistMu.Unlock()
 	s.mu.Lock()
 	old, had := s.Sessions[id]
-	delete(s.Sessions, id)
+	if old.SupervisedTask {
+		old.Pane = ""
+		s.Sessions[id] = old
+	} else {
+		delete(s.Sessions, id)
+	}
 	delete(s.provisionalGuestRooms, id)
 	persist := s.persist
 	s.mu.Unlock()
+	if had && old.SupervisedTask && persist != nil {
+		persist(id, old)
+	}
 	if had && old.GuestRoomID != "" && persist != nil {
 		old.GuestRoomID = ""
 		persist(id, old)

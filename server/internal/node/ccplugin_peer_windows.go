@@ -17,8 +17,8 @@ import (
 // AF_UNIX socket, on Windows 10 1803 and later.
 const sioAFUnixGetPeerPID = 0x58000100
 
-// ccPluginPeerPID is the process at the other end of a node socket connection. Only the plugin's requests ask for it
-// here: peerPID stays unknown on Windows for its other callers (peer_other.go), whose fallbacks expect that.
+// ccPluginPeerPID is the kernel-reported process at the other end of a node socket connection.
+// Plugin and authenticated local-tool callers share it; unrelated peerPID compatibility paths stay unchanged.
 func ccPluginPeerPID(c net.Conn) (int, error) {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {

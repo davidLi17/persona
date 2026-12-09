@@ -12,13 +12,14 @@ const MaxMailAttachment = 25 << 20
 // MailAttachmentRequest asks for one attachment: the arguments of mail_save_attachment that name it, and who called
 // the tool. Which machine asks is the connection's, never a field.
 type MailAttachmentRequest struct {
-	AccountID    string `json:"account_id"`
-	UID          uint32 `json:"uid"`
-	Mailbox      string `json:"mailbox,omitempty"`
-	AttachmentID string `json:"attachment_id"`
-	SessionID    string `json:"session_id,omitempty"`
-	Assistant    bool   `json:"assistant,omitempty"`
-	Guest        bool   `json:"guest,omitempty"`
+	LocalTerminal string `json:"local_terminal,omitempty"`
+	AccountID     string `json:"account_id"`
+	UID           uint32 `json:"uid"`
+	Mailbox       string `json:"mailbox,omitempty"`
+	AttachmentID  string `json:"attachment_id"`
+	SessionID     string `json:"session_id,omitempty"`
+	Assistant     bool   `json:"assistant,omitempty"`
+	Guest         bool   `json:"guest,omitempty"`
 }
 
 // MailAttachment is one attachment as the mail says it (Filename is the sender's, not cleaned) and its decoded bytes.

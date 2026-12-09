@@ -118,6 +118,7 @@ func (d ToolVisibilityDecision) Filter(tools []proto.Tool, canonicalName func(st
 // MCPToolsQuery is a node's discovery request. WithVisibility opts into decision metadata used only by that node.
 // VisibilityOnly skips catalog work on an attributed local call whose decision needs to be checked.
 type MCPToolsQuery struct {
+	LocalTerminal string `json:"local_terminal,omitempty"`
 	// These caller fields are explicit on the wire, including for an unattributed non-assistant caller.
 	SessionID      wireids.SessionID `json:"session_id"`
 	Assistant      bool              `json:"assistant"`
