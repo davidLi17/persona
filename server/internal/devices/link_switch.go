@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -269,7 +268,7 @@ func customDataDir(info proto.NodeInfo) bool {
 	if info.Home == "" || info.DataDir == "" {
 		return false
 	}
-	return filepath.Clean(info.DataDir) != filepath.Join(info.Home, ".persona") && info.DataDir != info.Home+`\.persona`
+	return !proto.NodeSame(info.DataDir, proto.NodeJoin(info.Home, ".persona"))
 }
 
 // lsArch: a platform Persona Link is switched to from here.

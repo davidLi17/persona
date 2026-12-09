@@ -2,7 +2,7 @@ package hub
 
 import (
 	"net/http"
-	"path"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -22,9 +22,9 @@ func (m *Machine) assistantCwdOf(id string) string {
 		return ""
 	}
 	if m.info.DataDir != "" {
-		return path.Join(m.info.DataDir, name)
+		return proto.NodeJoin(m.info.DataDir, name)
 	}
-	return path.Join(m.info.Home, ".persona", name)
+	return proto.NodeJoin(m.info.Home, ".persona/"+name)
 }
 
 // isAssistant: s is one of the headless conversations of m's manager's assistant (its own directory or its health
@@ -40,12 +40,15 @@ func isMeetingRoomCwd(cwd string) bool {
 	if cwd == "" {
 		return false
 	}
-	clean := path.Clean(path.Clean(cwd))
-	parent := path.Base(path.Dir(clean))
+	clean := proto.NodeClean(cwd)
+	parent := proto.NodeBase(proto.NodeDir(clean))
+	if proto.WindowsPath(cwd) {
+		parent = strings.ToLower(parent)
+	}
 	if parent != "guest-meeting" {
 		return false
 	}
-	name := path.Base(clean)
+	name := proto.NodeBase(clean)
 	return name != "" && name != "." && name != "/"
 }
 
@@ -63,7 +66,7 @@ func isAssistantOf(s proto.Session, dir, owner string) bool {
 		return false
 	}
 	// The working directory may go through a symlinked home; runtimes and offline assistants have no host pane.
-	return s.Cwd == dir || identity.IsAssistantDirOf(s.Cwd, owner)
+	return proto.NodeSame(s.Cwd, dir) || identity.IsAssistantDirOf(s.Cwd, owner)
 }
 
 // assistantRoutes are the skills the assistant's machine has and the assistant's own routes, relayed to it.

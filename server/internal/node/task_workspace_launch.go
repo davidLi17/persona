@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -90,7 +89,7 @@ func (e *workspaceExecutor) startSession(ctx context.Context, req taskworkspace.
 	if err := json.Unmarshal(params, &in); err != nil {
 		return nil, err
 	}
-	if in.Cwd != j.Plan.RootPath || in.Resume != "" || in.InPane != "" || in.Async ||
+	if !proto.NodeSame(in.Cwd, j.Plan.RootPath) || in.Resume != "" || in.InPane != "" || in.Async ||
 		!req.TaskDispatch && (in.Workspace != "" || in.Task != "") {
 		return problem("invalid_input")
 	}
@@ -164,7 +163,7 @@ func (e *workspaceExecutor) startSession(ctx context.Context, req taskworkspace.
 	if err := e.recordLaunchSession(s.SessionID); err != nil {
 		return nil, err
 	}
-	if filepath.Clean(s.Cwd) != j.Plan.RootPath {
+	if !proto.NodeSame(s.Cwd, j.Plan.RootPath) {
 		return problem("result_mismatch")
 	}
 	if s.StartError != "" {
@@ -239,7 +238,7 @@ func (e *workspaceExecutor) observedLaunch(ctx context.Context) *proto.Session {
 		}
 		var match *proto.Session
 		for _, row := range e.n.sessionList(ctx, true) {
-			if row.Assistant || row.Starting || row.Archived || row.StartError != "" || row.Cwd != e.journal.Plan.RootPath {
+			if row.Assistant || row.Starting || row.Archived || row.StartError != "" || !proto.NodeSame(row.Cwd, e.journal.Plan.RootPath) {
 				continue
 			}
 			if row.SourceKind != proto.SourceRuntime && !row.StartedByPersona {
@@ -273,7 +272,7 @@ func (e *workspaceExecutor) observedLaunch(ctx context.Context) *proto.Session {
 			}
 			row.Cwd = e.n.backendAgentCwd(ctx, a, true)
 		}
-		if row.Cwd != e.journal.Plan.RootPath {
+		if !proto.NodeSame(row.Cwd, e.journal.Plan.RootPath) {
 			continue
 		}
 		switch row.Status {
@@ -304,7 +303,7 @@ func (e *workspaceExecutor) launchStopped(ctx context.Context) bool {
 			return false
 		}
 		row, ok := h.row(id)
-		return ok && row.Cwd == e.journal.Plan.RootPath && !row.Starting && row.Status == proto.StatusOffline && (row.Archived || row.StartError != "")
+		return ok && proto.NodeSame(row.Cwd, e.journal.Plan.RootPath) && !row.Starting && row.Status == proto.StatusOffline && (row.Archived || row.StartError != "")
 	}
 	if err := n.refreshHostInventory(ctx, true); err != nil {
 		return false
@@ -316,7 +315,7 @@ func (e *workspaceExecutor) launchStopped(ctx context.Context) bool {
 		return true
 	}
 	for _, s := range n.sessionList(ctx, false) {
-		if s.SessionID == id && !s.Starting && s.Cwd == e.journal.Plan.RootPath {
+		if s.SessionID == id && !s.Starting && proto.NodeSame(s.Cwd, e.journal.Plan.RootPath) {
 			return s.Status == proto.StatusInterrupted || s.Status == proto.StatusOffline && (s.ReadOnlyReason == stoppedReason || s.Archived || s.StartError != "")
 		}
 	}

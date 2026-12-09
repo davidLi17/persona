@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import type { WindowState } from "./window-state.js";
 
@@ -6,7 +6,11 @@ import type { WindowState } from "./window-state.js";
 export class JSONStore {
   private static pendingWrites = new Map<string, Promise<void>>();
   private static writeSequence = 0;
-  constructor(private readonly file: string) {}
+  private readonly key: string;
+  constructor(private readonly file: string) {
+    const absolute = resolve(file);
+    this.key = process.platform === "win32" ? absolute.toLowerCase() : absolute;
+  }
   static inUserData(userData: string): JSONStore { return new JSONStore(join(userData, "desktop-state.json")); }
 
   async read<T>(): Promise<T | undefined> {
@@ -19,7 +23,7 @@ export class JSONStore {
   async update(patch: Record<string, unknown>): Promise<void> {
     // Updates read the state written by the preceding operation, not a stale concurrent snapshot.
     // Store instances are lightweight, so coordinate by their shared state path.
-    const previousWrite = JSONStore.pendingWrites.get(this.file) ?? Promise.resolve();
+    const previousWrite = JSONStore.pendingWrites.get(this.key) ?? Promise.resolve();
     const operation = previousWrite.then(async () => {
       const previous = await this.read<Record<string, unknown>>() ?? {};
       const next = { ...previous, ...patch };
@@ -33,10 +37,10 @@ export class JSONStore {
       }
     });
     const tail = operation.catch(() => {});
-    JSONStore.pendingWrites.set(this.file, tail);
+    JSONStore.pendingWrites.set(this.key, tail);
     void tail.finally(() => {
-      if (JSONStore.pendingWrites.get(this.file) === tail) {
-        JSONStore.pendingWrites.delete(this.file);
+      if (JSONStore.pendingWrites.get(this.key) === tail) {
+        JSONStore.pendingWrites.delete(this.key);
       }
     });
     return operation;

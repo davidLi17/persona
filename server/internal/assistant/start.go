@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -111,7 +110,7 @@ func (s *Service) assistantPrompt(ctx context.Context, here string, larkCLI bool
 	if i := slices.IndexFunc(devices, func(d Device) bool { return d.ID == here }); i >= 0 {
 		d.OnHub = devices[i].Kind == "local"
 		if cwd := s.assistantCwd(devices[i]); cwd != "" {
-			d.StateDir = path.Dir(cwd)
+			d.StateDir = proto.NodeDir(cwd)
 		}
 	}
 	for _, m := range devices {

@@ -71,7 +71,7 @@ func (n *Node) resolvedCodexAssistantDir(id string, st sessionState, pass *codex
 			return false
 		}
 		if v.Cwd != "" {
-			if v.Cwd == cwd {
+			if proto.NodeSame(v.Cwd, cwd) {
 				resolved = cwd
 			}
 			return false

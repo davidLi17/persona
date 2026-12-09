@@ -376,7 +376,7 @@ func (m *Machine) claudeDirsState(ctx context.Context) claudeDirsState {
 		st.Dirs, st.Live = res.Dirs, true
 	}
 	has := func(d string) bool {
-		return slices.ContainsFunc(st.Dirs, func(c proto.ClaudeDir) bool { return c.Path == d })
+		return slices.ContainsFunc(st.Dirs, func(c proto.ClaudeDir) bool { return proto.NodeSame(c.Path, d) })
 	}
 
 	// What the node did not list: configured ones it was not told about (blocked), and, from an older or offline

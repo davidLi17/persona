@@ -71,7 +71,7 @@ func (n *Node) checkTaskDirectory(id, cwd, launcher string) error {
 	if err != nil {
 		return err
 	}
-	if previous.Cwd != w.Cwd || st.Launcher != launcher {
+	if !proto.NodeSame(previous.Cwd, w.Cwd) || st.Launcher != launcher {
 		return errors.New("task execution context differs from this conversation; start a new conversation")
 	}
 	return nil

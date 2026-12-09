@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/proto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,7 +84,7 @@ func (n *Node) taskCodexChannel(ctx context.Context, launcher, cwd string, argv 
 		}
 	}
 	for _, env := range []map[string]string{probe.Env, probe.Shell} {
-		if home := env["CODEX_HOME"]; home != "" && filepath.Clean(home) != filepath.Clean(n.codexHome()) {
+		if home := env["CODEX_HOME"]; home != "" && !proto.NodeSame(home, n.codexHome()) {
 			return false
 		}
 		if env["CODEX_CONFIG_DIR"] != "" {

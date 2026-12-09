@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"net/http"
-	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -81,7 +80,7 @@ func (s *Service) searchRoutes() {
 // searchTitleOf is the title a conversation is found by: none for the main one (shown as Persona) or one not named yet.
 func searchTitleOf(c proto.Session, main string) string {
 	t := strings.TrimSpace(c.Title)
-	if c.SessionID == main || t == "" || t == "Claude Code" || t == path.Base(c.Cwd) {
+	if c.SessionID == main || t == "" || t == "Claude Code" || t == proto.NodeBase(c.Cwd) {
 		return ""
 	}
 	return t

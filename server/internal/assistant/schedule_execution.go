@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/proto"
 	"net/http"
 	"reflect"
 	"slices"
@@ -109,7 +110,7 @@ func (s *Service) taskSourceCwd(ctx context.Context, t Task) (string, bool) {
 		return "", false
 	}
 	cwd, err := s.prepareSpace(ctx, t.MachineID, t.Space)
-	return cwd, err == nil && cwd != "" && c.Cwd == cwd
+	return cwd, err == nil && cwd != "" && proto.NodeSame(c.Cwd, cwd)
 }
 
 // resolvedTaskCwd is the prepared default (or space) directory a task without a directory of its own runs in, as the

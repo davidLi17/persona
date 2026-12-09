@@ -10,7 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/deeplink"
-	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -282,7 +281,7 @@ func (r *Reader) targets(ctx context.Context, machine string, from time.Time) ([
 			seen[[2]string{m, c.SessionID}] = true
 			title := strings.TrimSpace(c.Title)
 			if title == "" || title == "Claude Code" {
-				title = path.Base(c.Cwd)
+				title = proto.NodeBase(c.Cwd)
 			}
 			out = append(out, ownerTarget{machine: m, machineName: names[m], session: c.SessionID,
 				title: title, link: link(m, c.SessionID, false), pane: c.PaneID})

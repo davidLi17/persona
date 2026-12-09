@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/proto"
 	"io"
 	"net/http"
 	"strings"
@@ -43,7 +44,7 @@ func (s *Service) skillImportTarget(ctx context.Context) (skillImportTarget, err
 		id = assistantwire.AssistantID
 	}
 	scope := id + "\x00" + machine
-	sum := sha256.Sum256([]byte(scope + "\x00" + s.assistantCwd(d)))
+	sum := sha256.Sum256([]byte(scope + "\x00" + proto.NodeKey(s.assistantCwd(d))))
 	return skillImportTarget{machine, d.Name, s.assistantRel(), scope, hex.EncodeToString(sum[:])}, nil
 }
 

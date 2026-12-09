@@ -2353,7 +2353,7 @@ func (n *Node) persistAssistantSendMetadata(id, launcher, cwd string, execution 
 		modelChanged := !fromRecovery && (st.Model != execution.Model || st.ModelFingerprint != execution.Fingerprint ||
 			st.ModelEffort != execution.Effort || st.ModelFromRecovery && !execution.PersistedModel)
 		awaitingInput := !resume && !hasInput && !st.AwaitingFirstMessage
-		if !launcherChanged && !modelChanged && !awaitingInput && st.Cwd == cwd &&
+		if !launcherChanged && !modelChanged && !awaitingInput && proto.NodeSame(st.Cwd, cwd) &&
 			st.Origin == execution.Origin && st.OriginKnown == execution.OriginKnown && st.ModelSource == execution.Source &&
 			st.IsMain == execution.IsMain && st.MainCompactWindow == execution.MainCompactWindow &&
 			st.ConfigDir == execution.ConfigDir && st.FollowsSetting == execution.FollowsSetting &&

@@ -1,8 +1,6 @@
 package proto
 
 import (
-	"path"
-	"path/filepath"
 	"strings"
 )
 
@@ -16,11 +14,11 @@ func ExpandHome(p, home string) string {
 		return home
 	}
 	if rest, ok := strings.CutPrefix(p, "~/"); ok {
-		return filepath.Join(home, rest)
+		return NodeJoin(home, rest)
 	}
-	if filepath.Separator == '\\' {
+	if WindowsPath(home) {
 		if rest, ok := strings.CutPrefix(p, `~\`); ok {
-			return filepath.Join(home, rest)
+			return NodeJoin(home, rest)
 		}
 	}
 	return p
@@ -31,17 +29,14 @@ func ExpandHome(p, home string) string {
 // /home/me -> /data/home/me. Anything else, and every dir when either home is unknown or they are the same, comes back
 // unchanged.
 func HomeNamed(dir, home, real string) string {
-	if home == "" || real == "" || !strings.HasPrefix(home, "/") || !strings.HasPrefix(real, "/") {
+	if !NodeAbs(home) || !NodeAbs(real) || WindowsPath(home) != WindowsPath(real) {
 		return dir
 	}
-	home, real = path.Clean(home), path.Clean(real)
-	if home == real {
+	if NodeSame(home, real) {
 		return dir
 	}
-	if d := path.Clean(dir); d == real {
-		return home
-	} else if rest, ok := strings.CutPrefix(d, real+"/"); ok {
-		return path.Join(home, rest)
+	if rest, ok := NodeRelative(dir, real); ok {
+		return NodeJoin(home, rest)
 	}
 	return dir
 }

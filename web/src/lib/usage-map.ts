@@ -1,3 +1,4 @@
+import { pathWithin, samePath } from "./node-path";
 // The disk usage map (#14576, docs/server/machine-usage-map.md): one computer's disk as a drill-down treemap, what is
 // already offloaded drawn beside it on one scale, and the guarded actions on what is picked (Move to Trash, Offload,
 // Restore; Clean cache reuses the existing cleanup in lib/machine-diagnosis.ts). This module holds the wire types of
@@ -481,10 +482,7 @@ export function findNode(root: UsageNode, id: string): UsageNode | null {
 
 /** Whether `path` is `parent` or inside it. */
 export function within(path: string, parent: string): boolean {
-  if (!parent) return false;
-  if (path === parent) return true;
-  const p = parent.endsWith("/") || parent.endsWith("\\") ? parent : parent + (parent.includes("\\") && !parent.includes("/") ? "\\" : "/");
-  return path.startsWith(p);
+  return pathWithin(path, parent);
 }
 
 /** The folder that holds `path` ("" for a root). */
@@ -498,7 +496,7 @@ export function parentPath(path: string): string {
 /** Drops nodes nested in another of the list (a folder and its child count once, as the folder). */
 export function outermost<T extends { path?: string }>(nodes: readonly T[]): T[] {
   const withPath = nodes.filter((n) => n.path);
-  return withPath.filter((n) => !withPath.some((o) => o !== n && o.path !== n.path && within(n.path!, o.path!))).filter((n, i, all) => all.findIndex((o) => o.path === n.path) === i);
+  return withPath.filter((n) => !withPath.some((o) => o !== n && !samePath(o.path!, n.path!) && within(n.path!, o.path!))).filter((n, i, all) => all.findIndex((o) => samePath(o.path!, n.path!)) === i);
 }
 
 /** `root` with `fresh` in the place of the node with the same id: a folder's scan (or rescan) spliced into the map.

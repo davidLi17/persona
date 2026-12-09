@@ -54,8 +54,8 @@ describe("expanded folders", () => {
     expect(revealDirs("/w", "/w/README.md")).toEqual([]);
     expect(revealDirs("/w", "/other/file.ts")).toEqual([]);
     expect(revealDirs("C:\\work", "C:\\work\\docs\\guide\\intro.md")).toEqual(["C:\\work/docs", "C:\\work/docs/guide"]);
-    expect(revealDirs("c:\\work\\", "C:\\work\\docs\\guide\\intro.md")).toEqual(["c:\\work\\/docs", "c:\\work\\/docs/guide"]);
-    expect(revealDirs("C:\\", "c:\\Users\\me\\file.md")).toEqual(["C:\\/Users", "C:\\/Users/me"]);
+    expect(revealDirs("c:\\work\\", "C:\\work\\docs\\guide\\intro.md")).toEqual(["c:\\work/docs", "c:\\work/docs/guide"]);
+    expect(revealDirs("C:\\", "c:\\Users\\me\\file.md")).toEqual(["C:/Users", "C:/Users/me"]);
     expect(sameTreePath("/w/src/a.ts", "/w/src/a.ts")).toBe(true);
     expect(sameTreePath("C:\\work\\docs\\README.md", "C:\\work/docs/README.md")).toBe(true);
     expect(sameTreePath("c:\\work\\docs\\README.md", "C:\\work/docs/README.md")).toBe(true);

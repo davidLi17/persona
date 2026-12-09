@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -271,10 +269,7 @@ func cleanScopePath(dir string) string {
 	if dir == "" {
 		return ""
 	}
-	if strings.Contains(dir, "\\") && !strings.HasPrefix(dir, "/") {
-		return strings.ToLower(filepath.Clean(dir))
-	}
-	return path.Clean(strings.ReplaceAll(dir, "\\", "/"))
+	return proto.NodeKey(dir)
 }
 
 func isScratchDir(dir string) bool {

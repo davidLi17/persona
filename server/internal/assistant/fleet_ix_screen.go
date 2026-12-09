@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -567,7 +566,7 @@ func cleanTitle(ix proto.Interaction) proto.Interaction {
 		return ix
 	}
 	if ix.SessionTitle = transcript.Title(ix.SessionTitle); ix.SessionTitle == "" && ix.Cwd != "" {
-		ix.SessionTitle = path.Base(ix.Cwd)
+		ix.SessionTitle = proto.NodeBase(ix.Cwd)
 	}
 	return ix
 }

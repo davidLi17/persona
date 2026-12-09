@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -585,7 +584,7 @@ func workingItem(l i18n.Lang, w shownAgent) FleetItem {
 func sessionTitle(sess *proto.Session) string {
 	t := transcript.Title(sess.Title)
 	if t == "" || t == "Claude Code" {
-		t = path.Base(sess.Cwd)
+		t = proto.NodeBase(sess.Cwd)
 	}
 	return t
 }

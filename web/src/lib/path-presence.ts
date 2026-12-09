@@ -1,3 +1,4 @@
+import { pathKey } from "./node-path";
 // Which paths a conversation names are there on its machine (GET /machines/{mid}/stat; iOS FilePresence): only
 // those are linked. Asked in batches a moment after messages show, per machine + working directory, and remembered:
 // a path that is there for 30 minutes, a missing one for 2 (the agent may be about to write it), no answer for 1.
@@ -26,7 +27,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0; // bumped by resetPathPresence: answers to what was asked before it are dropped
 
 const scopeKey = (mid: string, cwd: string) => `${mid}\n${cwd}`;
-const key = (mid: string, cwd: string, path: string) => `${mid}\n${cwd}\n${path}`;
+const key = (mid: string, cwd: string, path: string) => `${mid}\n${pathKey(cwd)}\n${pathKey(path)}`;
 
 function fresh(e: Entry | undefined, now: number) {
   return !!e && now - e.at < LIFETIME[e.stat?.kind ?? "none"];
@@ -66,7 +67,7 @@ async function ask(mid: string, cwd: string, paths: string[]) {
     const r = await api<{ stats?: { path: string; kind: PathKind; size?: number }[] }>(
       `/machines/${enc(mid)}/stat?paths=${enc(paths.join("\n"))}&cwd=${enc(cwd)}`,
     );
-    got = new Map((r.stats ?? []).map((s) => [s.path, { kind: s.kind, size: s.size }]));
+    got = new Map((r.stats ?? []).map((s) => [pathKey(s.path), { kind: s.kind, size: s.size }]));
   } catch {
     // no answer: plain text for now, asked again in a minute or when the hub is back
   }
@@ -75,7 +76,7 @@ async function ask(mid: string, cwd: string, paths: string[]) {
   paths.forEach((p, i) => {
     asking.delete(keys[i]);
     known.delete(keys[i]); // re-inserted last: Map order is then oldest answer first
-    known.set(keys[i], { stat: got ? (got.get(p) ?? { kind: "missing" }) : undefined, at });
+    known.set(keys[i], { stat: got ? (got.get(pathKey(p)) ?? { kind: "missing" }) : undefined, at });
   });
   bound(at);
   changed();

@@ -7,7 +7,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -283,7 +282,7 @@ func notificationConversationTitle(c proto.Session, main string, l i18n.Lang) st
 	if main != "" && c.SessionID == main {
 		return i18n.T(l, "assistant-feishu_cards.main_chat")
 	}
-	if t := strings.TrimSpace(c.Title); t != "" && t != "Claude Code" && t != path.Base(c.Cwd) {
+	if t := strings.TrimSpace(c.Title); t != "" && t != "Claude Code" && t != proto.NodeBase(c.Cwd) {
 		return t
 	}
 	return ""

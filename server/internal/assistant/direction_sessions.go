@@ -219,7 +219,7 @@ func (s *Service) directionSessionInfo(ctx context.Context, machine, sid string)
 	cwd := strings.TrimSpace(info.Cwd)
 	title := strings.TrimSpace(info.Title)
 	if title == "" && cwd != "" {
-		if base := filepath.Base(cwd); base != "" && base != "." && base != string(filepath.Separator) {
+		if base := proto.NodeBase(cwd); base != "" && base != "." && base != string(filepath.Separator) {
 			title = base
 		}
 	}

@@ -4,7 +4,7 @@ import { currentHosts, ENGINE_HOSTS } from "./engines";
 import type { SpaceLike } from "./agent-filter";
 import { defaultManager, shownManager } from "./manager-choice";
 import { sessionWorkspace } from "./agent-repos";
-import { normalizePath } from "./files";
+import { pathKey } from "./node-path";
 import type { Machine, Session } from "./types";
 import { workspaceTarget, type HostWorkspace, type WorkspaceCatalogSnapshot } from "./workspace-catalog";
 import { directoryKey } from "./workspace-directory";
@@ -76,7 +76,7 @@ export type ResolvedWorktreeAction = ReturnType<typeof resolveWorktreeAction>;
 export function spaceWorktreeSources(space: SpaceLike, catalog: WorkspaceCatalogSnapshot, machines: readonly Machine[]) {
   const sessions = space.sessions.filter((s) => s.machine_id === space.machineId && (!s.manager || s.manager === catalog.manager));
   const bound = new Set(sessions.map((s) => sessionWorkspace(s, catalog.workspaces, catalog.manager)));
-  const path = (cwd: string) => normalizePath(cwd.replaceAll("\\", "/"));
+  const path = (cwd: string) => pathKey(cwd);
   const folders = new Set(sessions.filter((s) => s.source_kind === "runtime" && !s.workspace_id
     && !ENGINE_HOSTS.includes(s.space_kind || s.host || ""))
     .map((s) => path(s.worktree || s.workspace_cwd || s.cwd || "")).filter(Boolean));

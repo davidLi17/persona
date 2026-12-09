@@ -70,7 +70,7 @@ func usableDir(dir string) bool {
 	case proto.UsageDirAssistant, proto.UsageDirTemp, proto.UsageDirUnknown:
 		return true
 	}
-	return dir == "~" || strings.HasPrefix(dir, "~/") || strings.HasPrefix(dir, "/")
+	return dir == "~" || strings.HasPrefix(dir, "~/") || strings.HasPrefix(dir, `~\`) || proto.NodeAbs(dir)
 }
 
 // usableDirs are the resolutions in a node's "dirs" the manager keeps: only the shapes a node makes (proto.UsageDir),

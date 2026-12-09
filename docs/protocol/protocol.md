@@ -4,6 +4,13 @@ Last reviewed: 2026-10-31, against the routes, event emission and database recor
 
 All JSON fields are snake_case. Times are RFC3339 (UTC). HTTP `listen` defaults to `:18660`; TLS is turned on explicitly with `public.tls_listen` and serves HTTPS / WSS. Over the public internet IPv6 is preferred; see [network.md](../operations/network.md) for configuration and firewall rules.
 
+Filesystem paths belong to the reporting node, including when the hub/manager runs on another OS. Producers use
+`proto.NodeClean`: Windows drive/share paths use backslashes, an uppercase drive letter and no trailing separator
+except a drive root; Unix paths retain their own syntax. Readers accept either Windows separator spelling and
+compare with `NodeSame`/`NodeWithin` or index with `NodeKey`; a folded key is never a filesystem argument or a
+display path. Git-relative paths, archive member names, URLs and immutable receipt identifiers retain their own
+formats. The web's corresponding helpers are in `lib/files.ts`; see [Windows lessons](../lessons/windows.md).
+
 
 ### 客户端密码登录
 

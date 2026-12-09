@@ -1,3 +1,4 @@
+import { isWindowsPath } from "./node-path";
 // The folder list under "New agent"'s folder field follows the path in it, filled in or typed (#9452): it lists that
 // folder's subfolders, and while a typed path names no folder yet ("~/co"), the folder its last part is in, keeping the
 // subfolders whose names start with that part, as a shell completes a path. Only a full path is followed (/…, ~, ~/…,
@@ -11,7 +12,7 @@ export interface TypedFolder {
 
 export function typedFolder(text: string): TypedFolder | null {
   const path = text.trim();
-  if (!(path.startsWith("/") || path === "~" || path.startsWith("~/") || /^[A-Za-z]:[\\/]/.test(path))) return null;
+  if (!(path.startsWith("/") || path === "~" || path.startsWith("~/") || isWindowsPath(path))) return null;
   const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   const prefix = path.slice(cut + 1);
   if (cut < 0 || !prefix) return { path };

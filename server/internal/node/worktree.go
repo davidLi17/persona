@@ -307,7 +307,7 @@ func pathTakenError(ctx context.Context, p string) error {
 
 // within: p is dir or lies under it (both clean).
 func within(p, dir string) bool {
-	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
+	return proto.NodeWithin(p, dir)
 }
 
 // worktreeCreate makes the checkout and, unless a grouped task requests checkout only, opens it as a workspace of the host.

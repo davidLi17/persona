@@ -3,7 +3,7 @@
 // same lines, so the same numbers). The node counts a folded run the same way (server/internal/transcript/
 // fold_changes.go), and both read spec/fixtures/fold-changes, so the card is the same before and after a reload.
 import { relativeTo } from "./comments";
-import { joinPath, normalizePath, toolFile } from "./files";
+import { joinPath, normalizePath, pathKey, toolFile } from "./files";
 import { patchDiffs } from "./tool-detail";
 import type { Step } from "./turns";
 import type { Item } from "./types";
@@ -144,12 +144,12 @@ export function turnChanges(steps: readonly Step[], cwd?: string): TurnChangeSet
   const files = new Map<string, ChangedFile>();
   const add = (named: string, n: Counts, exact: boolean) => {
     const path = changePath(named, cwd);
-    const had = files.get(path);
+    const had = files.get(pathKey(path));
     if (had) {
       had.add += n.add;
       had.del += n.del;
       had.exact &&= exact;
-    } else files.set(path, { path, shown: relativeTo(cwd, path), add: n.add, del: n.del, exact });
+    } else files.set(pathKey(path), { path, shown: relativeTo(cwd, path), add: n.add, del: n.del, exact });
   };
   for (const s of steps) {
     if (s.kind === "fold") {

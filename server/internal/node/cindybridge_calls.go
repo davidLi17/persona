@@ -162,7 +162,7 @@ func (b *cindyBridge) startSession(ctx context.Context, cwd, prompt, launcher, m
 				"patch":     map[string]any{"status": "active"},
 			}, &row)
 		}
-		if backendRoot && (row.WorkingDir == "" || filepath.Clean(row.WorkingDir) != filepath.Clean(cwd)) {
+		if backendRoot && (row.WorkingDir == "" || !proto.NodeSame(row.WorkingDir, cwd)) {
 			return nil, errors.New("Cindy could not verify the task directory on resume")
 		}
 		if strings.TrimSpace(prompt) != "" {
@@ -216,7 +216,7 @@ func (b *cindyBridge) startSession(ctx context.Context, cwd, prompt, launcher, m
 	if err := b.postJSON(ctx, "/api/sessions/create", createReq, &created); err != nil {
 		return nil, err
 	}
-	if backendRoot && (created.WorkingDir == "" || filepath.Clean(created.WorkingDir) != filepath.Clean(cwd)) {
+	if backendRoot && (created.WorkingDir == "" || !proto.NodeSame(created.WorkingDir, cwd)) {
 		return nil, errors.New("Cindy opened a different task directory")
 	}
 	if created.ID == "" {

@@ -1,6 +1,7 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/proto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,7 +121,7 @@ func (o ownPersona) holds(path string) bool {
 
 func (o ownPersona) holdsClean(path string) bool {
 	for _, dir := range o.dirs {
-		if path == dir || strings.HasPrefix(path, dir+string(filepath.Separator)) {
+		if proto.NodeWithin(path, dir) {
 			return true
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"github.com/nwverse/persona/server/internal/proto"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/compat"
@@ -32,7 +33,7 @@ type Catalog struct {
 func Bind(scope string, entries []Entry) []Entry {
 	out := make([]Entry, len(entries))
 	for i, e := range entries {
-		raw, _ := json.Marshal([]string{scope, e.Path, e.Name, e.Source})
+		raw, _ := json.Marshal([]string{scope, proto.NodeKey(e.Path), e.Name, e.Source})
 		sum := sha256.Sum256(raw)
 		e.ID = hex.EncodeToString(sum[:])
 		out[i] = e

@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/proto"
 	"maps"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -259,7 +259,7 @@ func (s *herdrSessions) sortedLocked() []*herdrSession {
 }
 
 func sameSocket(a, b string) bool {
-	return a != "" && b != "" && filepath.Clean(a) == filepath.Clean(b)
+	return proto.NodeSame(a, b)
 }
 
 func (ns *herdrSession) lastLayout() (*host.Layout, bool) {

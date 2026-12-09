@@ -55,6 +55,16 @@ function harness() {
 
 const opts = { mid: "m1", cwd: "/w", paths: ["/w", "/w/src"], git: true };
 
+it("routes Windows changes by identity while preserving the panel's requested spelling", () => {
+  const h = harness();
+  const got: FsChange[] = [];
+  h.live.watch({ mid: "pc", cwd: "c:/Work/App", paths: ["c:/Work/App/src"], git: true }, (c) => got.push(c));
+  h.emit("fs_changed", { machine_id: "pc", cwd: "C:\\work\\APP\\", dirs: ["C:\\WORK\\app\\SRC"], git: true });
+  h.advance(FS_DEBOUNCE_MS);
+  expect(got).toEqual([{ dirs: ["c:/Work/App/src"], git: true }]);
+  expect(h.sent[0].cwd).toBe("c:/Work/App");
+});
+
 describe("telling the hub", () => {
   it("sends the open folders when a panel starts and an empty set when the last one stops", () => {
     const h = harness();

@@ -1,5 +1,24 @@
 # Windows pitfalls
 
+## Compare the reporting node's paths
+
+Use `proto.NodeClean` for paths sent to a node: Windows drive/share paths use backslashes, an uppercase drive
+letter and no trailing separator except a drive root; Unix paths keep their own syntax. Use `proto.NodeKey` only
+for map keys or fingerprints, `proto.NodeSame` for equality and `proto.NodeWithin` for directory containment.
+`NodeRelative`, `NodeDir`, `NodeBase`, `NodeJoin` and `ExpandHome` read the reporting node's syntax even when the
+manager runs on another operating system. Resolve symlinks separately when checking filesystem access.
+
+Raw equality, `HasPrefix(dir + "/")` and a manager's `filepath` functions miss Windows case/separator variants.
+Git's worktree output and a running process can spell one directory differently. Bind skill catalogs and file
+watch notifications by path identity, while keeping the original path for I/O and display. Empty paths are absent,
+not the current directory. Complete slash-form UNC paths (`//server/share`) and backslash-form shares compare alike.
+
+The web equivalents live in `lib/files.ts`: `normalizePath`, `pathKey`, `samePath`, `pathWithin` and `below`.
+Backslashes are separators only in drive/share paths: `/tmp/a\\b` is a Unix filename, distinct from `/tmp/a/b`.
+URL routes, Git-relative names, archive members and immutable receipt IDs retain their own formats. Add focused
+regressions for drive/share roots, mixed separators, case, `.`/`..`, sibling prefixes and Unix names when changing
+path logic; the shared helpers and `windows-path-sweep.test.ts` exercise these cases.
+
 ## Herdr App native launches
 
 Prepare `terminal.run` arguments before creating a Claude/Codex pane. A PowerShell pane sourcing a POSIX start file

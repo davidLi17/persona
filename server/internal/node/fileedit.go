@@ -168,11 +168,11 @@ func (n *Node) moveFiles(paths []string, cwd, dir, conflict string) (map[string]
 		if err != nil {
 			return nil, err
 		}
-		if e.info.IsDir() && (realDir == e.real || strings.HasPrefix(realDir, e.real+"/")) {
+		if e.info.IsDir() && proto.NodeWithin(realDir, e.real) {
 			return nil, fmt.Errorf("%s can't be moved into itself", e.shown)
 		}
 		name := filepath.Base(e.real)
-		if filepath.Dir(e.real) != realDir {
+		if !proto.NodeSame(filepath.Dir(e.real), realDir) {
 			if err := n.writableTree(filepath.Join(realDir, name)); err != nil {
 				return nil, err
 			}

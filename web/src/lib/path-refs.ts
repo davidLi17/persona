@@ -10,6 +10,8 @@
 //   A path in backticks is whole, whatever it is written in, spaces too: a home path whose folder and file names are Chinese.
 // - Not inside a URL or a longer word; a sentence's full stop after it is not part of it.
 
+import { isWindowsPath } from "./node-path";
+
 export type PathRef = {
   /** Where it is in the text: [start, end) covers the path and its line. */
   start: number;
@@ -30,6 +32,11 @@ const TEXT = new RegExp(
   "gu",
 );
 const CODE_SPAN = /`([^`\n]+)`/g;
+const WINDOWS_TEXT = new RegExp(
+  String.raw`(?<![A-Za-z0-9_/:.\\~\-])((?:[A-Za-z]:[\\/]|\\\\${SEG}[\\/]${SEG}[\\/])${SEG}(?:[\\/]${SEG})*)${LINE}(?![A-Za-z0-9_\\/\-])`,
+  "gu",
+);
+const WINDOWS_WHOLE = new RegExp(String.raw`^(.+?)${LINE}$`);
 // A whole code span that is a path: ~/ or / then anything but a backtick (non-ASCII names too), and a line (the path
 // takes as little as it can, so a line at the end is the line, not part of the name).
 const WHOLE = new RegExp(String.raw`^(~?/[^\s\`]+?(?: [^\s\`]+?)*?)${LINE}$`);
@@ -45,7 +52,7 @@ export function findPathRefs(text: string, limit = 40): PathRef[] {
     const ref = codePathRef(m[1]);
     if (ref) out.push({ ...ref, start: start + ref.start, end: start + ref.end });
   }
-  for (const m of text.matchAll(TEXT)) {
+  for (const m of [...text.matchAll(TEXT), ...text.matchAll(WINDOWS_TEXT)]) {
     const ref = fromMatch(m, m.index);
     // A whole code path owns its final dots; do not offer a different, shortened filename if it is missing.
     if (ref && !out.some((r) => r.start === ref.start && (r.end === ref.end || /^\.+$/.test(text.slice(ref.end, r.end))))) out.push(ref);
@@ -59,6 +66,8 @@ export function codePathRef(code: string): PathRef | undefined {
   const t = code.trim();
   if (!t || t.startsWith("//") || t.includes("://")) return undefined;
   const start = code.indexOf(t);
+  const windows = WINDOWS_WHOLE.exec(t);
+  if (windows && isWindowsPath(windows[1])) return fromMatch(windows, start, false);
   const w = WHOLE.exec(t);
   if (w) {
     const ref = fromMatch(w, start, false);

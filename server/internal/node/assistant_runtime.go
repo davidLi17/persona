@@ -497,7 +497,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 	}
 	originStateChanged := !deferOriginPersist && (st.Origin != origin || st.OriginKnown != originKnown)
-	if startedNew || !known || !st.RuntimeAssistant || st.Launcher != launcher || st.Cwd != cwd || hasInput && st.TaskExecution != strict || (remote && !wasRemote) || originStateChanged {
+	if startedNew || !known || !st.RuntimeAssistant || st.Launcher != launcher || !proto.NodeSame(st.Cwd, cwd) || hasInput && st.TaskExecution != strict || (remote && !wasRemote) || originStateChanged {
 		if st.StartedAt.IsZero() {
 			st.StartedAt = time.Now().UTC()
 		}
@@ -996,7 +996,7 @@ func (n *Node) gateScript(cwd string, g *proto.CommandGate) string {
 	}
 	for _, dir := range []string{filepath.Join(cwd, ".agents", "skills"), filepath.Join(cwd, ".claude", "skills")} {
 		p := filepath.Join(dir, filepath.FromSlash(g.Script))
-		if strings.HasPrefix(filepath.Clean(p), filepath.Clean(dir)+string(os.PathSeparator)) && fileExists(p) {
+		if proto.NodeWithin(p, dir) && !proto.NodeSame(p, dir) && fileExists(p) {
 			return p
 		}
 	}

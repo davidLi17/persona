@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/proto"
 	"path"
 	"slices"
 	"strings"
@@ -70,7 +71,7 @@ func (s *Service) spaceClaudeMD(ctx context.Context, here string, e trackEntry, 
 	devices := s.devices(ctx)
 	if i := slices.IndexFunc(devices, func(d Device) bool { return d.ID == here }); i >= 0 {
 		if cwd := s.assistantCwd(devices[i]); cwd != "" {
-			d.StateDir = path.Dir(cwd)
+			d.StateDir = proto.NodeDir(cwd)
 		}
 	}
 	return prompts.RenderAssistantSpaceClaudeMD(d)

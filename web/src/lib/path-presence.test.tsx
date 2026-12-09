@@ -49,6 +49,16 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("matches normalized Windows stat replies and shares cached aliases", async () => {
+  api.mockResolvedValue({ stats: [{ path: "C:\\Work\\APP\\file.md", kind: "file" }] });
+  askPaths("pc", "c:/Work/App", ["c:/work/app/file.md"]);
+  await answered();
+  expect(pathStat("pc", "C:\\WORK\\APP\\", "C:\\work\\app\\FILE.md")?.kind).toBe("file");
+  askPaths("pc", "C:\\WORK\\APP", ["C:\\work\\app\\FILE.md"]);
+  await answered();
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
 describe("path presence", () => {
   it("asks again, within the minute, the paths that got no answer once the hub says hello", async () => {
     api.mockRejectedValueOnce(new Error("hub unreachable"));

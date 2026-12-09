@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/proto"
 	"path/filepath"
 	"time"
 
@@ -35,7 +36,7 @@ func (n *Node) sessionSkillCatalog(ctx context.Context, owner, id string) (assis
 			return unavailable()
 		}
 		// The exact connection (and its actual CODEX_HOME) is the execution boundary. Never probe another launcher.
-		scope, _ := json.Marshal([]string{owner, n.machineID, id, t.cwd, c.spec.Home, c.generation})
+		scope, _ := json.Marshal([]string{owner, n.machineID, id, proto.NodeKey(t.cwd), proto.NodeKey(c.spec.Home), c.generation})
 		return assistantskills.Catalog{Version: 1, Complete: complete, Skills: assistantskills.Bind(string(scope), entries)}, nil
 	}
 	a, live := n.agent(id)

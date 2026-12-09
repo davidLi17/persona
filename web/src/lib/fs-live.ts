@@ -1,3 +1,4 @@
+import { pathKey, samePath } from "./node-path";
 // Live Files / Git (#2439): the panels tell the hub which folders they show, the hub watches them on the computer and
 // pushes `fs_changed`; a panel refreshes what changed after a short debounce (Moshi: 200 ms). While the page is hidden
 // nothing is watched (the hub is told so), and when it comes back or the socket reconnects every panel refreshes once,
@@ -39,7 +40,7 @@ interface Watcher {
   timer: unknown;
 }
 
-const groupKey = (mid: string, cwd: string) => JSON.stringify([mid, cwd]);
+const groupKey = (mid: string, cwd: string) => JSON.stringify([mid, pathKey(cwd)]);
 
 export interface FsWatchHandle {
   /** The folders (and Git) shown now; the debounce in progress is kept. */
@@ -62,7 +63,7 @@ export function createFsLive(deps: FsLiveDeps) {
       git ||= w.opts.git;
       w.opts.paths.forEach((p) => paths.add(p));
     }
-    return { mid, cwd, git, paths: [...paths].sort() };
+    return { mid, cwd: [...watchers].find((w) => groupKey(w.opts.mid, w.opts.cwd) === key)?.opts.cwd ?? cwd, git, paths: [...paths].sort() };
   };
 
   const keys = () => new Set([...watchers].map((w) => groupKey(w.opts.mid, w.opts.cwd)));
@@ -120,8 +121,8 @@ export function createFsLive(deps: FsLiveDeps) {
           cwd = m.cwd;
         const dirs = Array.isArray(m.dirs) ? (m.dirs as string[]) : [];
         for (const w of watchers) {
-          if (w.opts.mid !== mid || w.opts.cwd !== cwd) continue;
-          const mine = dirs.filter((d) => w.opts.paths.includes(d));
+          if (w.opts.mid !== mid || !samePath(w.opts.cwd, String(cwd ?? ""))) continue;
+          const mine = w.opts.paths.filter((p) => dirs.some((d) => samePath(p, d)));
           const git = m.git === true && w.opts.git;
           if (mine.length || git) queue(w, mine, git);
         }

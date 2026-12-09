@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -550,7 +549,7 @@ func (s *Service) pushPlace(machine string, sess proto.Session) string {
 func pushTitle(sess proto.Session) string {
 	title := transcript.Title(sess.Title)
 	if title == "" || title == "Claude Code" {
-		title = path.Base(sess.Cwd)
+		title = proto.NodeBase(sess.Cwd)
 	}
 	return title
 }

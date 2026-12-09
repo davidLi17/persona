@@ -23,6 +23,9 @@ func windowsRoot(p string) (root, rest string, ok bool) {
 	}
 	tail, ok := strings.CutPrefix(p, `\\`)
 	if !ok {
+		tail, ok = strings.CutPrefix(p, "//")
+	}
+	if !ok {
 		return "", "", false
 	}
 	parts := strings.FieldsFunc(tail, func(r rune) bool { return r == '\\' || r == '/' })
@@ -70,9 +73,69 @@ func NodeJoin(dir, name string) string {
 // system ignores case (as NTFS compares names), so C:\Code\App and c:\code\app\ are one directory. Send the node
 // NodeClean's form, never the key.
 func NodeKey(p string) string {
+	if p == "" {
+		return ""
+	}
 	clean := NodeClean(p)
 	if WindowsPath(clean) {
 		return strings.ToUpper(clean)
 	}
 	return clean
+}
+
+// NodeSame compares directory spellings without accessing the reader's filesystem.
+// An absent path never identifies a directory, including another absent path.
+func NodeSame(a, b string) bool {
+	return a != "" && b != "" && NodeKey(a) == NodeKey(b)
+}
+
+// NodeWithin reports whether p is dir or below it. It compares whole components,
+// including drive/share roots, in the reporting node's syntax and case rules.
+// It is lexical; callers checking filesystem access must still resolve symlinks.
+func NodeWithin(p, dir string) bool {
+	if p == "" || dir == "" || WindowsPath(p) != WindowsPath(dir) {
+		return false
+	}
+	p, dir = NodeKey(p), NodeKey(dir)
+	sep := "/"
+	if WindowsPath(dir) {
+		sep = `\`
+	}
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, sep)+sep)
+}
+
+// NodeSlash is a cleaned path for component processing. Backslashes are converted
+// only for Windows paths; a Unix filename can contain a literal backslash.
+func NodeSlash(p string) string {
+	p = NodeClean(p)
+	if WindowsPath(p) {
+		return strings.ReplaceAll(p, `\`, "/")
+	}
+	return p
+}
+
+// NodeBase is the last component of a path written by a node.
+func NodeBase(p string) string { return path.Base(NodeSlash(p)) }
+
+// NodeDir is the parent in the reporting node's syntax, stopping at a drive/share root.
+func NodeDir(p string) string {
+	if root, rest, ok := windowsRoot(NodeClean(p)); ok {
+		parent := path.Dir("/" + strings.ReplaceAll(rest, `\`, "/"))
+		return NodeJoin(root, strings.TrimPrefix(parent, "/"))
+	}
+	return path.Dir(NodeClean(p))
+}
+
+// NodeRelative returns p below dir, using / between its components. It preserves
+// the child's spelling and never returns a path outside dir.
+func NodeRelative(p, dir string) (string, bool) {
+	if !NodeWithin(p, dir) {
+		return "", false
+	}
+	if NodeSame(p, dir) {
+		return "", true
+	}
+	child := strings.Split(strings.TrimSuffix(NodeSlash(p), "/"), "/")
+	parent := strings.Split(strings.TrimSuffix(NodeSlash(dir), "/"), "/")
+	return strings.Join(child[len(parent):], "/"), true
 }

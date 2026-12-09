@@ -8,9 +8,9 @@ import (
 func TestExpandHome(t *testing.T) {
 	for _, c := range []struct{ in, home, want string }{
 		{"~", "/home/user", "/home/user"},
-		{"~/", "/home/user", filepath.Clean("/home/user")},
-		{"~/src/app", "/home/user", filepath.Join("/home/user", "src", "app")},
-		{"~/src/../app", "/home/user", filepath.Join("/home/user", "app")},
+		{"~/", "/home/user", "/home/user"},
+		{"~/src/app", "/home/user", "/home/user/src/app"},
+		{"~/src/../app", "/home/user", "/home/user/app"},
 		{"/srv/app", "/home/user", "/srv/app"},
 		{"", "/home/user", ""},
 		{"~other/app", "/home/user", "~other/app"},

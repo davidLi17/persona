@@ -64,7 +64,7 @@ func isTempClaudeDir(dir string) bool {
 		path = strings.ToLower(strings.ReplaceAll(filepath.Clean(path), "\\", "/"))
 		for _, root := range []string{os.TempDir(), "/tmp", "/private/tmp", "/var/tmp", "/var/folders", "/private/var/folders"} {
 			root = strings.ToLower(strings.ReplaceAll(filepath.Clean(realPath(root)), "\\", "/"))
-			if path == root || strings.HasPrefix(path, strings.TrimSuffix(root, "/")+"/") {
+			if proto.NodeWithin(path, root) {
 				return true
 			}
 		}

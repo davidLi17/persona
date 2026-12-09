@@ -3,6 +3,7 @@ package node
 import (
 	"cmp"
 	"context"
+	"github.com/nwverse/persona/server/internal/proto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,7 +63,7 @@ func (n *Node) selectedFiles(ctx context.Context, text, cwd, launcher, runtime s
 	}
 	var out []prompts.AssistantSelectedFile
 	for _, ref := range refs {
-		if ref.Machine != machine || ref.Cwd != cwd || ref.Launcher != launcher || ref.Runtime != runtime {
+		if ref.Machine != machine || !proto.NodeSame(ref.Cwd, cwd) || ref.Launcher != launcher || ref.Runtime != runtime {
 			return nil, fileSelectionUnavailable(ctx)
 		}
 		path := n.resolvePath(ref.Path, cwd)
@@ -176,7 +177,7 @@ func (n *Node) checkSessionFileCwd(ctx context.Context, id, cwd, text string, st
 	if known == "" {
 		return nil
 	}
-	if filepath.Clean(cwd) == filepath.Clean(known) {
+	if proto.NodeSame(cwd, known) {
 		return nil
 	}
 	realCwd, _, err1 := n.statSafe(cwd)

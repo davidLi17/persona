@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"crypto/rand"
+	"github.com/nwverse/persona/server/internal/proto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -214,7 +215,7 @@ func orcaDirectoryWorkspace(wt *orcart.CreatedWorktree, source string) bool {
 	if i := strings.LastIndex(wt.ID, marker); i > 0 && isUUID(wt.ID[i+len(marker):]) {
 		return true
 	}
-	return source != "" && (filepath.Clean(wt.Path) == filepath.Clean(source) || sameFile(wt.Path, source))
+	return source != "" && (proto.NodeSame(wt.Path, source) || sameFile(wt.Path, source))
 }
 
 // isUUID: s is a UUID's text form, 8-4-4-4-12 hex digits.

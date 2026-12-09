@@ -503,7 +503,7 @@ func desktopAssociationTranscripts(e claudeDesktopEntry) []string {
 
 func desktopPathInAny(path string, dirs []string) bool {
 	for _, dir := range dirs {
-		if dir = filepath.Clean(dir); path == dir || strings.HasPrefix(path, dir+string(filepath.Separator)) {
+		if proto.NodeWithin(path, dir) {
 			return true
 		}
 	}

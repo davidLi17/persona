@@ -1183,7 +1183,7 @@ func taskDirCacheKey(machine, dir string) string {
 	if dir == "" {
 		return machine + "\x00"
 	}
-	return machine + "\x00" + proto.NodeClean(dir)
+	return machine + "\x00" + proto.NodeKey(dir)
 }
 
 func cacheableWorktreeStatus(st proto.WorktreeStatus) bool {
@@ -1253,7 +1253,7 @@ func (s *Service) aliasTaskWorktreeStatus(machine, srcDir, aliasDir string) {
 // the task does not run in.
 func (s *Service) resolveTaskRepo(ctx context.Context, t *PlanTask) {
 	dir := taskRunDir(*t)
-	t.Repo, t.repoOf = "", t.Machine+"\x00"+proto.NodeClean(dir)
+	t.Repo, t.repoOf = "", t.Machine+"\x00"+proto.NodeKey(dir)
 	if t.scratchWorkspace() {
 		return
 	}
@@ -1278,7 +1278,7 @@ func statusNames(st proto.WorktreeStatus, of, want string) bool {
 		return true
 	}
 	machine, _, _ := strings.Cut(of, "\x00")
-	return st.Path != "" && proto.NodeAbs(st.Path) && machine+"\x00"+proto.NodeClean(st.Path) == want
+	return st.Path != "" && proto.NodeAbs(st.Path) && machine+"\x00"+proto.NodeKey(st.Path) == want
 }
 
 // repoOfStatus is the repository worktree.status names: the main checkout, which is Root for a linked worktree and

@@ -2,7 +2,6 @@ package inboxofferadapt
 
 import (
 	"cmp"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -268,7 +267,7 @@ func (w *targetWriter) VisitTarget(at slot.Slot) {
 	s := &r.session
 	title := strings.TrimSpace(s.Title)
 	if dir := strings.TrimRight(s.Cwd, "/"); title == "" && dir != "" {
-		title = path.Base(dir)
+		title = proto.NodeBase(dir)
 	}
 	w.targets = append(w.targets, assistantwire.InboxHandoffAgent{
 		MachineID: wireids.MachineID(s.MachineID), SessionID: wireids.SessionID(s.SessionID), Title: title,

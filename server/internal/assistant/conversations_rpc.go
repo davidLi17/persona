@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
 	"sort"
 	"strings"
 	"time"
@@ -236,7 +235,7 @@ func (s *Service) extensionConversations(ctx context.Context, p assistantwire.As
 // ownTitle is the conversation's title, "" while it has none (the node then gives the directory's name or Claude
 // Code's default).
 func ownTitle(c proto.Session) string {
-	if t := strings.TrimSpace(c.Title); t != "" && t != "Claude Code" && t != path.Base(c.Cwd) {
+	if t := strings.TrimSpace(c.Title); t != "" && t != "Claude Code" && t != proto.NodeBase(c.Cwd) {
 		return t
 	}
 	return ""

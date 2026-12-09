@@ -1,3 +1,4 @@
+import { dirName, pathWithin } from "./node-path";
 import { CLIENT_HEADERS } from "./compatibility";
 // Changing a machine's files from the Files panel (#4883, the hub / node side is #4858): upload into a folder, rename,
 // move, move to the trash and put back. Only home is writable there, and not ~/.persona, ~/.persona or ~/Library (the
@@ -251,15 +252,12 @@ export function nameProblem(name: string): string | null {
 
 /** The folder `path` is in ("/" for a top-level one). */
 export function parentOf(path: string): string {
-  const p = path.replace(/\/+$/, "");
-  const i = p.lastIndexOf("/");
-  return i <= 0 ? "/" : p.slice(0, i);
+  return dirName(path) || "/";
 }
 
 /** Whether `inside` is `dir` or under it (a folder can't be moved into itself). */
 export function within(dir: string, inside: string): boolean {
-  const d = dir.replace(/\/+$/, "");
-  return inside === d || inside.startsWith(d + "/");
+  return pathWithin(inside, dir);
 }
 
 /** What the user is told about a failed change: the hub's codes in their words, anything else as the hub said it. */

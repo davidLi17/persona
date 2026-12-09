@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/proto"
 	"sort"
 	"sync/atomic"
 	"time"
@@ -352,21 +353,21 @@ func (h *Hub) fsChanged(machineID string, dirs, git []string) {
 	}
 	changedDir := make(map[string]bool, len(dirs))
 	for _, d := range dirs {
-		changedDir[d] = true
+		changedDir[proto.NodeKey(d)] = true
 	}
 	changedGit := make(map[string]bool, len(git))
 	for _, g := range git {
-		changedGit[g] = true
+		changedGit[proto.NodeKey(g)] = true
 	}
 	for _, c := range h.fsWatchClients() {
 		for _, r := range c.fsWatching(machineID) {
 			hit := []string{}
 			for _, p := range r.Paths {
-				if changedDir[p] {
+				if changedDir[proto.NodeKey(p)] {
 					hit = append(hit, p)
 				}
 			}
-			gitHit := r.Git && changedGit[r.Cwd]
+			gitHit := r.Git && changedGit[proto.NodeKey(r.Cwd)]
 			if len(hit) == 0 && !gitHit {
 				continue
 			}

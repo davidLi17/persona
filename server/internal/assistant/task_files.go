@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"fmt"
-	"path"
 	"strings"
 	"sync"
 	"time"
@@ -210,7 +209,7 @@ func (s *Service) copyTaskFiles(ctx context.Context, t Todo, from, to string, pa
 		if done[p] || len(out) >= taskFilesMost {
 			continue
 		}
-		f := taskFile{Name: path.Base(p), Path: p}
+		f := taskFile{Name: proto.NodeBase(p), Path: p}
 		if same {
 			out = append(out, f)
 			continue

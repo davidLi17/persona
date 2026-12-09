@@ -84,13 +84,13 @@ func cleanAttachments(in []string) ([]string, error) {
 			return nil, fmt.Errorf("attachment %q is not a valid file path", p)
 		}
 		p = strings.TrimSpace(p)
-		if seen[p] {
+		if seen[proto.NodeKey(p)] {
 			continue
 		}
 		if hasUnsafeAttachmentPath(p) {
 			return nil, fmt.Errorf("attachment %q is not a valid file path", p)
 		}
-		seen[p] = true
+		seen[proto.NodeKey(p)] = true
 		out = append(out, p)
 	}
 	if len(out) > attachmentsMost {
@@ -285,14 +285,14 @@ func (s *Service) mentionedAttachments(ctx context.Context, from, self, text str
 	var r *attachmentRules
 	seen := map[string]bool{}
 	for _, p := range named {
-		seen[p] = true
+		seen[proto.NodeKey(p)] = true
 	}
 	for _, m := range textPath.FindAllStringSubmatch(text, -1) {
 		p := strings.TrimRight(m[1], ".:")
 		if seen[p] || len(out) >= attachmentsMost {
 			continue
 		}
-		seen[p] = true
+		seen[proto.NodeKey(p)] = true
 		if r == nil {
 			rr := s.attachmentRules(ctx, from, self)
 			r = &rr

@@ -1,6 +1,7 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/proto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,6 +69,7 @@ func workspaceStoredName(dir, name string, st os.FileInfo) string {
 // in anything but case are never the same here, which keeps the layout checks
 // as strict about symlinks, mounts and moved directories as an exact match.
 func workspaceSamePath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
 	if a == b {
 		return true
 	}
@@ -89,6 +91,6 @@ func workspaceSamePath(a, b string) bool {
 func workspaceStillListed(fields []string, path string) bool {
 	return slices.ContainsFunc(fields, func(field string) bool {
 		listed, ok := strings.CutPrefix(strings.TrimSpace(field), "worktree ")
-		return ok && listed != "" && filepath.Clean(filepath.FromSlash(listed)) == path
+		return ok && listed != "" && proto.NodeSame(listed, path)
 	})
 }

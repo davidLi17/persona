@@ -13,7 +13,6 @@ package agentdays
 
 import (
 	"context"
-	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -238,7 +237,7 @@ func lineOf(reply string) string {
 // agentName is the session's own title, "" when it has none (the node then gives the directory's name or Claude
 // Code's default).
 func agentName(c proto.Session) string {
-	if t := strings.TrimSpace(c.Title); t != "" && t != "Claude Code" && t != path.Base(c.Cwd) {
+	if t := strings.TrimSpace(c.Title); t != "" && t != "Claude Code" && t != proto.NodeBase(c.Cwd) {
 		return t
 	}
 	return ""

@@ -287,7 +287,7 @@ func (s *Service) taskDirectoryStatus(ctx context.Context, machine, dir string) 
 			if err := s.call(callCtx, machine, "fs.stat", map[string]any{"paths": []string{dir}}, &res); err != nil {
 				return "", err
 			}
-			if len(res.Stats) == 1 && res.Stats[0].Path == dir {
+			if len(res.Stats) == 1 && proto.NodeSame(res.Stats[0].Path, dir) {
 				stat := res.Stats[0]
 				switch {
 				case stat.Kind == "dir":

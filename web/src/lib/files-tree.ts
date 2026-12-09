@@ -1,7 +1,7 @@
 // The Files panel's tree (#2439, Moshi's form): folders open in place under their parent, what was listed is kept in
 // a small cache so closing and reopening the panel (or a folder) shows it at once, and the open folders are kept per
 // session. No DOM here: tested in files-tree.test.ts.
-import { joinPath, type FsEntry, type FsListing } from "./files";
+import { below, pathKey, joinPath, type FsEntry, type FsListing } from "./files";
 
 // ── cache ────────────────────────────────────────────────────────────────
 
@@ -117,24 +117,13 @@ export function writeExpanded(store: Store, key: string, dirs: string[]) {
 
 /** Canonical comparison key for a tree path: forward slashes, collapsed separators, no trailing slash (except "/"), lowercase Windows drive letter. */
 export function treePathKey(p: string): string {
-  const unc = p.startsWith("\\\\");
-  let s = p.replace(/\\/g, "/").replace(/\/+/g, "/");
-  if (unc) s = "/" + s;
-  if (/^[A-Za-z]:(?:\/|$)/.test(s)) s = s[0].toLowerCase() + s.slice(1);
-  if (s.length > 1) s = s.replace(/\/+$/, "");
-  return s;
+  return pathKey(p);
 }
 
 /** Relative path segments of `target` strictly below `root`, or null when `target` is not inside `root`. */
 export function relativeSegments(root: string, target: string): string[] | null {
-  if (!root || !target) return null;
-  const nr = treePathKey(root);
-  const nt = treePathKey(target);
-  if (!nr || !nt || nt === nr) return null;
-  const prefix = nr === "/" ? "/" : nr + "/";
-  if (!nt.startsWith(prefix)) return null;
-  const parts = nt.slice(prefix.length).split("/").filter(Boolean);
-  return parts.length ? parts : null;
+  const parts = below(root, target);
+  return parts?.length ? parts : null;
 }
 
 /** The folder opened (appended) or closed; closing a folder also closes the ones inside it. */

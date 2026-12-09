@@ -170,7 +170,7 @@ func (b *t3codeBridge) projectFor(cwd string) (t3codeProject, bool) {
 			continue
 		}
 		root = filepath.Clean(root)
-		if cwd != root && !strings.HasPrefix(cwd, root+string(filepath.Separator)) {
+		if !proto.NodeWithin(cwd, root) {
 			continue
 		}
 		if len(root) > len(filepath.Clean(best.WorkspaceRoot)) || best.ID == "" {

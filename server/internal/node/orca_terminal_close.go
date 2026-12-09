@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -254,7 +253,7 @@ func (n *Node) orcaStoppedTarget(ctx context.Context, h *orcaHost, id, pane stri
 		return orcart.Terminal{}, orcaShell{}, orcaTerminalRefusal()
 	}
 	shell, ok := h.inspectCloseShell(ctx, *st.OrcaTerminal, 0)
-	if !ok || !orcaShellPIDMatches(process, shell) || st.Cwd != "" && (shell.cwd == "" || filepath.Clean(shell.cwd) != filepath.Clean(st.Cwd)) ||
+	if !ok || !orcaShellPIDMatches(process, shell) || st.Cwd != "" && (shell.cwd == "" || !proto.NodeSame(shell.cwd, st.Cwd)) ||
 		!n.stoppedOrcaShell(id, pane, st.OrcaTerminal) {
 		return orcart.Terminal{}, orcaShell{}, orcaTerminalRefusal()
 	}

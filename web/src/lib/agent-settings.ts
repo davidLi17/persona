@@ -1,3 +1,4 @@
+import { samePath as equalPath } from "./node-path";
 // Settings › Claude Code / Codex settings (the node's whitelist of ~/.claude/settings.json and ~/.codex/config.toml keys,
 // iOS ClaudeSettingsView) and Settings › Connectors › Mail's add form (iOS MailAccountForm, docs/extensions/mail.md): the pure part.
 import { hasKey, t } from "../i18n";
@@ -231,7 +232,7 @@ export function looseRules(state: ClaudeDirsState): string[] {
 
 /** A pattern written as this directory's path, with ~ or without. */
 function samePath(pattern: string, path: string, home?: string): boolean {
-  return pattern === path || pattern === shortPath(path, home);
+  return equalPath(pattern, path) || equalPath(pattern, shortPath(path, home));
 }
 
 export interface MailAccount {

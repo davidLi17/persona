@@ -1,7 +1,6 @@
 package proto
 
 import (
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -34,10 +33,9 @@ func (f AgentFilter) Matches(agent string, m SessionMarks, home string) bool {
 		return true
 	}
 	for _, want := range f.AddedDirs {
-		want = filepath.Clean(ExpandHome(want, home))
+		want = ExpandHome(want, home)
 		for _, d := range m.AddedDirs {
-			d = filepath.Clean(d)
-			if d == want || strings.HasPrefix(d, want+string(filepath.Separator)) {
+			if NodeWithin(d, want) {
 				return true
 			}
 		}

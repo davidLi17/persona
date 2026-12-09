@@ -1,3 +1,4 @@
+import { fileName, isWindowsPath, normalizePath, samePath } from "./node-path";
 import { FILE_RE, PERSONA_SERVERS, canonicalTool, replaceContextBlocks } from "./compatibility";
 import { unescapeContextBody } from "./context-body";
 import { splitInlineTrailer } from "./inline-mentions";
@@ -262,7 +263,7 @@ export function parseUserText(raw: string): { text: string; inlineTrailer?: stri
     const a = tagAttrs(attrs);
     if (!a.path) return "";
     const num = (v: string | undefined) => (v !== undefined && Number.isFinite(Number(v)) ? Number(v) : undefined);
-    files.push({ kind: a.kind || "file", path: a.path, name: a.name || a.path.split("/").pop() || a.path, size: num(a.size), duration: num(a.duration) });
+    files.push({ kind: a.kind || "file", path: a.path, name: a.name || fileName(a.path), size: num(a.size), duration: num(a.duration) });
     return "";
   });
   text = text
@@ -273,7 +274,7 @@ export function parseUserText(raw: string): { text: string; inlineTrailer?: stri
       for (const line of body.split("\n")) {
         const path = line.trim();
         // only absolute / home paths, as iOS UserBubble does: stray text in the block is not a photo
-        if ((path.startsWith("/") || path.startsWith("~")) && !photos.includes(path)) photos.push(path);
+        if ((path.startsWith("/") || path === "~" || /^~[\\/]/.test(path) || isWindowsPath(path)) && !photos.some((p) => samePath(p, path))) photos.push(path);
       }
       return "";
     })
@@ -596,7 +597,7 @@ export function mcpServerName(server: string): string {
 }
 
 export function shortFile(p: string) {
-  const parts = p.split("/");
+  const parts = normalizePath(p).split("/");
   return parts.length > 3 ? `…/${parts.slice(-2).join("/")}` : p;
 }
 

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path"
 	"sort"
 	"strings"
 	"sync"
@@ -139,7 +138,7 @@ func badAgentName(title, cwd string) bool {
 			return true
 		}
 	}
-	if cwd != "" && plain == path.Base(strings.TrimRight(cwd, "/")) {
+	if cwd != "" && plain == proto.NodeBase(cwd) {
 		return true
 	}
 	// i18n-ignore: Instruction-template openings must match the original text.

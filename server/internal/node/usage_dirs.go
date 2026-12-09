@@ -88,11 +88,11 @@ func homeRelative(path, home string) string {
 		return path
 	}
 	for _, h := range []string{filepath.Clean(home), realPath(filepath.Clean(home))} {
-		if path == h {
-			return "~"
-		}
-		if rest, ok := strings.CutPrefix(path, h+string(filepath.Separator)); ok {
-			return "~/" + filepath.ToSlash(rest)
+		if rest, ok := proto.NodeRelative(path, h); ok {
+			if rest == "" {
+				return "~"
+			}
+			return "~/" + rest
 		}
 	}
 	return path
@@ -110,7 +110,7 @@ var usageTempRoots = func() []string {
 func usageTempRoot(path string) string {
 	best := ""
 	for _, root := range usageTempRoots() {
-		if (path == root || strings.HasPrefix(path, root+string(filepath.Separator))) && len(root) > len(best) {
+		if proto.NodeWithin(path, root) && len(root) > len(best) {
 			best = root
 		}
 	}
@@ -402,13 +402,13 @@ func resolveUsageDir(ctx context.Context, home, dir string) (proto.UsageDir, boo
 	out := proto.UsageDir{Dir: dir}
 	p := readGitPlace(physical)
 	if temp {
-		if root := usageTempRoot(physical); root != "" && !strings.HasPrefix(p.worktree, root+string(filepath.Separator)) {
+		if root := usageTempRoot(physical); root != "" && (!proto.NodeWithin(p.worktree, root) || proto.NodeSame(p.worktree, root)) {
 			return tempDir, true
 		}
 	}
 	// A repository at home or above it (dotfiles kept in git) is the project of the home folder only: a folder in it
 	// is its own (a trip's notes are not the dotfiles). A repository whose config cannot be read is a folder too.
-	aboveHome := p.worktree != "" && (p.worktree == physHome || strings.HasPrefix(physHome, p.worktree+string(filepath.Separator)))
+	aboveHome := p.worktree != "" && proto.NodeWithin(physHome, p.worktree)
 	var name, raw string
 	read := false
 	if p.worktree != "" && (!aboveHome || physical == p.worktree) {

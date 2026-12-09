@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -140,7 +139,7 @@ func (s *Service) startRepairAgent(ctx context.Context, broken Device, left []La
 	case cwd == "" || cwd == "~":
 		cwd = am.Home
 	case strings.HasPrefix(cwd, "~/") && am.Home != "":
-		cwd = path.Join(am.Home, cwd[2:])
+		cwd = proto.NodeJoin(am.Home, cwd[2:])
 	}
 	if cwd == "" {
 		return fmt.Errorf("%s has not reported its home directory yet", am.ID)

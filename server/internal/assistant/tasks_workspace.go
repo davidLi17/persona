@@ -326,7 +326,7 @@ func (s *Service) resolveTaskWorkspaceForDispatch(ctx context.Context, t *PlanTa
 				return fmt.Errorf("%s: %w", i18n.T(s.lang(ctx), "assistant-tasks_workspace.infer", i18n.Args{"machine": t.Machine}), err)
 			}
 			// What the machine says of t.Cwd, for resolveTaskRepo: used only while t runs in that folder (or its checkout).
-			t.cwdStatus, t.cwdStatusOf = &st, t.Machine+"\x00"+proto.NodeClean(t.Cwd)
+			t.cwdStatus, t.cwdStatusOf = &st, t.Machine+"\x00"+proto.NodeKey(t.Cwd)
 			if st.Path != "" {
 				mode = workspaceExisting
 				_, hasSharedRepo := s.anySharedBranchRepository(ctx)
@@ -367,7 +367,7 @@ func (s *Service) resolveTaskWorkspaceForDispatch(ctx context.Context, t *PlanTa
 					return i18n.ErrEnglish("assistant-tasks_workspace.unavailable", i18n.Args{"path": t.Cwd})
 				}
 				sourceAsked, sourceCwd = t.Cwd, source.Cwd
-				t.cwdStatusResolved = t.Machine + "\x00" + proto.NodeClean(source.Cwd)
+				t.cwdStatusResolved = t.Machine + "\x00" + proto.NodeKey(source.Cwd)
 				s.aliasTaskWorktreeStatus(t.Machine, t.Cwd, source.Cwd)
 				owner = s.taskWorkspaceOwner(ctx, t.Machine, source.Cwd, firstNonEmpty(t.TodoID, t.ReuseTodo), false)
 				if hasSharedRepo && s.resolvedTaskWorkflow(ctx, *t) == repository.TaskWorkflowSharedBranch {
@@ -402,7 +402,7 @@ func (s *Service) resolveTaskWorkspaceForDispatch(ctx context.Context, t *PlanTa
 		if m, ok := s.machineByName(ctx, t.Machine); ok {
 			selected = proto.ExpandHome(selected, m.Home)
 		}
-		if sourceCwd != "" && (selected == sourceAsked || proto.NodeClean(selected) == proto.NodeClean(sourceAsked)) {
+		if sourceCwd != "" && (selected == sourceAsked || proto.NodeSame(selected, sourceAsked)) {
 			res.Path = proto.NodeClean(sourceCwd)
 			break
 		}
@@ -690,7 +690,7 @@ func (s *Service) admitTaskWorkspace(ctx context.Context, t *PlanTask) error {
 	// "start these directly" remembers. A task without a workspace runs where it was planned: nothing to ask again
 	// unless it is to be remembered.
 	repo := t.Repo
-	if t.repoOf != t.Machine+"\x00"+proto.NodeClean(t.Cwd) && (keep || t.rememberKind || t.grantSchedule != "") {
+	if t.repoOf != t.Machine+"\x00"+proto.NodeKey(t.Cwd) && (keep || t.rememberKind || t.grantSchedule != "") {
 		s.resolveTaskRepo(ctx, t)
 	}
 	if t.Workspace.Mode != workspaceNone {
@@ -840,11 +840,7 @@ func (e taskCheckoutRefusal) Unwrap() []error { return []error{e.Message, e.node
 
 // nodePathWithin: the node's path p is dir or lies under it, compared as the node's paths are (proto.NodeKey).
 func nodePathWithin(p, dir string) bool {
-	if dir == "" {
-		return false
-	}
-	p, dir = strings.ReplaceAll(proto.NodeKey(p), `\`, "/"), strings.TrimRight(strings.ReplaceAll(proto.NodeKey(dir), `\`, "/"), "/")
-	return p == dir || strings.HasPrefix(p, dir+"/")
+	return proto.NodeWithin(p, dir)
 }
 
 func (s *Service) releaseWorkspaceClaimsOnly(todoID string) []workspaceTarget {

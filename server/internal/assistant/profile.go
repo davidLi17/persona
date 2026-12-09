@@ -1125,9 +1125,9 @@ func stateDirOn(home, dataDir, name string) string {
 		return ""
 	}
 	if dataDir != "" {
-		return path.Join(dataDir, name)
+		return proto.NodeJoin(dataDir, name)
 	}
-	return path.Join(home, ".persona", name)
+	return proto.NodeJoin(home, ".persona/"+name)
 }
 
 type assistantView struct {

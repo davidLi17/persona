@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/nwverse/persona/server/internal/devicewire"
-	"path/filepath"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -173,12 +173,15 @@ func isMeetingRoomCwd(cwd string) bool {
 	if cwd == "" {
 		return false
 	}
-	clean := filepath.Clean(filepath.ToSlash(identity.NodePath(cwd))) // a Windows node's too, on any hub (#6419)
-	parent := filepath.Base(filepath.Dir(clean))
+	clean := proto.NodeClean(cwd) // a Windows node's too, on any hub (#6419)
+	parent := proto.NodeBase(proto.NodeDir(clean))
+	if proto.WindowsPath(cwd) {
+		parent = strings.ToLower(parent)
+	}
 	if parent != "guest-meeting" {
 		return false
 	}
-	name := filepath.Base(clean)
+	name := proto.NodeBase(clean)
 	return name != "" && name != "." && name != "/"
 }
 
@@ -197,5 +200,5 @@ func isAssistantSession(sess *proto.Session, dir, manager string) bool {
 		return false
 	}
 	// The working directory may go through a symlinked home; runtimes and offline assistants have no host pane.
-	return sess.Cwd == dir || identity.IsAssistantDirOf(sess.Cwd, manager)
+	return proto.NodeSame(sess.Cwd, dir) || identity.IsAssistantDirOf(sess.Cwd, manager)
 }

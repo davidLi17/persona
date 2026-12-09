@@ -1,3 +1,4 @@
+import { dirName } from "./node-path";
 // Files a previewed HTML page uses from beside it (pictures, style sheets and their fonts / imports, scripts, icons),
 // read from the machine through the hub and put into the page itself (data: URLs, inline <style> / <script>): the
 // preview frame has no address to load them from and no network (docs/web/web.md "HTML preview", #1413). The page is parsed
@@ -13,7 +14,7 @@ const MIME: Record<string, string> = {
   woff: "font/woff", woff2: "font/woff2", ttf: "font/ttf", otf: "font/otf", mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", ogg: "audio/ogg",
 };
 
-const dirOf = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
+const dirOf = (p: string) => dirName(p) || "/";
 const escapeStyleText = (css: string) => css.replace(/<\/style/gi, "<\\/style");
 const IMPORT_RULE = /@import\s+(?:url\(\s*(?:(['"])([^'"]+)\1|([^'")\s]+))\s*\)|(['"])([^'"]+)\4)([^;]*);/gi;
 

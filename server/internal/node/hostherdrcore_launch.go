@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/proto"
 	"maps"
 	"path/filepath"
 	"runtime"
@@ -136,7 +137,7 @@ func (l *appLayout) space(id string) map[string]any {
 func (l *appLayout) folderSpace(cwd string) map[string]any {
 	for _, s := range l.spaces {
 		sm := s.(map[string]any)
-		if folder := layoutString(sm["folder"]); folder != "" && filepath.Clean(folder) == filepath.Clean(cwd) {
+		if folder := layoutString(sm["folder"]); folder != "" && proto.NodeSame(folder, cwd) {
 			return sm
 		}
 	}

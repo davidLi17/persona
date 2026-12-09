@@ -1,3 +1,4 @@
+import { samePath } from "./node-path";
 // New agent's recent setups (#2134): each setup that started an agent (computer, folder, launcher, model, permission mode,
 // effort), newest first, so a tap fills the form with one of them again. The rules are the ones iOS, Mac and Android follow
 // (spec/fixtures/recents/README.md, checked against recent_setups.json); the list stays in this browser, for this hub (the
@@ -52,7 +53,7 @@ export function machineModel(entries: RecentSetup[], machine: string, launcher: 
 
 /** The form still holds what the card put in (mode and effort only count for Claude Code, the only agent that takes them). */
 export function formHolds(setup: RecentSetup, form: { machine: string; cwd: string; launcher: string; model: string; mode: string; effort: string }): boolean {
-  if (setup.machine !== form.machine || setup.cwd !== form.cwd.trim() || setup.launcher !== form.launcher || setup.model !== form.model) return false;
+  if (setup.machine !== form.machine || !samePath(setup.cwd, form.cwd.trim()) || setup.launcher !== form.launcher || setup.model !== form.model) return false;
   return setup.agent_type !== "claude" || (setup.mode === form.mode && setup.effort === form.effort);
 }
 

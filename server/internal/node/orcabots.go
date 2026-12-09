@@ -90,11 +90,7 @@ func linkOrcaBotRuns(list []proto.Session, homes *orcaBotHomes) {
 
 // underFolder: dir is folder or under it.
 func underFolder(dir, folder string) bool {
-	if dir == "" || folder == "" {
-		return false
-	}
-	dir = filepath.Clean(dir)
-	return dir == folder || strings.HasPrefix(dir, folder+string(filepath.Separator))
+	return proto.NodeWithin(dir, folder)
 }
 
 // orcaItemAsk is one item question put on the phone.

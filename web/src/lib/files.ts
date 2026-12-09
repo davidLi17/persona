@@ -1,3 +1,4 @@
+import { joinPath, fileName, below, isWindowsPath, normalizePath } from "./node-path";
 // Pure logic of a session's files / Git panels and the file viewer (docs/apple/ios.md "File viewer", the session page's
 // "Files" / Git; iOS: FilesPane, GitPane, FileViewer, Persona/Code). No DOM here: tested in files.test.ts.
 
@@ -116,48 +117,7 @@ export interface GitShow {
 
 // ── paths ─────────────────────────────────────────────────
 
-export function joinPath(dir: string, name: string): string {
-  if (!dir) return name;
-  return dir.replace(/\/+$/, "") + "/" + name.replace(/^\/+/, "");
-}
-
-// A path from a Windows computer: a drive letter or a UNC share, the same test as baseName's in lib/format.ts. Only
-// there is a backslash a separator (the node answers such paths with backslashes); in any other path it is a character
-// of a name.
-const WINDOWS_PATH = /^[A-Za-z]:[\\/]|^\\\\/;
-
-/** `p` without separators at its end, and where its last separator is now (-1: none). */
-function lastPart(p: string): { t: string; at: number } {
-  if (!WINDOWS_PATH.test(p)) {
-    const t = p.replace(/\/+$/, "");
-    return { t, at: t.lastIndexOf("/") };
-  }
-  const t = p.replace(/[\\/]+$/, "");
-  return { t, at: Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\")) };
-}
-
-/** The folder `p` is in: "/" for a file at the root, a Windows drive's root with its separator (`C:\`), "" for a bare name. */
-export function dirName(p: string): string {
-  const { t, at } = lastPart(p);
-  if (at < 0) return "";
-  if (at === 0) return "/";
-  const dir = t.slice(0, at);
-  return /^[A-Za-z]:$/.test(dir) ? t.slice(0, at + 1) : dir;
-}
-
-export function fileName(p: string): string {
-  const { t, at } = lastPart(p);
-  return t.slice(at + 1) || p;
-}
-
-/** The folders of `path` below `root` (["a", "b"] for root/a/b), [] for root itself, null when it is not inside. */
-export function below(root: string, path: string): string[] | null {
-  const r = root.replace(/\/+$/, ""),
-    p = path.replace(/\/+$/, "");
-  if (p === r) return [];
-  if (!p.startsWith(r + "/")) return null;
-  return p.slice(r.length + 1).split("/").filter(Boolean);
-}
+export { joinPath, dirName, fileName, below, isWindowsPath, pathKey, samePath, pathWithin, normalizePath } from "./node-path";
 
 /** Whether `ref` starts with a Windows drive letter and separator (`C:\…` or `C:/…`). */
 export function isWindowsDrivePath(ref: string): boolean {
@@ -190,9 +150,9 @@ export function resolveRef(baseDir: string, ref: string): string {
   const src = trimmed.split(/[?#]/)[0];
   if (!src || !isMachineRef(trimmed)) return "";
   const path = decodeURIComponentSafe(src);
-  if (WINDOWS_PATH.test(path)) return windowsResolve(path.startsWith("\\\\") ? "\\\\" + path.slice(2).split(/[\\/]+/).slice(0, 2).join("\\") : path.slice(0, 2) + "\\", path.startsWith("\\\\") ? path.slice(2).split(/[\\/]+/).slice(2).join("\\") : path.slice(3));
+  if (isWindowsPath(path)) return windowsResolve(path.startsWith("\\\\") ? "\\\\" + path.slice(2).split(/[\\/]+/).slice(0, 2).join("\\") : path.slice(0, 2) + "\\", path.startsWith("\\\\") ? path.slice(2).split(/[\\/]+/).slice(2).join("\\") : path.slice(3));
   if (path.startsWith("~") || path.startsWith("/")) return normalizePath(path);
-  if (WINDOWS_PATH.test(baseDir)) return windowsResolve(baseDir, path);
+  if (isWindowsPath(baseDir)) return windowsResolve(baseDir, path);
   return normalizePath(joinPath(baseDir, path));
 }
 
@@ -216,18 +176,6 @@ export function isMachineRef(ref: string): boolean {
   if (!r || r.startsWith("#") || r.startsWith("//") || isHubRoutePath(r)) return false;
   if (isWindowsDrivePath(r)) return true;
   return !/^[a-z][a-z0-9+.-]*:/i.test(r);
-}
-
-/** A path without "." parts, doubled slashes or ".." where it can go up (a file named two ways is one path). */
-export function normalizePath(p: string): string {
-  const abs = p.startsWith("/");
-  const out: string[] = [];
-  for (const part of p.split("/")) {
-    if (!part || part === ".") continue;
-    if (part === ".." && out.length && out[out.length - 1] !== ".." && out[out.length - 1] !== "~") out.pop();
-    else if (part !== ".." || !abs) out.push(part);
-  }
-  return (abs ? "/" : "") + out.join("/");
 }
 
 // ── Git ───────────────────────────────────────────────────

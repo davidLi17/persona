@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -583,7 +582,7 @@ func rehome(dir string, from, to Device) string {
 		return to.Home
 	}
 	if rest, ok := strings.CutPrefix(dir, from.Home+"/"); ok {
-		return path.Join(to.Home, rest)
+		return proto.NodeJoin(to.Home, rest)
 	}
 	return dir
 }

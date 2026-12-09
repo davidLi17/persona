@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/proto"
 	"io"
 	"os"
 	"os/exec"
@@ -40,7 +41,7 @@ func (n *Node) codexSkillCatalog(ctx context.Context, in skillCatalogRequest) ([
 	n.mu.Unlock()
 	cwd := n.realDir(in.Cwd)
 	params := map[string]any{"cwds": []string{cwd}, "forceReload": true}
-	if p != nil && p.alive() && p.cx != nil && p.launcher == in.Launcher && p.cwd == in.Cwd {
+	if p != nil && p.alive() && p.cx != nil && p.launcher == in.Launcher && proto.NodeSame(p.cwd, in.Cwd) {
 		if err := p.cx.call(ctx, "skills/list", params, &out); err != nil {
 			return nil, false, err
 		}
@@ -54,7 +55,7 @@ func (n *Node) codexSkillEntries(cwd string, out codexSkillList) ([]assistantski
 	entries := []assistantskills.Entry{}
 	found, complete := false, true
 	for _, data := range out.Data {
-		if filepath.Clean(data.Cwd) != filepath.Clean(cwd) {
+		if !proto.NodeSame(data.Cwd, cwd) {
 			continue
 		}
 		found = true

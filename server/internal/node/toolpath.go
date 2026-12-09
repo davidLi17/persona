@@ -1,6 +1,7 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/proto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,7 +47,7 @@ func versionManagerShims(home string, getenv func(string) string) []string {
 func withDirsAfter(path string, dirs []string) string {
 	list := filepath.SplitList(path)
 	for _, d := range dirs {
-		if !slices.ContainsFunc(list, func(p string) bool { return p != "" && filepath.Clean(p) == d }) {
+		if !slices.ContainsFunc(list, func(p string) bool { return p != "" && proto.NodeSame(p, d) }) {
 			list = append(list, d)
 		}
 	}

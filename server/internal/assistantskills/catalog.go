@@ -3,6 +3,7 @@ package assistantskills
 import (
 	"bufio"
 	"errors"
+	"github.com/nwverse/persona/server/internal/proto"
 	"io"
 	"os"
 	"path/filepath"
@@ -66,10 +67,10 @@ func LocalCatalog(roots []Root) ([]Entry, error) {
 			if err != nil {
 				continue
 			}
-			if seen[real] {
+			if seen[proto.NodeKey(real)] {
 				continue
 			}
-			seen[real] = true
+			seen[proto.NodeKey(real)] = true
 			name := HeaderValue(header, "name")
 			if name == "" {
 				name = dir.Name()

@@ -1,3 +1,4 @@
+import { isWindowsPath, joinPath, normalizePath } from "./node-path";
 // An HTML file previewed in the file viewer (docs/web/web.md "HTML preview", #1413; iOS / Mac: #1297): the page goes into a
 // opaque-origin srcdoc frame with scripts and the network off until the user turns them on for this file.
 // Pure; html-preview.test.ts.
@@ -70,6 +71,7 @@ export function isRelativeRef(url: string): boolean {
 /** Where a relative reference points, from the folder of the file that makes it ("a/b/../c.png?v=1" → "dir/a/c.png"). */
 export function resolveRelative(dir: string, ref: string): string {
   const clean = decodeURIComponentSafe(ref.trim().replace(/[?#].*$/, ""));
+  if (isWindowsPath(dir)) return normalizePath(joinPath(dir, clean));
   const parts = dir.replace(/\/+$/, "").split("/");
   for (const seg of clean.split("/")) {
     if (seg === "..") {

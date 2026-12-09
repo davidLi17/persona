@@ -101,11 +101,7 @@ func sharedRef(a, b []string) string {
 
 // dirsOverlap: one directory is the other or inside it.
 func dirsOverlap(a, b string) bool {
-	a, b = strings.TrimRight(a, "/"), strings.TrimRight(b, "/")
-	if a == "" || b == "" {
-		return false
-	}
-	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+	return proto.NodeWithin(a, b) || proto.NodeWithin(b, a)
 }
 
 // titleSimilarity is how alike two short titles are: the Dice coefficient of their character bigrams (spaces and

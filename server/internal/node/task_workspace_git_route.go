@@ -3,7 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
+	"github.com/nwverse/persona/server/internal/proto"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/taskworkspace"
@@ -38,7 +38,7 @@ func (n *Node) backendGit(ctx context.Context, verb string, raw json.RawMessage)
 		if repo.RepoID != in.Repo {
 			continue
 		}
-		if in.Cwd != "" && filepath.Clean(in.Cwd) != repo.Path {
+		if in.Cwd != "" && !proto.NodeSame(in.Cwd, repo.Path) {
 			return nil, taskworkspace.Failure("identity_mismatch", "git", j.OperationID, in.Repo, in.Cwd)
 		}
 		if !e.owned(j.Plan.RootPath) || !e.owned(repo.Path) || repo.Removed || repo.State != "ready" {

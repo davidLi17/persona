@@ -1,3 +1,4 @@
+import { fileName, isWindowsPath } from "./node-path";
 // Documents an answer names (iOS DocumentCards / FileThumbnails.isDocument): Word, Excel, PowerPoint, iWork, RTF and
 // PDF, the files that have a first page to show. The chat draws them as cards with that page (views/chat/FileCards.tsx).
 import { t } from "../i18n";
@@ -17,7 +18,8 @@ const KINDS: Record<string, string> = {
 };
 
 function ext(path: string): string {
-  const name = path.split("/").pop() ?? "";
+  if ((isWindowsPath(path) ? /[\\/]$/ : /\/$/).test(path)) return "";
+  const name = fileName(path);
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 }

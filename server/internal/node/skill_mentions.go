@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/proto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,9 +113,9 @@ func (n *Node) skillCatalog(ctx context.Context, in skillCatalogRequest) (assist
 	if err != nil {
 		return out, err
 	}
-	// The empty fifth word keeps a CLI conversation's scope, and so each skill's id, what an older node gave: a skill
-	// picked from its catalog still resolves here.
-	identity := []string{in.Owner, in.Machine, in.Cwd, in.Launcher, "", in.ConfigDir,
+	// Keep the reserved fifth field. Directory/profile aliases must bind to the same
+	// environment while the actual path spelling remains available for filesystem I/O.
+	identity := []string{in.Owner, in.Machine, proto.NodeKey(in.Cwd), in.Launcher, "", proto.NodeKey(in.ConfigDir),
 		n.catalogFingerprint(in.Launcher)}
 	if in.Scope != "" {
 		identity = append(identity, in.Scope)

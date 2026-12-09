@@ -342,10 +342,7 @@ func (a *codexAppState) project(thread, cwd string) (id, name string) {
 // pathWithin: dir is root or under it (both clean). Windows paths do not tell case apart (the App and a rollout may
 // spell a drive or a folder differently), and a drive's root ends in its separator already.
 func pathWithin(dir, root string) bool {
-	if runtime.GOOS == "windows" {
-		dir, root = strings.ToLower(filepath.Clean(dir)), strings.TrimSuffix(strings.ToLower(root), `\`)
-	}
-	return dir == root || strings.HasPrefix(dir, root+string(filepath.Separator))
+	return proto.NodeWithin(dir, root)
 }
 
 // folderName: the App's name for the project whose folder is root (a real path, as codexProjectRoot gives a

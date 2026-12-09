@@ -51,7 +51,7 @@ func (n *Node) copyFiles(ctx context.Context, paths []string, cwd, dir, conflict
 		if err != nil {
 			return nil, err
 		}
-		if info.IsDir() && (realDir == real || strings.HasPrefix(realDir, real+string(filepath.Separator))) {
+		if info.IsDir() && proto.NodeWithin(realDir, real) {
 			return nil, fmt.Errorf("%s can't be copied into itself", p)
 		}
 		name := filepath.Base(real)

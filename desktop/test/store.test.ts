@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import { JSONStore } from "../src/store.js";
 
@@ -9,7 +9,8 @@ test("concurrent window and hub writes preserve both fields and clean temporary 
   const directory = await mkdtemp(join(tmpdir(), "persona-store-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const store = new JSONStore(join(directory, "desktop-state.json"));
-  const other = new JSONStore(join(directory, "desktop-state.json"));
+  const otherPath = join(directory, "desktop-state.json");
+  const other = new JSONStore(process.platform === "win32" ? otherPath.toUpperCase().replaceAll("\\", "/") : otherPath);
   const originalRead = store.read.bind(store);
   let releaseRead: (() => void) | undefined;
   let reads = 0;
@@ -27,7 +28,8 @@ test("concurrent window and hub writes preserve both fields and clean temporary 
   const state = JSON.parse(await readFile(join(directory, "desktop-state.json"), "utf8"));
   assert.equal(state.hub, "https://example.com/");
   assert.equal(state.window.width, 1000);
-  assert.deepEqual(await readdir(directory), ["desktop-state.json"]);
+  const names = await readdir(directory);
+  assert.deepEqual(process.platform === "win32" ? names.map(name => name.toLowerCase()) : names, ["desktop-state.json"]);
 });
 
 test("a failed update leaves the original state and permits a later serialized write", async t => {
@@ -70,16 +72,16 @@ test("settled write chains release their static pendingWrites entry after normal
   const first = store.update({ hub: "https://one.example/" });
   const second = store.update({ window: { width: 900 } });
   await new Promise(done => setImmediate(done));
-  assert.equal(pendingWrites.has(file), true);
+  assert.equal(pendingWrites.has(process.platform === "win32" ? resolve(file).toLowerCase() : resolve(file)), true);
   releaseFirst?.();
   await Promise.all([first, second]);
   await Promise.resolve();
   await Promise.resolve();
-  assert.equal(pendingWrites.has(file), false, "settled write chain must be evicted from static pendingWrites");
+  assert.equal(pendingWrites.has(process.platform === "win32" ? resolve(file).toLowerCase() : resolve(file)), false, "settled write chain must be evicted from static pendingWrites");
 
   store.read = async () => { throw new Error("read boom"); };
   await assert.rejects(store.update({ hub: "https://two.example/" }), /read boom/);
   await Promise.resolve();
   await Promise.resolve();
-  assert.equal(pendingWrites.has(file), false, "failed write chain must also be evicted from static pendingWrites");
+  assert.equal(pendingWrites.has(process.platform === "win32" ? resolve(file).toLowerCase() : resolve(file)), false, "failed write chain must also be evicted from static pendingWrites");
 });

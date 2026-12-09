@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/proto"
 	"slices"
 	"time"
 )
@@ -26,7 +27,7 @@ func backgroundTaskState(process *assistantProc, tasks []string) func(*sessionSt
 			st.Cwd = cmp.Or(st.Cwd, process.cwd)
 			st.Launcher = cmp.Or(st.Launcher, process.launcher)
 		}
-		if slices.Equal(st.Tasks, tasks) && st.Cwd == cwd && st.Launcher == launcher {
+		if slices.Equal(st.Tasks, tasks) && proto.NodeSame(st.Cwd, cwd) && st.Launcher == launcher {
 			return false
 		}
 		st.Tasks = tasks

@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func normalizeExplicitRoot(home, root string) string {
@@ -361,20 +362,28 @@ func NodePath(path string) string {
 // isManagerStateDir: path is the directory base, or base-<id> (IsManagerDirName), in the state directory.
 func isManagerStateDir(path, base string) bool {
 	name := filepath.Base(filepath.Clean(NodePath(path)))
+	if proto.WindowsPath(path) {
+		name = strings.ToLower(name)
+	}
 	return IsManagerDirName(name, base) && isStateDir(path, name)
 }
 
 // isStateDir recognizes a directory under .persona or the configured PERSONA_HOME.
 func isStateDir(path, name string) bool {
+	windows := proto.WindowsPath(path)
 	path = filepath.Clean(NodePath(path))
-	if filepath.Base(path) != name {
+	base, parent := filepath.Base(path), filepath.Base(filepath.Dir(path))
+	if windows {
+		base, parent = strings.ToLower(base), strings.ToLower(parent)
+	}
+	if base != name {
 		return false
 	}
-	if compat.IsStateDir(filepath.Base(filepath.Dir(path))) {
+	if compat.IsStateDir(parent) {
 		return true
 	}
 	expected := filepath.Join(HomeDir(), name)
-	if path == expected {
+	if proto.NodeSame(path, expected) {
 		return true
 	}
 	a, err := os.Stat(path)

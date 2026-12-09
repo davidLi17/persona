@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"log"
-	"path/filepath"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/host"
@@ -188,7 +187,7 @@ func keptShellIn(launch host.Launcher, dir, cwd string) bool {
 	if _, cds := launch.(*orcaHost); cds {
 		return isInsideOrEqual(orcaLaunchPath(cwd), orcaLaunchPath(dir))
 	}
-	return filepath.Clean(dir) == filepath.Clean(cwd)
+	return proto.NodeSame(dir, cwd)
 }
 
 // allShells: every program in front of a pane is a shell.

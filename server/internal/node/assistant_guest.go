@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/proto"
 	"os"
 	"path"
 	"path/filepath"
@@ -191,7 +192,7 @@ func (n *Node) assistantGuestDelete(params json.RawMessage) (any, error) {
 	}
 	st, known := n.state.get(a.SessionID)
 	switch {
-	case known && n.roomState(st) && filepath.Clean(st.Cwd) == filepath.Clean(dir):
+	case known && n.roomState(st) && proto.NodeSame(st.Cwd, dir):
 	case known:
 		return nil, errors.New("not this meeting's room")
 	case !isRuntime && transcript != "" && filepath.Base(filepath.Dir(transcript)) != claudeProjectName(dir):
@@ -277,7 +278,7 @@ func (n *Node) roomCwd(cwd string) bool {
 		return false
 	}
 	for _, rel := range []string{guestMeetingDir + "/" + name, ".persona/guest-meeting/" + name} {
-		if filepath.Clean(n.assistantDirOf(rel)) == cwd {
+		if proto.NodeSame(n.assistantDirOf(rel), cwd) {
 			return true
 		}
 	}

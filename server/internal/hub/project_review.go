@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"path"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -67,16 +67,24 @@ func projectReviewExcludedCwd(cwd string) bool {
 // isGuestCwd: cwd is where m's guest conversations run (<state dir>/guest, assistant/guest.go guestDir): other
 // people's words, never the owner's project input.
 func (m *Machine) isGuestCwd(cwd string) bool {
-	clean := path.Clean(cwd)
-	if cwd == "" || path.Base(clean) != "guest" {
+	clean := proto.NodeClean(cwd)
+	base := proto.NodeBase(clean)
+	if proto.WindowsPath(cwd) {
+		base = strings.ToLower(base)
+	}
+	if cwd == "" || base != "guest" {
 		return false
 	}
-	if compat.IsStateDir(path.Base(path.Dir(clean))) {
+	parent := proto.NodeBase(proto.NodeDir(clean))
+	if proto.WindowsPath(cwd) {
+		parent = strings.ToLower(parent)
+	}
+	if compat.IsStateDir(parent) {
 		return true
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.info.DataDir != "" && clean == path.Join(m.info.DataDir, "guest")
+	return m.info.DataDir != "" && proto.NodeSame(clean, proto.NodeJoin(m.info.DataDir, "guest"))
 }
 
 func (h *Hub) settleProjectReviewOwner(ctx context.Context, r *http.Request, machine, session, id, outcome string, indirect bool) (bool, error) {

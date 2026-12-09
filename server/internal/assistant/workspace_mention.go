@@ -9,7 +9,6 @@ import (
 	"context"
 	"github.com/nwverse/persona/server/internal/compat"
 	"html"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -104,7 +103,7 @@ func (s *Service) workspaceBlock(ctx context.Context, attrs map[string]string) (
 	w := prompts.WorkspaceMention{Title: strings.TrimSpace(attrs["title"]), Machine: d.ID, MachineName: firstNonEmpty(d.Name, d.ID),
 		Cwd: cwd, Branch: strings.TrimSpace(attrs["branch"]), Online: d.Online}
 	if w.Title == "" {
-		w.Title = path.Base(strings.TrimRight(cwd, `/\`))
+		w.Title = proto.NodeBase(cwd)
 	}
 	if e, err := s.knowledge.Get(ctx); err == nil && e != nil {
 		for _, p := range e.ProjectsForWork(d.ID, cwd) {
@@ -118,7 +117,7 @@ func (s *Service) workspaceBlock(ctx context.Context, attrs map[string]string) (
 		if err == nil {
 			loc := s.location(ctx)
 			for _, ss := range workspaceSessions(visibleDirectorySessions(list), cwd) {
-				ws := prompts.WorkspaceSession{Title: clip(oneLine(firstNonEmpty(ss.Title, path.Base(ss.Cwd))), 80), Agent: firstNonEmpty(ss.AgentLabel, ss.Agent, "claude"),
+				ws := prompts.WorkspaceSession{Title: clip(oneLine(firstNonEmpty(ss.Title, proto.NodeBase(ss.Cwd))), 80), Agent: firstNonEmpty(ss.AgentLabel, ss.Agent, "claude"),
 					Status: ss.Status, ID: ss.SessionID}
 				if !ss.UpdatedAt.IsZero() {
 					ws.When = ss.UpdatedAt.In(loc).Format("01-02 15:04")
@@ -171,10 +170,9 @@ func sessionDir(ss proto.Session) string {
 }
 
 func sameDir(a, b string) bool {
-	return a != "" && strings.TrimRight(a, `/\`) == strings.TrimRight(b, `/\`)
+	return proto.NodeSame(a, b)
 }
 
 func underDir(sub, dir string) bool {
-	d := strings.TrimRight(dir, `/\`)
-	return d != "" && sub != "" && (strings.HasPrefix(sub, d+"/") || strings.HasPrefix(sub, d+`\`))
+	return proto.NodeWithin(sub, dir) && !proto.NodeSame(sub, dir)
 }

@@ -263,7 +263,7 @@ func sameRuntimeDeletion(a, b *composerDeletion) bool {
 // sameRuntimeWorkspace: a and b are the same workspace of the runtime's: id, folder, kind, the runtime's ownership and
 // repository. Its title, its space's name and the branch the runtime last said are labels.
 func sameRuntimeWorkspace(a, b runtimeWorkspace) bool {
-	return a.ID == b.ID && a.Cwd == b.Cwd && a.Kind == b.Kind && a.Owned == b.Owned && a.RepoRoot == b.RepoRoot
+	return a.ID == b.ID && proto.NodeSame(a.Cwd, b.Cwd) && a.Kind == b.Kind && a.Owned == b.Owned && (a.RepoRoot == b.RepoRoot || proto.NodeSame(a.RepoRoot, b.RepoRoot))
 }
 
 // runtimeWorktreeDelete is worktree.delete of an engine runtime's worktree, the way a terminal host's is: a preview

@@ -66,7 +66,7 @@ func (s *Service) healthClaudeMD(ctx context.Context, here string) string {
 	devices := s.devices(ctx)
 	if i := slices.IndexFunc(devices, func(d Device) bool { return d.ID == here }); i >= 0 {
 		if cwd := s.assistantCwd(devices[i]); cwd != "" {
-			d.StateDir = path.Dir(cwd)
+			d.StateDir = proto.NodeDir(cwd)
 		}
 	}
 	return prompts.RenderAssistantHealthClaudeMD(d)

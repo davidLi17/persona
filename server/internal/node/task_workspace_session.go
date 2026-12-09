@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/proto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -106,7 +107,7 @@ func (n *Node) pinBackendSession(ctx context.Context, id, cwd string, resume boo
 		return nil, nil, err
 	}
 	j := &e.journal
-	if j.State != "ready" || j.Cleanup != nil || j.Launch == nil || j.Launch.SessionID != id || !slices.Contains(j.Uses, j.Launch.UseID) || cwd != "" && cwd != j.Plan.RootPath {
+	if j.State != "ready" || j.Cleanup != nil || j.Launch == nil || j.Launch.SessionID != id || !slices.Contains(j.Uses, j.Launch.UseID) || cwd != "" && !proto.NodeSame(cwd, j.Plan.RootPath) {
 		lock.Close()
 		return nil, nil, taskworkspace.Failure("not_ready", "resume", j.OperationID, "", j.Plan.RootPath)
 	}
