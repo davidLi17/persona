@@ -99,6 +99,41 @@ func TestAssistantRuntimeCompaction(t *testing.T) {
 	}
 }
 
+func TestRuntimeCompactionSettlementKeepsInFlightRowClassified(t *testing.T) {
+	n, companion, _ := runtimeCompactFixture(t)
+	id := runtimeCompactTestID
+	row, host, ok := n.runtimes.rowOf(id)
+	if !ok {
+		t.Fatal("missing runtime owner")
+	}
+	unlock := n.typing.lock(id)
+	compact, err := n.startRuntimeCompactionLocked(t.Context(), host, id, true, true, false)
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Status = proto.StatusWorking
+	row.Compaction = &proto.Compaction{State: proto.CompactionRunning, StartedAt: time.Now()}
+	n.runtimes.setSessions(host, []proto.Session{row})
+	if err := companion.peer.Notify("session.compaction.settled", map[string]any{"session_id": id}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-compact.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("compaction settlement did not arrive")
+	}
+	if got := listed(t, n)[id]; !got.Compaction.Running() {
+		t.Fatalf("settlement relabeled the old working row: %+v", got.Compaction)
+	}
+	row.Compaction = nil // the next prompt starts without an intervening stopped list
+	row.Rev++
+	n.runtimes.setSessions(host, []proto.Session{row})
+	if got := listed(t, n)[id]; got.Status != proto.StatusWorking || got.Compaction.Running() {
+		t.Fatalf("ordinary work after compaction: %s, %+v", got.Status, got.Compaction)
+	}
+}
+
 func TestAssistantRuntimeCompactionRefusals(t *testing.T) {
 	n, host, push := runtimeCompactFixture(t)
 	id := runtimeCompactTestID
@@ -486,7 +521,7 @@ func TestAssistantRuntimeHandoffClipsAgyCheckpointSummaryUTF8Bytes(t *testing.T)
 	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
 	n, host, _ := runtimeCompactFixture(t)
 	conv := strings.TrimPrefix(runtimeCompactTestID, agyAgent+"-")
-	bigSummary := strings.Repeat("界", 5000) // 15,000 UTF-8 bytes
+	bigSummary := strings.Repeat("界", 10000) // 30,000 UTF-8 bytes: exceeds the shared 24 KiB ceiling.
 	line := fmt.Sprintf(`{"step_index":0,"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","created_at":"2026-11-30T10:00:00Z","content":%q}`+"\n", bigSummary)
 	agyTestFile(t, n.agyDataRoot(), conv, line)
 

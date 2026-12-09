@@ -192,7 +192,7 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 	block := deliveryCloseout(text)
 	var rows []repository.TaskRepository
 	bindingsRead := true
-	if len(urls) != 0 || block != "" || t.PRURL == "" && strings.Contains(text, "#") {
+	if block == "" && !structured && t.PRURL == "" && len(t.PRs) == 0 && (len(urls) != 0 || strings.Contains(text, "#")) {
 		rows, bindingsRead = s.replyRepositoryBindings(ctx, t.ID)
 	}
 	var pr string
@@ -232,8 +232,9 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 		}
 	}
 	var ownedCandidates []string
+	// Structured tasks still verify link ownership. Only the stage inferred from prose is legacy.
 	for _, raw := range urls {
-		if !structured && !references[raw] {
+		if !references[raw] && !slices.Contains(ownedCandidates, raw) {
 			ownedCandidates = append(ownedCandidates, raw)
 		}
 	}
@@ -245,6 +246,8 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 	var stage string
 	if !structured {
 		stage = stageFromReply(text, sawPR)
+	} else if block == "" {
+		pr = t.PRURL // a verified link can join the task without replacing its chosen primary PR
 	}
 	var accepted []acceptedReportLink
 	if len(ownedCandidates) != 0 {

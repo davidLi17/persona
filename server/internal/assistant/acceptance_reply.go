@@ -313,7 +313,8 @@ type acceptResult struct {
 	taken             bool
 	undelivered       error
 	supervisorHandled bool
-	delivery          string // "pending" when the answer is durable but Agent delivery is not confirmed
+	delivery          string         // "pending" when the answer is durable but Agent delivery is not confirmed
+	stillRunning      *taskCloseWork // Work still active when the owner closes the task.
 }
 
 func acceptSucceeded() acceptResult { return acceptResult{taken: true} }

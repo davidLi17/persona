@@ -159,7 +159,7 @@ func (s *Service) todoAcceptRoute() {
 			apierr.Write(w, http.StatusConflict, i18n.Err("assistant-feishu_cards.already_handled"))
 			return
 		}
-		reply := acceptRouteReply{OK: true}
+		reply := acceptRouteReply{OK: true, StillRunning: result.stillRunning.stillRunning()}
 		if result.delivery == "blocked" && result.undelivered != nil {
 			body := apierr.CallStatusBody(w, http.StatusLocked, result.undelivered)
 			body["recorded"], body["delivered"] = true, "none" // nothing typed; the answer kept (#25289)
@@ -233,9 +233,10 @@ func decisionNotDeliveredReason(err error, l i18n.Lang) string {
 // acceptRouteReply is the accept route's answer to a decision taken. Delivered "none": it was recorded and handed to the
 // task's supervisor because no Agent could take it now, Reason saying why.
 type acceptRouteReply struct {
-	OK        bool   `json:"ok"`
-	Delivered string `json:"delivered,omitempty"` // pending: recorded, Agent delivery not confirmed
-	Reason    string `json:"reason,omitempty"`
+	OK           bool                            `json:"ok"`
+	Delivered    string                          `json:"delivered,omitempty"` // pending: recorded, Agent delivery not confirmed
+	Reason       string                          `json:"reason,omitempty"`
+	StillRunning *assistantwire.TodoStillRunning `json:"still_running,omitempty"`
 }
 
 const timeKeyLayout = time.RFC3339Nano

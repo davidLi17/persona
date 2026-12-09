@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -306,7 +307,7 @@ func (n *Node) finishRuntimeCompaction(id string, compaction *runtimeCompaction,
 	n.publishSessionsSoon()
 }
 
-const handoffSummaryMaxBytes = 12000
+const handoffSummaryMaxBytes = textfmt.HandoffSummaryMaxBytes
 
 func clipHandoffUTF8Bytes(s string, maxBytes int) string {
 	s = strings.TrimSpace(s)
