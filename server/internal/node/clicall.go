@@ -43,7 +43,7 @@ func (n *Node) assistantCaller(c net.Conn) (string, bool) {
 		return "", false
 	}
 	line := verifiedTerminalLineage(pid)
-	if n.supervisedTerminalSession(line) != "" {
+	if n.terminalSessionBeforeAssistant(line) != "" {
 		return "", false
 	}
 	return n.assistantOf(pid, terminalParent(line))
@@ -164,7 +164,7 @@ func (n *Node) mcpSession(c net.Conn, req sockRequest) (string, bool, *runtimeCo
 	parent := parentPID
 	if err == nil {
 		line := verifiedTerminalLineage(pid)
-		if worker := n.supervisedTerminalSession(line); worker != "" {
+		if worker := n.terminalSessionBeforeAssistant(line); worker != "" {
 			return worker, false, nil
 		}
 		parent = terminalParent(line)

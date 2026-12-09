@@ -275,7 +275,7 @@ func (s *stateFile) merge(m map[string]sessionState) {
 }
 
 func (v *sessionState) keepLaunchMetadata(previous sessionState) {
-	v.SupervisedTask = v.SupervisedTask || previous.SupervisedTask || previous.TaskID != ""
+	v.SupervisedTask = v.SupervisedTask || previous.SupervisedTask
 	v.Cwd = cmp.Or(v.Cwd, previous.Cwd)
 	v.Launcher = cmp.Or(v.Launcher, previous.Launcher)
 	v.InheritedTitle = cmp.Or(v.InheritedTitle, previous.InheritedTitle)

@@ -68,7 +68,7 @@ func (n *Node) localTerminalOf(ctx context.Context, line []int, claimed, pane st
 		if start == "" || !n.paneMatchesHostProcesses(ctx, a.PaneID, line) {
 			continue
 		}
-		if st, ok := n.state.get(id); ok && (st.SupervisedTask || st.TaskID != "" || st.IsSubagent || st.ParentSessionID != "" || st.Origin != "" && st.Origin != "user") {
+		if st, ok := n.state.get(id); ok && (st.SupervisedTask || st.IsSubagent || st.ParentSessionID != "" || st.Origin != "" && st.Origin != "user") {
 			continue
 		}
 		// A durable pre-launch receipt also excludes a Codex whose public thread ID does not exist yet.
@@ -90,7 +90,7 @@ func (n *Node) localTerminalOf(ctx context.Context, line []int, claimed, pane st
 			if !slices.Contains(line, parentAgent.ForegroundPID) {
 				continue
 			}
-			if st, ok := n.state.get(parentID); ok && (st.SupervisedTask || st.TaskID != "" || st.IsSubagent) {
+			if st, ok := n.state.get(parentID); ok && (st.SupervisedTask || st.IsSubagent) {
 				blocked = true
 				break
 			}
@@ -186,8 +186,8 @@ func terminalParent(line []int) func(int) (int, error) {
 	}
 }
 
-// A formal terminal task never inherits an assistant ancestor's wider tool identity.
-func (n *Node) supervisedTerminalSession(line []int) string {
+// A terminal keeps its own identity, including legacy tasks whose formal source is checked by the hub.
+func (n *Node) terminalSessionBeforeAssistant(line []int) string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for _, pid := range line {
@@ -195,10 +195,8 @@ func (n *Node) supervisedTerminalSession(line []int) string {
 			if a.ForegroundPID != pid || a.PaneID == "" {
 				continue
 			}
-			st, _ := n.state.get(id)
-			if st.SupervisedTask || st.TaskID != "" || st.IsSubagent {
-				return id
-			}
+			return id
+
 		}
 	}
 	return ""

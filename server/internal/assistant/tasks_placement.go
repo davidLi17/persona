@@ -903,7 +903,11 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		permMode, _ := params["permission_mode"].(string)
 		t.deferredStart = &deferredTaskStart{text: deferredText, images: append([]proto.Image(nil), deferredImages...), clientMsgID: clientMsgID, permissionMode: permMode}
 	}
-	params["supervised_task"] = true
+	supervised, sourceErr := s.supervisedTaskStart(ctx, t)
+	if sourceErr != nil {
+		return "", "", sourceErr
+	}
+	params["supervised_task"] = supervised
 	callNode := func() error {
 		if err := s.checkContinuationScope(t); err != nil {
 			return err
@@ -1261,4 +1265,17 @@ func readTaskNotice(item FeedItem) FeedItem {
 		item.Kind = feedNotice
 	}
 	return item
+}
+
+// supervisedTaskStart uses the hub's durable task source, not a workspace/to-do ID.
+// Unknown task metadata stays restricted; an owner's ordinary to-do has neither origin nor supervision.
+func (s *Service) supervisedTaskStart(ctx context.Context, t *PlanTask) (bool, error) {
+	todo, known, err := s.todo(ctx, t.TodoID)
+	if err != nil {
+		return false, err
+	}
+	if !known {
+		return false, errors.New("task start source is unavailable")
+	}
+	return t.Role == roleLeader || t.Parent != "" || todo.Origin != "" || todo.Supervision != nil, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -67,7 +68,7 @@ func TestLocalTerminalCallerRequiresVerifiedProcessAndSession(t *testing.T) {
 }
 
 func TestSupervisedTerminalProvenancePrecedesMCPAndSurvivesRestart(t *testing.T) {
-	for _, reason := range []string{"supervised", "task_id", "subagent", "pending_start", "unknown_start", "state_loading", "state_load_failed", "host_child"} {
+	for _, reason := range []string{"supervised", "subagent", "pending_start", "unknown_start", "state_loading", "state_load_failed", "host_child"} {
 		t.Run(reason, func(t *testing.T) {
 			n, _ := terminalNodeFixture(t)
 			switch reason {
@@ -83,8 +84,6 @@ func TestSupervisedTerminalProvenancePrecedesMCPAndSurvivesRestart(t *testing.T)
 					t.Fatal(err)
 				}
 				n.state = &stateFile{Sessions: restored, authorityLoaded: true}
-			case "task_id":
-				n.state.put("terminal-one", sessionState{TaskID: "formal-task"})
 			case "subagent":
 				n.state.put("terminal-one", sessionState{IsSubagent: true})
 			case "pending_start":
@@ -193,5 +192,65 @@ func TestSupervisedDispatchReservesBeforeAnyHCLaunch(t *testing.T) {
 	n.mu.Unlock()
 	if agents != 0 {
 		t.Fatal("an agent launched before provenance confirmation")
+	}
+}
+
+func TestOrdinaryTodoStartDoesNotRegisterWorker(t *testing.T) {
+	n, h, cwd := herdrNode(t)
+	startHerdr(h, "w1:p2", proto.StatusUnknown)
+	h.reply("workspace.list", map[string]any{"workspaces": []any{map[string]any{"workspace_id": "w1", "label": "User todo", "cwd": cwd}}})
+	raw, _ := json.Marshal(map[string]any{"cwd": cwd, "workspace_id": "w1", "task_id": "todo_0e1139f3974ded25", "launcher": "claude", "agent_type": "claude", "async": true})
+	if _, err := n.handle(t.Context(), "session.start", raw); err != nil {
+		t.Fatalf("ordinary todo start refused: %v", err)
+	}
+	waitCalls(t, h, "pane.send_input", 1)
+	n.state.mu.Lock()
+	defer n.state.mu.Unlock()
+	if len(n.state.Sessions) == 0 {
+		t.Fatal("ordinary start was not recorded")
+	}
+	for _, st := range n.state.Sessions {
+		if st.SupervisedTask || st.SupervisedPending {
+			t.Fatal("ordinary todo became a permanent Worker")
+		}
+		if st.TaskID != "todo_0e1139f3974ded25" {
+			t.Fatalf("todo association lost: %q", st.TaskID)
+		}
+	}
+}
+
+func TestOrdinaryTodoAssociationKeepsVerifiedTerminalTools(t *testing.T) {
+	n, _ := terminalNodeFixture(t)
+	n.state.put("terminal-one", sessionState{TaskID: "todo_0e1139f3974ded25"})
+	n.state.put("terminal-one", sessionState{TaskID: "todo_0e1139f3974ded25", Pane: "w1:p1"})
+	st, _ := n.state.get("terminal-one")
+	if st.SupervisedTask {
+		t.Fatal("workspace association was promoted to formal provenance")
+	}
+	if id, proof := n.localTerminalOf(t.Context(), []int{3100}, "terminal-one", "w1:p1"); id != "terminal-one" || len(proof) != 64 {
+		t.Fatalf("ordinary todo identity denied: %q %q", id, proof)
+	}
+	if id := n.terminalSessionBeforeAssistant([]int{3100}); id != "terminal-one" {
+		t.Fatal("terminal could inherit an assistant ancestor")
+	}
+}
+
+func TestOrdinaryClaudeTodoTerminalGetsVerifiedIdentity(t *testing.T) {
+	n, home := testNode(t)
+	const id = "73c83f1e-98fb-47ed-ae36-9d255793f2e6"
+	pid := os.Getpid()
+	writeClaudeSession(t, home, pid, id, "cli")
+	n.state.authorityLoaded = true
+	n.state.put(id, sessionState{TaskID: "todo_0e1139f3974ded25", Pane: "hc:t11t"})
+	n.agents[id] = host.Agent{Agent: "claude", PaneID: "hc:t11t", ForegroundPID: pid}
+	h, _ := methodHerdr(t, func(string, map[string]any) any {
+		return map[string]any{"process_info": map[string]any{"foreground_processes": []any{map[string]any{"pid": pid, "name": "claude", "argv0": "claude"}}}}
+	})
+	n.hosts = herdrHosts(h)
+	old := nodeLineage
+	nodeLineage = func() []int { return nil }
+	t.Cleanup(func() { nodeLineage = old })
+	if got, proof := n.localTerminalOf(t.Context(), []int{pid}, id, "hc:t11t"); got != id || len(proof) != 64 {
+		t.Fatalf("ordinary Claude todo refused: %q %q", got, proof)
 	}
 }

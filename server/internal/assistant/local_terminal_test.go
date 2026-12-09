@@ -303,3 +303,68 @@ func TestTerminalDeliveryRejectsNodesWithoutInstanceCheck(t *testing.T) {
 		t.Fatalf("older node received unsafe dispatch: sends=%d err=%v", sends, err)
 	}
 }
+
+func TestOrdinaryTodoHistoryDoesNotImplySupervision(t *testing.T) {
+	for _, formal := range []bool{false, true} {
+		t.Run(map[bool]string{false: "ordinary_todo", true: "historical_formal_task"}[formal], func(t *testing.T) {
+			s, _, _, st, ctx := terminalToolsFixture(t)
+			const id = "todo_0e1139f3974ded25"
+			origin := ""
+			if formal {
+				origin = "supervisor-conversation"
+			}
+			st.todos[id] = db.TodoRow{ID: id, Title: "User terminal", Origin: origin}
+			ended := time.Now()
+			st.agents = []db.TodoAgentRow{{TodoID: id, MachineID: "server", SessionID: "terminal-one", Source: "manual", ReleasedAt: &ended}}
+			if allowed := s.localTerminalAllowed(ctx, "server", "terminal-one"); allowed == formal {
+				t.Fatalf("formal=%v allowed=%v", formal, allowed)
+			}
+		})
+	}
+}
+
+func TestTaskStartMarksOnlyFormalSupervision(t *testing.T) {
+	for _, formal := range []bool{false, true} {
+		t.Run(map[bool]string{false: "ordinary_todo", true: "task_plan"}[formal], func(t *testing.T) {
+			s, f := newTaskService(t)
+			ctx := t.Context()
+			origin := ""
+			if formal {
+				origin = "conv1"
+			}
+			todo, err := s.createTaskTodo(ctx, "User terminal", "Open agent", origin, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			observed := false
+			f.nodes = map[string]nodeAnswer{DeviceSessionStart: func(_ string, raw json.RawMessage) (any, error) {
+				var p struct {
+					Supervised bool `json:"supervised_task"`
+				}
+				if err := json.Unmarshal(raw, &p); err != nil {
+					t.Fatal(err)
+				}
+				observed = true
+				if p.Supervised != formal {
+					t.Errorf("ordinary/formal start conflated: got=%v want=%v", p.Supervised, formal)
+				}
+				return map[string]any{"session": proto.Session{MachineID: "box", SessionID: "new-terminal", Starting: true}}, nil
+			}}
+			if _, _, err = s.startTaskAgent(ctx, &PlanTask{TodoID: todo.ID, Machine: "box", Cwd: "/work"}, false); err != nil {
+				t.Fatal(err)
+			}
+			if !observed {
+				t.Fatal("start did not reach node")
+			}
+			for _, task := range []PlanTask{{TodoID: todo.ID, Parent: "leader-task"}, {TodoID: todo.ID, Role: roleLeader}} {
+				marked, err := s.supervisedTaskStart(ctx, &task)
+				if err != nil || !marked {
+					t.Fatalf("formal source became ordinary: %v", err)
+				}
+			}
+			if _, err := s.supervisedTaskStart(ctx, &PlanTask{TodoID: "missing"}); err == nil {
+				t.Fatal("unknown source was allowed to launch")
+			}
+		})
+	}
+}

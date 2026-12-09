@@ -305,7 +305,7 @@ func (n *Node) startAsyncIn(kind, id, cwd, launcher, prompt, workspaceID, mode, 
 		return nil, err
 	}
 	// Known from now on: its chat loads empty while it starts (startingSession) and its watch waits for the transcript.
-	initial := sessionState{Launcher: launcher, Cwd: cwd, StartedAt: now, SupervisedTask: execution.SupervisedTask || execution.taskSpace != nil}
+	initial := sessionState{Launcher: launcher, Cwd: cwd, StartedAt: now, SupervisedTask: execution.SupervisedTask}
 	if execution.taskSpace != nil {
 		if cmp.Or(kind, n.defaultKind()) == host.Orca {
 			initial.WorkspaceHost = host.Orca
