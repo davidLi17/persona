@@ -8,8 +8,8 @@ import { buildNavRailSlots } from "../../lib/nav-rail-highlights";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
-  g.matchMedia = () => ({
-    matches: true,
+  g.matchMedia = (query: string) => ({
+    matches: query === "(any-pointer: fine)",
     addEventListener() {},
     removeEventListener() {},
   });

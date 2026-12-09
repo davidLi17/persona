@@ -397,15 +397,21 @@ async function copyQuietly(text: string): Promise<boolean> {
  *  Select have their own controls); no ⋯ without any others. `pinned`: show the bar at rest on the latest finished reply.
  *  `usage`: what the exchange used (lib/turn-usage.ts
  *  usageKey), `usageMs` its work time, `persona` a Persona conversation's plain cost. */
-export function ReplyBar({ text, copy, ts, itemId, more: actions, pinned, usage, usageMs, ttftMs, persona, translation, star, pin, loadStar }: { star?: StarOrigin; pin?: MessagePinSource; loadStar?: () => Promise<string>; text: string; copy?: () => string | Promise<string>; ts?: string; itemId?: string; more: Action[]; pinned?: boolean; usage?: string; usageMs?: number; ttftMs?: number; persona?: boolean; translation?: ReplyTranslation }) {
+export function ReplyBar({ text, copy, ts, itemId, isUser, more: actions, pinned, usage, usageMs, ttftMs, persona, translation, star, pin, loadStar }: { star?: StarOrigin; pin?: MessagePinSource; loadStar?: () => Promise<string>; text: string; copy?: () => string | Promise<string>; ts?: string; itemId?: string; isUser?: boolean; more: Action[]; pinned?: boolean; usage?: string; usageMs?: number; ttftMs?: number; persona?: boolean; translation?: ReplyTranslation }) {
   const chat = useChatActions();
   const branch = moreActions(itemId, chat?.fork, chat?.assistant)[0];
   const pinControl = usePinControl(pin, text, loadStar);
   const sideReadAction = useSideReadAction(pin, text, ts, loadStar, chat);
-  const starActions = useStarAction(star, text, ts, false, loadStar);
-  const parentActions = sendToParentActions(text, chat, copy);
-  const more = [...actions.filter((a) => a.key !== "copy" && a.key !== "select"), ...(sideReadAction ? [sideReadAction] : []), ...parentActions,
-    ...(chat?.promoteSideQuestion ? [{ key: "promote-side", label: t("side-question.promote"), icon: "fork" as const, onSelect: chat.promoteSideQuestion }] : []), ...starActions];
+  const starActions = useStarAction(star, text, ts, Boolean(isUser), loadStar);
+  const parentActions = isUser ? [] : sendToParentActions(text, chat, copy);
+  const more = [
+    ...actions.filter((a) => a.key !== "copy" && a.key !== "select"),
+    ...(sideReadAction ? [sideReadAction] : []),
+    ...parentActions,
+    ...(!isUser && chat?.promoteSideQuestion ? [{ key: "promote-side", label: t("side-question.promote"), icon: "fork" as const, onSelect: chat.promoteSideQuestion }] : []),
+    ...(isUser && chat?.canCompose && !chat?.viewingHistory ? savePromptActions(text) : []),
+    ...starActions,
+  ];
   const ref = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
   const [visible, setVisible] = useState(false);
@@ -485,7 +491,7 @@ export function ReplyBar({ text, copy, ts, itemId, more: actions, pinned, usage,
       )}
       {translation && <ReplyTranslationButton translation={translation} />}
       {parentActions.map((action) => <button key={action.key} type="button" title={action.label} aria-label={action.label} onClick={() => void action.onSelect()} className={cx(BUTTON, "whitespace-nowrap hover:text-ink")}><Icon name="quote" size={14} /></button>)}
-      {chat?.promoteSideQuestion && <button type="button" title={t("side-question.promote")} aria-label={t("side-question.promote")} onClick={chat.promoteSideQuestion} className={cx(BUTTON, "hover:text-ink")}><Icon name="fork" size={14} /></button>}
+      {!isUser && chat?.promoteSideQuestion && <button type="button" title={t("side-question.promote")} aria-label={t("side-question.promote")} onClick={chat.promoteSideQuestion} className={cx(BUTTON, "hover:text-ink")}><Icon name="fork" size={14} /></button>}
       {pinControl && (
         <button
           type="button"

@@ -1,15 +1,12 @@
-// Lazy-loaded side-by-side reading panel for pinned or referenced conversation messages (#25420).
-// Renders full Markdown in an independent scroll container, lets the reader switch among pinned
-// anchors, jump back to the original message in the transcript, toggle pin state, and select any
-// passage to quote directly into the left conversation's composer.
+// Lazy-loaded side-by-side reading panel for pinned or referenced conversation messages (#25420, #27755).
+// Consumes the active conversation's ChatActions bridge so selecting text reuses CommentMarks +
+// CommentBarOverlay (keeping highlights, numbered pins, inline notes, images, translation and side
+// questions synced with the transcript). Read-only sessions offer selection copy.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
-import { focusComposer } from "../../lib/card-keys";
-import { commentKey } from "../../lib/comment-target";
-import { addQuote } from "../../lib/drafts";
+import { feedCacheScope, readMemoryPage } from "../../lib/feed-cache";
 import { clock } from "../../lib/format";
-import { activeComposer } from "../../lib/links";
 import {
   jumpToConversationMessage,
   makePinExcerpt,
@@ -21,12 +18,20 @@ import {
 } from "../../lib/message-pins";
 import { openPanel, type Panel } from "../../lib/panel";
 import { exactTime } from "../../lib/relative-time";
-import { getSession } from "../../lib/store";
+import { starrable, type StarOrigin } from "../../lib/starred-rows";
+import { getSession, useStore } from "../../lib/store";
 import { mediaMatches, NARROW } from "../../lib/viewport";
 import { copyText, cx, Menu, toast, type MenuItem } from "../../ui/atoms";
+import { CardConversation, CardItem } from "../../ui/AssistantCard";
 import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { PanelHeader } from "../../ui/PanelHeader";
+import { ChatActionsContext, useLiveChatActions, type ChatActions } from "./chat-actions";
+import { CommentMarks } from "./CommentMarks";
+import { LatestReplyId } from "./latest-message-time";
+import { LazyReplyFiles } from "./LazyFileCards";
+import { LazyReplyPorts } from "./LazyTurnExtras";
+import { MessageActions } from "./MessageActions";
 
 export type MessagePanel = Extract<Panel, { kind: "message" }>;
 
@@ -37,6 +42,7 @@ export interface PinnedMessagePanelProps {
 
 interface SelectionPopover {
   text: string;
+  range: Range;
   left: number;
   top: number;
   above: boolean;
@@ -44,31 +50,10 @@ interface SelectionPopover {
 
 const SELECTION_EDGE_PAD = 12;
 const SELECTION_GAP = 8;
-const SELECTION_ESTIMATED_HALF_W = 88;
+const SELECTION_ESTIMATED_HALF_W = 56;
 const SELECTION_BAR_HEIGHT = 36;
 
-function focusMainComposer(): void {
-  const apply = () => {
-    if (!focusComposer()) activeComposer()?.focus();
-    const el = document.activeElement;
-    if (el instanceof HTMLTextAreaElement) {
-      el.setSelectionRange(el.value.length, el.value.length);
-    } else if (el instanceof HTMLElement && el.isContentEditable) {
-      const sel = document.getSelection();
-      sel?.selectAllChildren(el);
-      sel?.collapseToEnd();
-    }
-  };
-  apply();
-  if (typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(() => {
-      const active = document.activeElement;
-      if (!active || active === document.body) apply();
-    });
-  }
-}
-
-function measureSelectionPopover(range: Range, container: HTMLElement): Omit<SelectionPopover, "text"> | null {
+function measureSelectionPopover(range: Range, container: HTMLElement): Omit<SelectionPopover, "text" | "range"> | null {
   const bounds = container.getBoundingClientRect();
   // Synthetic test environments (e.g. jsdom without layout) report zero-sized rects.
   if (bounds.width === 0 && bounds.height === 0) {
@@ -120,6 +105,16 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
   const { mid, sid, id } = panel;
   const pins = useMessagePins(mid, sid);
   const canLocate = useHasPinJumper(mid, sid);
+  const live = useLiveChatActions(mid, sid);
+  const session = useStore(() => getSession(mid, sid));
+  const isAssistant = useStore(
+    (s) =>
+      live?.actions.assistant ??
+      Boolean(
+        s.assistant?.main === sid ||
+          s.assistant?.conversations.some((c) => c.machine_id === mid && c.session_id === sid),
+      ),
+  );
   const livePin = useMemo(() => pins.find((p) => p.id === id), [pins, id]);
 
   // Preserve the last shown snapshot for this message id so unpinning in place does not blank the reading view.
@@ -153,8 +148,42 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
   const isPinned = Boolean(livePin);
 
   const activePinIndex = useMemo(() => pins.findIndex((p) => p.id === id), [pins, id]);
-  const cwd = getSession(mid, sid)?.cwd;
-  const draftKey = commentKey(mid, sid);
+  const cwd = session?.cwd;
+  const sourceItem = useMemo(() => {
+    if (!mid || !sid || !id) return undefined;
+    return readMemoryPage(feedCacheScope(), mid, sid)?.items.find((it) => it.id === id);
+  }, [mid, sid, id]);
+
+  const starSource = useMemo<StarOrigin | undefined>(() => {
+    if (!mid || !sid || !id) return undefined;
+    const candidate: StarOrigin = {
+      mid,
+      sid,
+      item: id,
+      seq: sourceItem?.seq,
+      fingerprint: sourceItem?.source_fingerprint,
+    };
+    return starrable(candidate) ? candidate : undefined;
+  }, [mid, sid, id, sourceItem?.seq, sourceItem?.source_fingerprint]);
+
+  const panelActions = useMemo<ChatActions>(() => {
+    if (live) {
+      // Never let left-pane multi-select picking mode replace the side reading panel with checkboxes.
+      return { ...live.actions, pick: undefined };
+    }
+    return {
+      draftKey: "",
+      title: session?.title ?? "",
+      sourceManager: session?.manager,
+      canCompose: false,
+      source: mid && sid ? { mid, sid } : undefined,
+      speaker: panel.speaker?.trim() || t("chat-messagepins.role_assistant"),
+      images: () => (readMemoryPage(feedCacheScope(), mid, sid)?.items ?? []).filter((i) => i.kind === "image"),
+      assistant: isAssistant,
+    };
+  }, [live, session?.title, session?.manager, mid, sid, panel.speaker, isAssistant]);
+
+  const canComment = Boolean(panelActions.canCompose && panelActions.draftKey);
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
@@ -197,14 +226,28 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
       setSelection((prev) => (prev ? null : prev));
       return;
     }
+    const cloned = range.cloneRange();
     setSelection((prev) =>
-      prev && prev.text === selectedText && prev.left === pos.left && prev.top === pos.top && prev.above === pos.above
+      prev &&
+      prev.text === selectedText &&
+      prev.left === pos.left &&
+      prev.top === pos.top &&
+      prev.above === pos.above &&
+      prev.range.startContainer === cloned.startContainer &&
+      prev.range.startOffset === cloned.startOffset &&
+      prev.range.endContainer === cloned.endContainer &&
+      prev.range.endOffset === cloned.endOffset
         ? prev
-        : { text: selectedText, ...pos },
+        : { text: selectedText, range: cloned, ...pos },
     );
   }, []);
 
+  // Read-only / unmounted fallback selection bar (Copy). Writable sessions use CommentMarks.
   useEffect(() => {
+    if (canComment) {
+      setSelection(null);
+      return;
+    }
     const body = bodyRef.current;
     if (!body) return;
     const doc = body.ownerDocument;
@@ -254,24 +297,14 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
       body.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
     };
-  }, [readSelection]);
+  }, [canComment, readSelection]);
 
+  const resolvedSpeaker = panel.speaker?.trim() || live?.actions.speaker || "";
   const speakerLabel = role === "user"
     ? t("chat-messageactions.me")
-    : (panel.speaker?.trim() || t("chat-messagepins.role_assistant"));
+    : (resolvedSpeaker || t("chat-messagepins.role_assistant"));
   const timeShort = clock(ts);
   const subtitle = [speakerLabel, timeShort].filter(Boolean).join(" · ");
-
-  const quoteFrom = role === "user" ? t("chat-messageactions.me") : panel.speaker?.trim() || undefined;
-
-  const handleQuoteSelection = useCallback(() => {
-    if (!selection || !draftKey) return;
-    addQuote(draftKey, { text: selection.text, from: quoteFrom, ts }, false);
-    document.getSelection()?.removeAllRanges();
-    setSelection(null);
-    if (mediaMatches(NARROW)) onClose();
-    focusMainComposer();
-  }, [selection, draftKey, quoteFrom, ts, onClose]);
 
   const handleCopySelection = useCallback(() => {
     if (!selection) return;
@@ -389,27 +422,64 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
         }
       />
 
-      <div
-        ref={bodyRef}
-        data-pinned-message-body
-        className="relative min-h-0 flex-1 overflow-y-auto px-5 py-5 select-text"
-      >
-        {text.trim() ? (
-          <div className="min-w-0 text-ink [overflow-wrap:anywhere]">
-            <Markdown text={text} mid={mid} cwd={cwd} lineBreaks skipFade />
+      <ChatActionsContext.Provider value={panelActions}>
+        <div
+          ref={bodyRef}
+          data-pinned-message-body
+          className="relative min-h-0 flex-1 overflow-y-auto px-5 py-5 select-text"
+        >
+          <div className="min-w-0">
+            {text.trim() ? (
+              <LatestReplyId.Provider value={id || undefined}>
+                <MessageActions
+                  key={`${mid}/${sid}/${id}`}
+                  text={text}
+                  isUser={role === "user"}
+                  ts={ts}
+                  bar
+                  itemId={role === "assistant" ? id : undefined}
+                  messageId={role === "user" ? id : undefined}
+                  starSource={starSource}
+                  textLang={role === "assistant" ? sourceItem?.text_lang : undefined}
+                >
+                  <div
+                    data-items={id || undefined}
+                    data-answer={role === "assistant" ? true : undefined}
+                    data-user-bubble={role === "user" ? "" : undefined}
+                    data-source-fingerprint={sourceItem?.source_fingerprint}
+                    className="min-w-0 text-ink [overflow-wrap:anywhere]"
+                  >
+                    <CardConversation.Provider value={isAssistant ? sid : ""}>
+                      <CardItem.Provider value={id ? { id, text } : null}>
+                        <Markdown
+                          text={text}
+                          mid={mid}
+                          cwd={cwd}
+                          replyItem={role === "assistant" ? id : undefined}
+                          lineBreaks
+                        />
+                      </CardItem.Provider>
+                    </CardConversation.Provider>
+                  </div>
+                  {role === "assistant" && mid && sid && <LazyReplyFiles text={text} mid={mid} cwd={cwd} />}
+                  {role === "assistant" && mid && sid && <LazyReplyPorts text={text} mid={mid} sid={sid} cwd={cwd} />}
+                </MessageActions>
+              </LatestReplyId.Provider>
+            ) : (
+              <p data-pinned-message-empty className="text-sm text-ink-3">
+                {panel.excerpt || makePinExcerpt(text) || t("chat-messagepins.panel_empty")}
+              </p>
+            )}
           </div>
-        ) : (
-          <p data-pinned-message-empty className="text-sm text-ink-3">
-            {panel.excerpt || makePinExcerpt(text) || t("chat-messagepins.panel_empty")}
-          </p>
-        )}
-      </div>
+          {text.trim() && <CommentMarks key={`${mid}/${sid}/${id}`} scroller={bodyRef} onAddImages={live?.onAddCommentImages} />}
+        </div>
+      </ChatActionsContext.Provider>
 
       {switcherAnchor && switcherItems.length > 0 && (
         <Menu anchor={switcherAnchor} onClose={() => setSwitcherAnchor(null)} items={switcherItems} width={280} />
       )}
 
-      {selection && typeof document !== "undefined" &&
+      {!canComment && selection && typeof document !== "undefined" &&
         createPortal(
           <div
             role="toolbar"
@@ -421,17 +491,6 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
             onPointerDown={(e) => e.preventDefault()}
             className="flex items-center gap-1 rounded-control border border-line bg-surface p-1 shadow-overlay"
           >
-            {draftKey && (
-              <button
-                type="button"
-                data-pinned-quote-ask=""
-                onClick={handleQuoteSelection}
-                className="inline-flex h-7 items-center gap-1.5 rounded-chip px-2.5 text-xs font-medium whitespace-nowrap text-ink transition-colors hover:bg-hover hover:text-accent-ink motion-reduce:transition-none"
-              >
-                <Icon name="quote" size={13} className="shrink-0 text-accent-ink" />
-                <span>{t("chat-messagepins.quote_to_ask")}</span>
-              </button>
-            )}
             <button
               type="button"
               data-pinned-selection-copy=""
