@@ -1015,4 +1015,3 @@ test('session.queue.send_now falls back to session/cancel on option change or op
   fx.pushUpdate({ end: true })
   await until('ask follow-up settles', () => fx.row() && fx.row().status !== 'working', SLOW)
 })
-
