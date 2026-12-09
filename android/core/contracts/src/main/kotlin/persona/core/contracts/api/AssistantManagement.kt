@@ -158,6 +158,25 @@ interface AssistantManagement {
      * The skills on the machine that runs the assistant (GET /api/v1/skills), read only. A hub that cannot read them
      * (no assistant machine, the node did not answer) throws [AssistantRefused] with its own words.
      */
+    suspend fun repositories(): RepositoryCatalog = throw UnsupportedOperationException("Repositories unavailable")
+    /** Available repository providers (GET /api/v1/assistant/repositories/providers); 404 falls back to built-ins. */
+    suspend fun repositoryProviders(): List<RepositoryProvider> = DefaultRepositoryProviders
+    /** Previews and normalizes a repository URL before saving (POST /api/v1/assistant/repositories/preview). */
+    suspend fun previewRepository(url: String, provider: String = ""): RepositoryPreview =
+        throw UnsupportedOperationException("Repositories unavailable")
+    /** Binds a new repository (POST /api/v1/assistant/repositories). */
+    suspend fun createRepository(input: RepositoryInput): RepositoryBinding =
+        throw UnsupportedOperationException("Repositories unavailable")
+    /** Updates a bound repository (PUT /api/v1/assistant/repositories/{id}). */
+    suspend fun updateRepository(id: String, input: RepositoryInput): RepositoryBinding =
+        throw UnsupportedOperationException("Repositories unavailable")
+    /** Removes a bound repository and returns a short-lived undo receipt (DELETE /api/v1/assistant/repositories/{id}). */
+    suspend fun deleteRepository(id: String): RepositoryRemoval =
+        throw UnsupportedOperationException("Repositories unavailable")
+    /** Restores a recently removed repository using its undo receipt (POST /api/v1/assistant/repositories/{id}/restore). */
+    suspend fun restoreRepository(id: String, receipt: String): RepositoryBinding =
+        throw UnsupportedOperationException("Repositories unavailable")
+
     suspend fun skills(): AssistantSkills = throw UnsupportedOperationException("Skills unavailable")
     /**
      * What "Always allow" remembered in an assistant conversation (GET /api/v1/assistant/conversations/{id}/always,

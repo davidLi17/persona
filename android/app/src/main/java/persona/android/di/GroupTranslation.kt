@@ -412,6 +412,14 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
         override suspend fun places() = source.places()
         override suspend fun savePlace(place: SavedPlace) = source.savePlace(place)
         override suspend fun deletePlace(id: String) = source.deletePlace(id)
+        override suspend fun repositories() = source.repositories()
+        override suspend fun repositoryProviders() = source.repositoryProviders()
+        override suspend fun previewRepository(url: String, provider: String) = source.previewRepository(url, provider)
+        override suspend fun createRepository(input: persona.core.contracts.api.RepositoryInput) = source.createRepository(input)
+        override suspend fun updateRepository(id: String, input: persona.core.contracts.api.RepositoryInput) =
+            source.updateRepository(id, input)
+        override suspend fun deleteRepository(id: String) = source.deleteRepository(id)
+        override suspend fun restoreRepository(id: String, receipt: String) = source.restoreRepository(id, receipt)
         override suspend fun skills() = source.skills().let { it.copy(machineId = names.machineId(it.machineId)) }
         override suspend fun alwaysGrants(session: SessionKey) = source.alwaysGrants(names.raw(session))
         override suspend fun revokeAlwaysGrant(session: SessionKey, keyHash: String) = source.revokeAlwaysGrant(names.raw(session), keyHash)

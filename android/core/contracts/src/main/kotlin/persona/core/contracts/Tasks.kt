@@ -396,6 +396,8 @@ data class TodoAsk(
     val suggestion: RuleSuggestion? = null,
     val summary: String? = null,
     val link: String? = null,
+    val headline: String? = null,
+    val detail: String? = null,
 )
 
 /** Fresh observed facts for one PR of a task (#7935); older hubs omit them. */

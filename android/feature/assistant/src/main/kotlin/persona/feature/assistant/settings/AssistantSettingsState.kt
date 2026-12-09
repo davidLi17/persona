@@ -5,6 +5,14 @@ import android.content.res.Resources
 import androidx.annotation.StringRes
 import persona.feature.assistant.R
 import persona.core.contracts.Machine
+import persona.core.contracts.api.RepositoryBounds
+import persona.core.contracts.api.DefaultRepositoryProviders
+import persona.core.contracts.api.RepositoryBinding
+import persona.core.contracts.api.RepositoryCatalog
+import persona.core.contracts.api.RepositoryInput
+import persona.core.contracts.api.RepositoryPreview
+import persona.core.contracts.api.RepositoryProvider
+import persona.core.contracts.api.RepositoryRemoval
 import persona.core.contracts.api.AssistantConfig
 import persona.core.contracts.api.AssistantConfigUpdate
 import persona.core.contracts.api.AutoSupervisionMode
@@ -42,6 +50,18 @@ internal interface AssistantSettingsApi {
     suspend fun places(): List<SavedPlace> = emptyList()
     suspend fun savePlace(place: SavedPlace): SavedPlace = throw UnsupportedOperationException("Saved places unavailable")
     suspend fun deletePlace(id: String): Unit = throw UnsupportedOperationException("Saved places unavailable")
+    suspend fun repositories(): RepositoryCatalog = throw UnsupportedOperationException("Repositories unavailable")
+    suspend fun repositoryProviders(): List<RepositoryProvider> = DefaultRepositoryProviders
+    suspend fun previewRepository(url: String, provider: String = ""): RepositoryPreview =
+        throw UnsupportedOperationException("Repositories unavailable")
+    suspend fun createRepository(input: RepositoryInput): RepositoryBinding =
+        throw UnsupportedOperationException("Repositories unavailable")
+    suspend fun updateRepository(id: String, input: RepositoryInput): RepositoryBinding =
+        throw UnsupportedOperationException("Repositories unavailable")
+    suspend fun deleteRepository(id: String): RepositoryRemoval =
+        throw UnsupportedOperationException("Repositories unavailable")
+    suspend fun restoreRepository(id: String, receipt: String): RepositoryBinding =
+        throw UnsupportedOperationException("Repositories unavailable")
     suspend fun skills(): AssistantSkills = throw UnsupportedOperationException("Skills unavailable")
 }
 
@@ -56,6 +76,13 @@ internal fun AssistantManagement.settingsApi(): AssistantSettingsApi {
         override suspend fun places() = management.places()
         override suspend fun savePlace(place: SavedPlace) = management.savePlace(place)
         override suspend fun deletePlace(id: String) = management.deletePlace(id)
+        override suspend fun repositories() = management.repositories()
+        override suspend fun repositoryProviders() = management.repositoryProviders()
+        override suspend fun previewRepository(url: String, provider: String) = management.previewRepository(url, provider)
+        override suspend fun createRepository(input: RepositoryInput) = management.createRepository(input)
+        override suspend fun updateRepository(id: String, input: RepositoryInput) = management.updateRepository(id, input)
+        override suspend fun deleteRepository(id: String) = management.deleteRepository(id)
+        override suspend fun restoreRepository(id: String, receipt: String) = management.restoreRepository(id, receipt)
         override suspend fun skills() = management.skills()
     }
 }
@@ -156,6 +183,22 @@ internal data class SkillsState(
     val empty: Boolean get() = !loading && (failed || list != null) && list?.skills.isNullOrEmpty()
 }
 
+internal data class RemovedRepositoryUndo(
+    val id: String,
+    val displayName: String,
+    val receipt: String,
+)
+
+internal data class RepositoriesState(
+    val catalog: RepositoryCatalog? = null,
+    val providers: List<RepositoryProvider> = DefaultRepositoryProviders,
+    val supported: Boolean = false,
+    val loading: Boolean = false,
+    val failed: Boolean = false,
+    val error: String? = null,
+    val undo: RemovedRepositoryUndo? = null,
+)
+
 internal data class AssistantSettingsUiState(
     val config: AssistantConfig? = null,
     val loading: Boolean = false,
@@ -165,6 +208,7 @@ internal data class AssistantSettingsUiState(
     val move: MachineMove? = null,
     val memory: MemoryState = MemoryState(),
     val places: PlacesState = PlacesState(),
+    val repositories: RepositoriesState = RepositoriesState(),
     val skills: SkillsState = SkillsState(),
     val followPhone: Boolean = true
 ) {
@@ -660,6 +704,136 @@ internal class AssistantSettingsState(
         finally { set { copy(busy = false) } }
     }
 
+    suspend fun loadRepositories() {
+        set { copy(repositories = repositories.copy(loading = true, failed = false)) }
+        try {
+            val catalog = api.repositories()
+            val providers = runCatching { api.repositoryProviders() }.getOrDefault(DefaultRepositoryProviders)
+            set {
+                copy(
+                    repositories = repositories.copy(
+                        catalog = catalog,
+                        providers = providers,
+                        supported = true,
+                        loading = false,
+                        failed = false,
+                        error = null,
+                    ),
+                )
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: UnsupportedOperationException) {
+            set { copy(repositories = RepositoriesState(supported = false)) }
+        } catch (error: Exception) {
+            val reason = error.message?.trim()?.ifEmpty { null }
+            set {
+                copy(
+                    repositories = repositories.copy(
+                        loading = false,
+                        failed = true,
+                        error = reason ?: repositories.error,
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun previewRepository(url: String, provider: String = ""): Result<RepositoryPreview> = try {
+        Result.success(api.previewRepository(url, provider))
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
+    suspend fun saveRepository(id: String?, input: RepositoryInput): RepositoryBinding? {
+        if (state.value.busy) return null
+        val invalid = validateRepositoryInput(input)
+        if (invalid != null) {
+            set { copy(notice = SettingsNotice(SettingsText(invalid), error = true)) }
+            return null
+        }
+        var saved: RepositoryBinding? = null
+        val ok = perform(SettingsText(R.string.assistant_settings_save_failed), preferMessage = true) {
+            val result = if (id.isNullOrBlank()) api.createRepository(input) else api.updateRepository(id, input)
+            saved = result
+            set {
+                val cur = repositories.catalog ?: RepositoryCatalog()
+                val next = if (cur.repositories.any { it.id == result.id }) {
+                    cur.repositories.map { if (it.id == result.id) result else it }
+                } else {
+                    cur.repositories + result
+                }
+                copy(
+                    repositories = repositories.copy(
+                        catalog = cur.copy(repositories = next),
+                        supported = true,
+                        failed = false,
+                        error = null,
+                        undo = null,
+                    ),
+                )
+            }
+            done(SettingsText(R.string.assistant_governance_repositories_saved, result.displayName))
+        }
+        if (ok) quietly { loadRepositories() }
+        return if (ok) saved else null
+    }
+
+    suspend fun deleteRepository(repo: RepositoryBinding): Boolean {
+        if (repo.id.isBlank() || state.value.busy) return false
+        val before = state.value.repositories.catalog
+        set {
+            val cur = repositories.catalog
+            copy(
+                repositories = repositories.copy(
+                    catalog = cur?.copy(repositories = cur.repositories.filterNot { it.id == repo.id }),
+                ),
+            )
+        }
+        var receipt = ""
+        val deleted = perform(SettingsText(R.string.assistant_settings_delete_failed), preferMessage = true) {
+            val removal = api.deleteRepository(repo.id)
+            receipt = removal.receipt
+            set {
+                copy(
+                    repositories = repositories.copy(
+                        undo = receipt.takeIf(String::isNotBlank)?.let { RemovedRepositoryUndo(repo.id, repo.displayName, it) },
+                    ),
+                )
+            }
+            done(SettingsText(R.string.assistant_governance_repositories_removed, repo.displayName))
+        }
+        if (!deleted) {
+            set { copy(repositories = repositories.copy(catalog = before)) }
+            loadRepositories()
+        } else {
+            quietly { loadRepositories() }
+        }
+        return deleted
+    }
+
+    suspend fun undoDeleteRepository(): Boolean {
+        val pending = state.value.repositories.undo ?: return false
+        if (state.value.busy) return false
+        var restored: RepositoryBinding? = null
+        val ok = perform(SettingsText(R.string.assistant_settings_save_failed), preferMessage = true) {
+            val binding = api.restoreRepository(pending.id, pending.receipt)
+            restored = binding
+            set {
+                val cur = repositories.catalog ?: RepositoryCatalog()
+                val next = cur.repositories.filterNot { it.id == binding.id } + binding
+                copy(repositories = repositories.copy(catalog = cur.copy(repositories = next), undo = null))
+            }
+            done(SettingsText(R.string.assistant_governance_repositories_restored, restored?.displayName ?: pending.displayName))
+        }
+        if (ok) quietly { loadRepositories() }
+        return ok
+    }
+
+    fun dismissRepositoryUndo() = set { copy(repositories = repositories.copy(undo = null)) }
+
     private suspend fun quietly(block: suspend () -> Unit) {
         try { block() } catch (error: CancellationException) { throw error } catch (_: Exception) { }
     }
@@ -769,4 +943,35 @@ internal fun zoneMatches(zone: String, query: String, locale: Locale): Boolean {
     val q = query.trim()
     return q.isEmpty() || zone.contains(q, ignoreCase = true) || zone.replace('_', ' ').contains(q, ignoreCase = true) ||
         zoneName(zone, locale)?.contains(q, ignoreCase = true) == true || zoneOffset(zone)?.contains(q, ignoreCase = true) == true
+}
+
+/** Splits comma- or newline-separated repository aliases, trimming and deduplicating case-insensitively. */
+internal fun parseRepositoryAliases(raw: String): List<String> {
+    val seen = linkedSetOf<String>()
+    val out = mutableListOf<String>()
+    raw.split(',', '，', '\n').forEach { part ->
+        val cleaned = part.trim()
+        if (cleaned.isNotEmpty() && seen.add(cleaned.lowercase(Locale.ROOT))) {
+            out += cleaned
+        }
+    }
+    return out
+}
+
+/** Client-side validation matching server `repositoryInput.details`; returns an error string resource or null when valid. */
+@StringRes
+internal fun validateRepositoryInput(input: RepositoryInput): Int? {
+    if (input.url.trim().isEmpty()) return R.string.assistant_governance_repositories_url_required
+    val nameLen = input.name.trim().let { it.codePointCount(0, it.length) }
+    val purposeLen = input.purpose.trim().let { it.codePointCount(0, it.length) }
+    val aliases = input.aliases.map(String::trim).filter(String::isNotEmpty)
+    if (nameLen > RepositoryBounds.REPOSITORY_NAME_MAX ||
+        purposeLen > RepositoryBounds.REPOSITORY_PURPOSE_MAX ||
+        aliases.size > RepositoryBounds.REPOSITORY_ALIASES_MAX ||
+        aliases.any { it.codePointCount(0, it.length) > RepositoryBounds.REPOSITORY_ALIAS_MAX } ||
+        input.taskWorkflow.trim() !in RepositoryBounds.TASK_WORKFLOWS
+    ) {
+        return R.string.assistant_governance_repositories_validation_metadata
+    }
+    return null
 }
