@@ -35,7 +35,7 @@ Ask multiple-choice questions with explicit decision rights. Use decision_scope=
     "questions": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 4,
+      "maxItems": 5,
       "items": {
         "type": "object",
         "required": ["question", "options"],

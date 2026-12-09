@@ -2757,6 +2757,9 @@ func parseAskUserArgs(args json.RawMessage, now time.Time) (a askUserCall, da as
 	if err := json.Unmarshal(args, &a); err != nil || len(a.Questions) == 0 {
 		return a, da, deadline, fmt.Errorf("questions are required")
 	}
+	if len(a.Questions) > 5 {
+		return a, da, deadline, fmt.Errorf("at most 5 questions are allowed")
+	}
 	if a.WhyOwner != "" && !slices.Contains(whyOwners, a.WhyOwner) {
 		return a, da, deadline, fmt.Errorf("why_owner is one of %s", strings.Join(whyOwners, ", "))
 	}
