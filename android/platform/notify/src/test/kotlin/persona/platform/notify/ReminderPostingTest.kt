@@ -1,7 +1,6 @@
 package persona.platform.notify
 
 import android.Manifest
-import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import androidx.test.core.app.ApplicationProvider
@@ -16,9 +15,14 @@ import persona.core.contracts.*
 import persona.core.contracts.api.*
 
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = NotifyRestoreApplication::class)
 class ReminderPostingTest {
-    private val app = ApplicationProvider.getApplicationContext<Application>()
+    private val app = ApplicationProvider.getApplicationContext<NotifyRestoreApplication>().apply {
+        extensions = object : ExtensionNotificationEnvironment {
+            override fun currentScope(): ExtensionNotificationScope? = null
+            override fun extensionUi(record: ExtensionNotificationActionRecord): ExtensionUi? = null
+        }
+    }
     private val manager = app.getSystemService(NotificationManager::class.java)
     private val state = MutableStateFlow<DeviceNotificationPreferences?>(DeviceNotificationPreferences())
     private val preferences = object : NotificationPreferencesSource {
