@@ -1,4 +1,13 @@
 # CLAUDE.md
+## 本机部署与验证规矩
+
+- 本机 Persona 部署只调用 `E:\tools\persona-local\Deploy-Persona.ps1`，禁止按次复制、改写或直接执行旧 `deploy-*` 目录的部署脚本。固定脚本的仓库版本在 `scripts/local-deploy/`；维护后同步到本机固定位置，先运行相关隔离演练。用法与证据见 `E:\tools\persona-local\DEPLOY-README.md`。
+- 只从干净的 `self-deploy/main` 工作区用 `E:\tools\persona-local\Build-PersonaLocal.ps1` 构建，程序与 `manifest.json` 一起交给固定部署入口。部署前必须检查线上提交为待部署提交的祖先；不得从旧修复分支直接编译覆盖线上。部署入口检查失败必须退出，不得绕过。
+- 涉及身份、进程链、来源证明的功能，必须测试真实 Windows 进程链：Codex/Claude → PowerShell 7（`pwsh`）→ `personad`。只在 Worker 自己会话里通过，不能作为主对话可用的证据。记录实际调用者、命令、结果和未覆盖项。
+- 本机 shell 一律 PowerShell 7；Git Bash 不是目标环境。命令及复测示例必须能在 `pwsh` 执行。部署控制进程须独立于将被停止的 Persona 服务进程树；固定入口会拒绝可能中断自身的调用。
+- 只运行改动相关的测试，写清命令、测试对象和结果；不因习惯反复运行无关或全量测试。主对话里的复测由主对话自己执行，Worker 交付可执行命令与已有证据，汇报不写“等机主复测”。
+- 本机部署维护提交到 `self-deploy/main`，不推上游。本机服务的恢复、看门狗和日志不能依赖 Persona 自己叫醒执行者。
+
 ## Product positioning: an Agent product for everyone
 
 Persona is an Agent product for everyone, not a tool built only for software developers.
