@@ -73,7 +73,10 @@ func (f failer) problem(exit int, msg string, retry int) cliProblem {
 
 func (f failer) emit(exit int, p cliProblem) int {
 	if f.text {
-		fmt.Fprintf(f.stderr, "%s: %s\nHint: %s\nNext: %s\n", p.Code, p.Message, p.Hint, p.NextCommand)
+		fmt.Fprintf(f.stderr, "%s: %s\nHint: %s\n", p.Code, p.Message, p.Hint)
+		if p.NextCommand != "" {
+			fmt.Fprintf(f.stderr, "Next: %s\n", p.NextCommand)
+		}
 	} else {
 		enc := json.NewEncoder(f.stderr)
 		enc.SetEscapeHTML(false)

@@ -242,7 +242,10 @@ func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 	}
 	fmt.Fprint(stdout, rendered.String())
 	if hint != "" {
-		fmt.Fprintf(stdout, "Hint: %s\nNext: %s\n", hint, next)
+		fmt.Fprintf(stdout, "Hint: %s\n", hint)
+		if next != "" {
+			fmt.Fprintf(stdout, "Next: %s\n", next)
+		}
 	}
 	return exitOK
 }

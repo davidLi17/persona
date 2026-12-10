@@ -38,7 +38,10 @@ func toolCatalog(ctx context.Context) ([]proto.Tool, error) {
 func showTools(ctx context.Context, name, format string, stdout io.Writer, out failer) int {
 	tools, err := toolCatalog(ctx)
 	if err != nil {
-		return out.unreachable(ctx, err)
+		if ctx.Err() != nil {
+			return out.unreachable(ctx, err)
+		}
+		return out.fail(exitUnavailable, err.Error(), 0)
 	}
 	if name != "" {
 		for _, tool := range tools {

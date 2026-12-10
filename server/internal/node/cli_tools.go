@@ -11,7 +11,7 @@ import (
 // cliTools uses the same verified identity as cliCall. Agent discovery is further
 // limited to the existing CLI allowlist; a pane never grants assistant authority.
 func (n *Node) cliTools(ctx context.Context, c net.Conn, req sockRequest) any {
-	session, assistant := n.assistantCaller(c)
+	session, assistant := n.cliAssistantCaller(c)
 	if assistant {
 		session = n.canonicalAssistantSession(session)
 	} else {

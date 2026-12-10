@@ -44,6 +44,16 @@ func (n *Node) assistantCaller(c net.Conn) (string, bool) {
 	return n.assistantOf(pid, parentPID)
 }
 
+// CLI must authenticate the socket peer on Windows too. The plugin's kernel
+// reader already supports Windows AF_UNIX; retain peerPID's legacy MCP fallback.
+func (n *Node) cliAssistantCaller(c net.Conn) (string, bool) {
+	pid, err := ccPluginPeerPID(c)
+	if err != nil {
+		return "", false
+	}
+	return n.assistantOf(pid, parentPID)
+}
+
 // assistantOf is the assistant conversation whose process is pid or an ancestor of it (parent gives a process's).
 func (n *Node) assistantOf(pid int, parent func(int) (int, error)) (string, bool) {
 	return assistantIn(lineage(pid, parent), n.assistantRoots())
@@ -352,7 +362,7 @@ func verifiedSessionRequiredMsg(name string) string {
 // task_plan, the decisions of the Agent's own to-do, …). A call that names no known Agent session gets the assistant's
 // check below, unchanged; no Agent-side exception grants connector access.
 func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.ToolResult {
-	boundAsst, isAsstCaller := n.assistantCaller(c)
+	boundAsst, isAsstCaller := n.cliAssistantCaller(c)
 	if isAsstCaller {
 		return n.cliAssistantCall(ctx, c, req, n.canonicalAssistantSession(boundAsst))
 	}

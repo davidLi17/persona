@@ -47,6 +47,9 @@ func TestCLICompleteOutputAndErrors(t *testing.T) {
 		t.Fatal(errOut)
 	}
 	result = proto.ErrorResult(proto.ToolErrorDeclined, "The user declined", 0)
+	if code, _, text := runMain("todo_update", `{}`); code != exitDeclined || strings.Contains(text, "Next:") {
+		t.Fatalf("empty next: %d %q", code, text)
+	}
 	code, out, errOut = runMain("todo_update", `{}`, "--format", "json")
 	if code != exitDeclined || out != "" || json.Unmarshal([]byte(errOut), &envelope) != nil || envelope.Error.Code != "PERMISSION_DENIED" || envelope.Error.NextCommand != "" {
 		t.Fatalf("declined: %d %q %q", code, out, errOut)
