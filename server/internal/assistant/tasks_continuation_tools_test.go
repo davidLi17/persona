@@ -98,7 +98,7 @@ func TestContinuationReplacementKeepsItsTaskTools(t *testing.T) {
 		}
 		refused(when+": the released Agent's task_plan", call(s, old, "task_plan", string(workerArgs(nil))), "unknown tool task_plan")
 		refused(when+": the released Agent's task_review", call(s, old, "task_review", `{"todo_id":"`+id+`","verdict":"accepted"}`), "unknown tool task_review")
-		refused(when+": the released Agent's task_spawn", call(s, old, "task_spawn", spawnArgs), "requires an active Agent")
+		refused(when+": the released Agent's task_spawn", call(s, old, "task_spawn", spawnArgs), workerTaskSpawnRefusal)
 		answered(when+": the released Agent's todo_decision_add", call(s, old, "todo_decision_add", decision), "not working on an open todo")
 		if rows, err := database.ListTodoDecisions(ctx, id, true); err != nil || len(rows) != 1 {
 			t.Fatalf("%s: the to-do's decisions: %+v (%v), want only the first Agent's", when, rows, err)

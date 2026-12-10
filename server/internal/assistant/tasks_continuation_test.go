@@ -284,18 +284,8 @@ func TestReadonlyCodexContinuationBecomesWritableOnSameTodo(t *testing.T) {
 			e.sessions("box", proto.Session{SessionID: replacement.SessionID, Agent: "codex", Launcher: "codex",
 				Cwd: plan.Tasks[0].Cwd, Status: proto.StatusWorking})
 			spawn := e.s.mcpCall(ctx, "box", replacement.SessionID, "task_spawn", json.RawMessage(spawnArgs), false)
-			if spawn.IsError {
-				t.Fatalf("the writable replacement could not spawn: %+v", spawn.Content)
-			}
-			e.f.mu.Lock()
-			starts = append([]map[string]any(nil), e.f.starts...)
-			e.f.mu.Unlock()
-			if len(starts) != 3 || starts[2]["permission_mode"] != "bypassPermissions" {
-				t.Fatalf("continuation child did not inherit the current assignment: %+v", starts)
-			}
-			childPrompt, _ := starts[2]["prompt"].(string)
-			if strings.Contains(childPrompt, "本任务只读") {
-				t.Fatalf("writable continuation's child was constrained to read-only: %q", childPrompt)
+			if !spawn.IsError || spawn.Content[0].Text != workerTaskSpawnRefusal || len(startsOf(e.f)) != 2 {
+				t.Fatalf("continuation Worker was not refused without starting a session: %+v", spawn)
 			}
 			from := "m1"
 			for _, to := range []string{"m2", "m3"} {
@@ -308,14 +298,8 @@ func TestReadonlyCodexContinuationBecomesWritableOnSameTodo(t *testing.T) {
 				t.Fatalf("the to-do did not follow the main handovers: %+v", handed)
 			}
 			spawn = e.s.mcpCall(ctx, "box", replacement.SessionID, "task_spawn", json.RawMessage(spawnArgs), false)
-			if spawn.IsError {
-				t.Fatalf("the replacement could not spawn after main handovers: %+v", spawn.Content)
-			}
-			e.f.mu.Lock()
-			starts = append([]map[string]any(nil), e.f.starts...)
-			e.f.mu.Unlock()
-			if len(starts) != 4 || starts[3]["permission_mode"] != "bypassPermissions" {
-				t.Fatalf("handovers lost the current continuation assignment: %+v", starts)
+			if !spawn.IsError || spawn.Content[0].Text != workerTaskSpawnRefusal || len(startsOf(e.f)) != 2 {
+				t.Fatalf("Worker spawn was not refused after main handovers: %+v", spawn)
 			}
 		})
 	}
@@ -380,14 +364,8 @@ func TestContinuationAfterMainHandoverRetiresFormerConversationBinding(t *testin
 			e.sessions("box", proto.Session{SessionID: replacement.SessionID, Agent: "codex", Launcher: "codex",
 				Cwd: plan.Tasks[0].Cwd, Status: proto.StatusWorking})
 			spawn := e.s.mcpCall(ctx, "box", replacement.SessionID, "task_spawn", json.RawMessage(spawnArgs), false)
-			if spawn.IsError {
-				t.Fatalf("the read-only continuation could not spawn: %+v", spawn.Content)
-			}
-			e.f.mu.Lock()
-			starts := append([]map[string]any(nil), e.f.starts...)
-			e.f.mu.Unlock()
-			if len(starts) != 3 || starts[2]["permission_mode"] != "plan" {
-				t.Fatalf("the former conversation's writable assignment escaped into the child: %+v", starts)
+			if !spawn.IsError || spawn.Content[0].Text != workerTaskSpawnRefusal || len(startsOf(e.f)) != 2 {
+				t.Fatalf("read-only continuation Worker was not refused: %+v", spawn)
 			}
 		})
 	}

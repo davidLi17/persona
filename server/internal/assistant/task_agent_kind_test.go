@@ -185,24 +185,13 @@ func TestTaskLeaderAndWorkerAgentKindsComeFromTheirOwnStarts(t *testing.T) {
 	}
 }
 
-// A spawned child has no session row lookup to rely on later: its historical link carries the child's start answer.
-func TestTaskSpawnAgentKindComesFromChildStart(t *testing.T) {
+// A refused Worker spawn cannot add or change an Agent kind.
+func TestTaskSpawnAgentKindIsUnchangedOnRefusal(t *testing.T) {
 	s, f, todo := spawnFixture(t, "codex", "plan")
-	f.startReply = func(_ map[string]any, sess *proto.Session) *proto.StartInstead {
-		sess.Agent = "codex"
-		return nil
-	}
-	res := s.mcpCall(context.Background(), "box", "s1", "task_spawn", json.RawMessage(spawnArgs), false)
-	if res.IsError {
-		t.Fatal(res.Content)
-	}
+	res := s.mcpCall(t.Context(), "box", "s1", "task_spawn", json.RawMessage(spawnArgs), false)
 	agents := todoNow(s, todo.ID).Agents
-	if len(agents) != 2 {
-		t.Fatalf("spawned child was not linked: %+v", agents)
-	}
-	child := agents[1]
-	if child.Source != "spawned" || child.Agent != "codex" {
-		t.Fatalf("spawned link = %+v, want source spawned and the child start's codex kind", child)
+	if !res.IsError || res.Content[0].Text != workerTaskSpawnRefusal || len(agents) != 1 || len(startsOf(f)) != 1 {
+		t.Fatalf("refused Worker spawn changed the task: %+v, %+v", res, agents)
 	}
 }
 

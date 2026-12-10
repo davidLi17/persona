@@ -212,7 +212,6 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 				tools = append(tools, toolsNamed(agentKnowledgeToolNames)...)
 			}
 			tools = append(tools, s.leaderTools(ctx, machine, session)...)
-			tools = append(tools, s.spawnTools(ctx, machine, session)...)
 		}
 		cfg := s.a2aConfig(ctx)
 		_, hasA2A := s.a2aStore()

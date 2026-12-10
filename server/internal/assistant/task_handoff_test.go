@@ -57,17 +57,16 @@ func assertScopedHandoff(t *testing.T, prompt string) {
 	}
 }
 
-// assertHandoffContract: wherever a handoff entry is offered, the note says it is for a separate part only and the
-// caller does the rest, and that the new session shares the caller's directory and reports to the supervisor, so the
-// caller neither edits what it changes nor polls it (#12995).
+// Every assignment keeps its own work and asks the main conversation for other Workers.
 func assertHandoffContract(t *testing.T, prompt string) {
 	t.Helper()
-	for _, want := range []string{"only to hand a separate part of this assignment", "never hand over all of it", "do the rest yourself",
-		"works in your directory with your permissions", "reports to your supervisor, not to you", "leave the files it changes alone",
-		"do not poll it, read its transcript or wait for it"} {
+	for _, want := range []string{"Complete this assignment yourself in this session", "Only the main conversation and scheduled tasks may assign Workers", "use `report_to_supervisor`"} {
 		if !strings.Contains(prompt, want) {
-			t.Errorf("the handoff note lacks %q: %s", want, prompt)
+			t.Errorf("handoff note lacks %q: %s", want, prompt)
 		}
+	}
+	if strings.Contains(prompt, "task_spawn") {
+		t.Errorf("handoff still advertises Worker spawning: %s", prompt)
 	}
 }
 
@@ -75,7 +74,7 @@ func assertHandoffContract(t *testing.T, prompt string) {
 // general entry (#12136).
 func assertTerminalOwnTools(t *testing.T, prompt string) {
 	t.Helper()
-	for _, want := range []string{"The same entry runs this Agent's own Persona tools", "`tool <name>`", "`todo_decisions` with `{}`",
+	for _, want := range []string{"This entry runs this Agent's own Persona tools", "`tool <name>`", "`todo_decisions` with `{}`",
 		"`todo_decision_add` with `{\"question\"", "`report_to_supervisor` with `{\"kind\"", "not a general Persona tool entry",
 		"refuses tools that are not this Agent's own"} {
 		if !strings.Contains(prompt, want) {
@@ -97,7 +96,7 @@ func TestTaskHandoffCodexProductionEntrypoints(t *testing.T) {
 					t.Errorf("Codex was told to call %q: %s", unsupported, prompt)
 				}
 			}
-			if !strings.Contains(prompt, h.info["box"].Executable) || !strings.Contains(prompt, "tool task_spawn") {
+			if !strings.Contains(prompt, h.info["box"].Executable) || strings.Contains(prompt, "task_spawn") {
 				t.Errorf("assignment has no verified executable and scoped arguments: %s", prompt)
 			}
 			assertTerminalOwnTools(t, prompt)
@@ -113,7 +112,7 @@ func TestTaskHandoffClaudeKeepsMCPWithoutMetadata(t *testing.T) {
 			s, f, h := taskHandoffTestFixture(t, "claude")
 			h.infoErr = errors.New("metadata unavailable")
 			prompt := taskHandoffTestStart(t, s, f, tool)
-			for _, supported := range []string{"use `task_spawn`", "todo_decisions", "todo_repositories_get", "todo_repository_links_add"} {
+			for _, supported := range []string{"todo_decisions", "todo_decision_add", "report_to_supervisor", "todo_repositories_get", "todo_repository_links_add"} {
 				if !strings.Contains(prompt, supported) {
 					t.Errorf("Claude lost %q: %s", supported, prompt)
 				}
@@ -395,7 +394,7 @@ func TestTaskHandoffPaseoKeepsBridgedMCP(t *testing.T) {
 			if startsOf(f)[0]["launcher"] != "codex-cpa" {
 				t.Fatalf("fixture did not fit Paseo's Codex provider: %v", startsOf(f))
 			}
-			for _, supported := range []string{"use `task_spawn`", "todo_decisions", "todo_repositories_get", "todo_repository_links_add"} {
+			for _, supported := range []string{"todo_decisions", "todo_decision_add", "report_to_supervisor", "todo_repositories_get", "todo_repository_links_add"} {
 				if !strings.Contains(prompt, supported) {
 					t.Errorf("Paseo's bridged MCP lost %q: %s", supported, prompt)
 				}
@@ -450,7 +449,7 @@ func TestTaskHandoffLastSeenLauncherRetainsSource(t *testing.T) {
 			s.models.zshrcMu.Unlock()
 			prompt := taskHandoffTestStart(t, s, f, "agent_start")
 			if (source == "path") != (taskHandoffTestExecutable(t, prompt) == h.info["box"].Executable) ||
-				(source == "paseo") != strings.Contains(prompt, "use `task_spawn`") {
+				(source == "paseo") != strings.Contains(prompt, "todo_repositories_get") {
 				t.Fatalf("last-seen provenance was lost: %s", prompt)
 			}
 			if source != "path" && len(h.infoCalls) != 0 {
@@ -512,7 +511,7 @@ func TestGoldenTaskLeaderEntries(t *testing.T) {
 					t.Fatalf("not started as a leader: %s", prompt)
 				}
 				terminal := taskHandoffTestExecutable(t, prompt) == h.info["box"].Executable
-				if terminal != (entry == "terminal") || strings.Contains(prompt, "use `task_spawn`") == terminal {
+				if terminal != (entry == "terminal") || strings.Contains(prompt, "task_spawn") {
 					t.Fatalf("%s leader got the other entry: %s", entry, prompt)
 				}
 				golden(t, "task_leader."+entry+"."+locale, prompt)
