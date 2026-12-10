@@ -351,6 +351,9 @@ type Settings struct {
 	// LoadAllTools: every Persona tool of an assistant conversation is loaded up front, as before #7317. nil is off
 	// (the default): only the frequently used ones are, the rest wait behind ToolSearch (tool_loading.go).
 	LoadAllTools *bool `json:"load_all_tools,omitempty"`
+	// CLITools keeps only the core assistant definitions on MCP. Default on in
+	// this self-deploy build; CLI discovery always retains the authorized catalog.
+	CLITools *bool `json:"cli_tools,omitempty"`
 	// NextSuggestions: chats that have no suggestion of their own (Persona's conversations, Codex and the other
 	// runtimes) get the next message suggested by the suggest.next model after a turn (#4644, suggest_next.go). nil is
 	// off (the default).
@@ -562,6 +565,7 @@ func (s *Service) memoryExtensionStandingBytes(ctx context.Context) int {
 }
 
 func (v Settings) workGuideOn() bool { return v.WorkGuide == nil || *v.WorkGuide }
+func (v Settings) cliToolsOn() bool  { return v.CLITools == nil || *v.CLITools }
 func (v Settings) todosV2On() bool   { return v.TodosV2 == nil || *v.TodosV2 }
 func (v Settings) tasksKernelOn() bool {
 	return v.TasksKernel.state != tasksKernelDisabled
@@ -1188,6 +1192,7 @@ type assistantView struct {
 	// RecentTaskChats is in effect, like DoneNeedsDelivery.
 	RecentTaskChats              bool     `json:"recent_task_chats"`
 	WorkGuide                    bool     `json:"work_guide"`
+	CLITools                     bool     `json:"cli_tools"`
 	TasksKernel                  bool     `json:"tasks_kernel"`
 	TodosV2                      bool     `json:"todos_v2"`
 	TodosV2AutoSeen              string   `json:"todos_v2_auto_seen"`
@@ -1322,6 +1327,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		MainBackgroundFolded:            quietOn(v.MainBackgroundFolded),
 		FoldRoutineRelayReplies:         v.foldRoutineRelayReplies(),
 		WorkGuide:                       v.workGuideOn(),
+		CLITools:                        v.cliToolsOn(),
 		TasksKernel:                     v.tasksKernelOn(),
 		TodosV2:                         v.todosV2On(),
 		TodosV2AutoSeen:                 v.todosV2AutoSeenMode(),

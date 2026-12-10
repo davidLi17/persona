@@ -51,6 +51,7 @@ type AssistantMachine struct {
 
 // AssistantClaudeMD is the assistant directory's CLAUDE.md (assistant/claude_md).
 type AssistantClaudeMD struct {
+	CLITools     bool
 	WorkGuide    bool
 	ModelLed     bool
 	Owner        string // "" is "user"

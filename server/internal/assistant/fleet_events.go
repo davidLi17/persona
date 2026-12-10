@@ -477,7 +477,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		// carries no list to mark.
 		if tools, ok := out["tools"].([]proto.Tool); ok {
 			deferring := p.Assistant && !p.Guest && !s.isGuest(ctx, machine, session)
-			out["tools"] = s.withToolLoading(ctx, session, tools, deferring)
+			out["tools"] = s.withCLIToolMounting(ctx, machine, session, s.withToolLoading(ctx, session, tools, deferring), deferring)
 		}
 		return out, true, nil
 	case "mcp.call":

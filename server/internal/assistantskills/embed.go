@@ -34,6 +34,7 @@ var builtin, _ = fs.Sub(embedded, "builtin")
 
 // Redistributable is every built-in skill and why Persona may ship it (TestBuiltinsAreRedistributable).
 var Redistributable = map[string]string{
+	"persona-cli":       "Persona's own on-demand CLI tools guide",
 	workGuideName:       "Persona’s own Assistant work management guide",
 	MachineOpsSkillName: "Persona's opt-in read-only machine diagnostics guide (docs/server/machines.md)",
 	officeSkillName:     "Persona's own (personad office's skill, docs/assistant/office.md)",
@@ -226,7 +227,7 @@ func Sync(dir, user string, selection Selection, logf func(string, ...any)) erro
 			}
 			_ = os.RemoveAll(at) // a built-in copy: the user's skill of that name wins
 		}
-		if err := os.Symlink(target, at); err != nil {
+		if err := linkSkillDir(target, at); err != nil {
 			return err
 		}
 	}
@@ -358,7 +359,7 @@ func ownsWorkGuide(dir string, stamp []byte) bool {
 	at := filepath.Join(dir, workGuideName)
 	if codexSkillDir(dir) {
 		link, err := os.Readlink(at)
-		return err == nil && link == filepath.FromSlash(runtimeGuideLink)
+		return err == nil && sameSkillLink(dir, link, filepath.FromSlash(runtimeGuideLink))
 	}
 	st, err := os.Lstat(at)
 	if err != nil || !st.IsDir() {
@@ -483,7 +484,7 @@ func installBuiltins(dir string, mine []string, selection Selection) error {
 		workOK := !slices.Contains(names, workGuideName)
 		if !workOK {
 			target, _ := os.Readlink(filepath.Join(dir, workGuideName))
-			workOK = target == guideLink && workGuideFilePresent(dir) && (guideLink != "" || filePresent(filepath.Join(dir, guideDigestFile)))
+			workOK = sameSkillLink(dir, target, guideLink) && workGuideFilePresent(dir) && (guideLink != "" || filePresent(filepath.Join(dir, guideDigestFile)))
 		}
 		opsOK := !slices.Contains(names, MachineOpsSkillName) || (ownsManagedMachineOps(dir) && filePresent(filepath.Join(dir, MachineOpsSkillName, "SKILL.md")))
 		viewsOK := !slices.Contains(names, viewsGuideName) || viewsGuideInstalled(dir)
@@ -506,7 +507,7 @@ func installBuiltins(dir string, mine []string, selection Selection) error {
 			}
 			at := filepath.Join(dir, n)
 			target, _ := os.Readlink(at)
-			managedLink := n == workGuideName && guideLink != "" && target == guideLink
+			managedLink := n == workGuideName && guideLink != "" && sameSkillLink(dir, target, guideLink)
 			if st, err := os.Lstat(at); err == nil && (st.IsDir() || managedLink) {
 				if err := os.RemoveAll(at); err != nil {
 					return err
@@ -518,7 +519,7 @@ func installBuiltins(dir string, mine []string, selection Selection) error {
 		tmp := filepath.Join(dir, "."+name+".new")
 		_ = os.RemoveAll(tmp)
 		if name == workGuideName && guideLink != "" {
-			if err := os.Symlink(guideLink, tmp); err != nil {
+			if err := linkSkillDir(guideLink, tmp); err != nil {
 				return err
 			}
 		} else if err := copyBuiltin(name, tmp, selection.WorkGuideFeatures); err != nil {
@@ -569,6 +570,24 @@ func installBuiltins(dir string, mine []string, selection Selection) error {
 		}
 	}
 	return writeFileAtomic(stamp, []byte(want+"\n"), 0o644) // replaces a link there instead of writing through it
+}
+
+// Windows junctions return an absolute target; the canonical work-guide alias
+// remains the same even though its recorded relative link becomes absolute.
+func sameSkillLink(dir, target, want string) bool {
+	if target == want {
+		return true
+	}
+	if target == "" || want == "" {
+		return false
+	}
+	abs := func(path string) string {
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(dir, path)
+		}
+		return filepath.Clean(path)
+	}
+	return abs(target) == abs(want)
 }
 
 // copyBuiltin writes the built-in skill into dir, with the work guide tailored to the manager's tools.

@@ -82,7 +82,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-schedule.bad_permission_mode", i18n.Args{"mode": strconv.Quote(in.DefaultPermissionMode)}))
 		return
 	}
-	if (in.Permission != nil || in.WorkGuide != nil || in.TodosV2 != nil || in.RestartAutoResume != nil ||
+	if (in.Permission != nil || in.WorkGuide != nil || in.CLITools != nil || in.TodosV2 != nil || in.RestartAutoResume != nil ||
 		in.TasksKernel.isSet() ||
 		in.TodosV2AutoSeen != "" || in.TodosV2PendingReviewSLAHours != nil ||
 		in.TodosV2CanWaitSLAHours != nil || in.TodosV2FoldChildren != nil ||
@@ -560,6 +560,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			guideChanged = v.workGuideOn() != *in.WorkGuide
 			v.WorkGuide = in.WorkGuide
 		}
+		if in.CLITools != nil {
+			v.CLITools = in.CLITools
+		}
 		if in.TasksKernel.isSet() {
 			v.TasksKernel = in.TasksKernel
 		}
@@ -766,7 +769,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if labsSeenChanged {
 		s.publishLabsSeen(ctx, saved.LabsSeen)
 	}
-	if guideChanged || saved.tasksKernelOn() != beforeTodoSettings.tasksKernelOn() {
+	if guideChanged || saved.cliToolsOn() != beforeTodoSettings.cliToolsOn() || saved.tasksKernelOn() != beforeTodoSettings.tasksKernelOn() {
 		s.mcpChanges.Notify()
 	}
 	todoProjectionChanged := todoRevisionPrefsOf(saved) != todoRevisionPrefsOf(beforeTodoSettings)

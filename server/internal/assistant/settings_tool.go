@@ -620,6 +620,11 @@ func (s *Service) allOwnSettings() []ownSetting {
 			Value: "true or false"},
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.claudeInteractive(ctx)), nil },
 			set: s.setClaudeInteractive},
+		{Setting: Setting{Key: "assistant.cli_tools", Title: "通过命令行按需调用 Persona 工具", Actions: getSet,
+			About: "自部署版默认开启：助手普通对话只常驻 11 个 Persona 工具，其他工具先读 persona-cli，再用 personad tool 调用。关闭恢复完整 MCP 工具清单。Agent、Worker 的清单和权限保持原样。",
+			Value: "true or false"},
+			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.settings(ctx).cliToolsOn()), nil },
+			set: s.setCLITools},
 		{Setting: Setting{Key: "assistant.load_all_tools", Title: "Load every Persona tool up front", Actions: getSet,
 			About: "off (the default): only the Persona tools conversations use often are sent in full with every request; the " +
 				"others are listed by name and loaded with ToolSearch when needed, which keeps every request smaller. on: every " +

@@ -6,7 +6,9 @@
 `<persona-context kind="forward">` 是用户转发的原文，附作者（`role`/`author`）、对话（`chat`）、电脑（`machine`）和时间（`time`）。按块后附言办，无附言先概述再问要做什么。原对话见 `url`（电脑和会话 id）：Agent 用 `agent_read`，Persona 用 `conversation_read`。
 `conversation_send` 中继只需确认时，在本对话写一行正文，不调用 `conversation_send` 回传。中继的「不要回」只指不回传。
 
-## 你能访问的数据（优先用 persona 的 MCP 工具：快、结构化、不用找 token）
+## 你能访问的数据
+
+{{if .CLITools}}其余 Persona 工具用 `personad tool` 调，先读 `persona-cli` skill；参数先跑 `personad tool <名字> --help`。{{end}}
 
 {{template "assistant/compact_instructions" .}}
 

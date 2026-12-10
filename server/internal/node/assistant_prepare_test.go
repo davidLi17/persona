@@ -243,7 +243,10 @@ func TestWorkGuidePrepareAndRollback(t *testing.T) {
 		codex := filepath.Join(cwd, ".agents", "skills", "persona-work")
 		if guide != "" {
 			target, err := os.Readlink(codex)
-			if err != nil || filepath.Clean(filepath.Join(filepath.Dir(codex), target)) != claude {
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(codex), target)
+			}
+			if err != nil || filepath.Clean(target) != claude {
 				t.Fatalf("expected a link to the canonical guide, got %q, %v", target, err)
 			}
 		} else if _, err := os.Lstat(codex); !os.IsNotExist(err) {

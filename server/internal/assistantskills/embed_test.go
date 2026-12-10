@@ -161,9 +161,10 @@ func TestListAndDescriptions(t *testing.T) {
 	}
 	got := List(user, Selection{})
 	// The user's, then the built-in ones that need no connector (persona-office and persona-views).
-	if len(got) != 4 || got[0] != (Skill{"alpha", "quoted one", "user"}) || got[1] != (Skill{"folded", "first line second line", "user"}) ||
-		got[2].Name != "persona-office" || got[2].Source != "builtin" || !strings.HasPrefix(got[2].Description, "生成 Word") ||
-		got[3].Name != "persona-views" || got[3].Source != "builtin" || !strings.HasPrefix(got[3].Description, "Use before constructing persona-view") {
+	if len(got) != 5 || got[0] != (Skill{"alpha", "quoted one", "user"}) || got[1] != (Skill{"folded", "first line second line", "user"}) ||
+		got[2].Name != "persona-cli" || got[2].Source != "builtin" ||
+		got[3].Name != "persona-office" || got[3].Source != "builtin" || !strings.HasPrefix(got[3].Description, "生成 Word") ||
+		got[4].Name != "persona-views" || got[4].Source != "builtin" || !strings.HasPrefix(got[4].Description, "Use before constructing persona-view") {
 		t.Fatalf("%+v", got)
 	}
 }
