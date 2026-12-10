@@ -145,7 +145,12 @@ class OkHttpHubConnection(
      * (Cancelling an emit that waits on a slow subscriber is not an option: it breaks the flow, the collector fails.)
      */
     private val outgoing = Channel<Pair<Long, ServerEvent>>(Channel.UNLIMITED).also { queue ->
-        scope.launch { for ((socket, event) in queue) if (socket >= startedOver.get()) _events.emit(event) }
+        scope.launch {
+            for ((socket, event) in queue) {
+                // State is refetched on reconnect; an already accepted notification is not in those snapshots.
+                if (socket >= startedOver.get() || event is NotifyEvent) _events.emit(event)
+            }
+        }
     }
     private val _endpoints = MutableStateFlow(config.endpoints)
     /** The pairing's candidates until the hub sends its own list (hello, endpoints events); manual ones are separate. */
