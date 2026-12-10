@@ -45,6 +45,7 @@ import (
 )
 
 type Node struct {
+	terminalTaskStarts  atomic.Int64
 	cacheWarm           *assistantCachePool
 	agyOutside          agyOutsideCache // the agy processes in terminals no engine runs (agyoutside.go)
 	agyModelPool        *agyModelRunPool
@@ -926,6 +927,9 @@ func (n *Node) fetchState(ctx context.Context) bool {
 	}
 	n.restoreBackendOrcaStarts(res.Sessions)
 	n.state.merge(res.Sessions)
+	n.state.mu.Lock()
+	n.state.authorityLoaded = true
+	n.state.mu.Unlock()
 	n.state.rememberOlderStarts(res.OlderStarts)
 	forgetOfflineScan()
 	n.flushSegmentInputs()
@@ -1131,6 +1135,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		Path                    string             `json:"path"`
 		SessionID               string             `json:"session_id"`
 		CreationID              string             `json:"creation_id"`
+		SupervisedTask          bool               `json:"supervised_task"`
 		Incarnation             string             `json:"incarnation"`
 		OpID                    string             `json:"op_id"`
 		ExclusiveWorkspace      bool               `json:"exclusive_workspace"`
@@ -2128,9 +2133,43 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		// update_busy: node.update.commit would refuse now; the manager waits on it before sending a build (node_update_idle).
 		busy := updateWouldCut(AssistantsBlockRestart(), list, n.starts.listed(nil))
 		return map[string]any{"sessions": visible, "update_busy": busy}, nil
+	case assistantwire.DeviceTerminalInstance:
+		instance := n.terminalInstance(ctx, p.SessionID)
+		a, _ := n.agent(p.SessionID)
+		return map[string]any{"instance": instance, "busy": a.AgentStatus == proto.StatusWorking}, nil
 	case "session.start.options":
 		return n.workSessionOptions(ctx, p.Name, p.ConfiguredAgent, p.Host, p.Configured, true)
 	case "session.start", devicewire.MethodStartWorkSession:
+		if p.SupervisedTask || p.IsSubagent {
+			n.terminalTaskStarts.Add(1)
+			pending := newUUID()
+			n.state.put(pending, sessionState{SupervisedTask: true, SupervisedPending: true, Launcher: p.Launcher, Cwd: p.Cwd, StartedAt: time.Now().UTC()})
+			if err := n.confirmSupervisedDispatch(ctx, pending); err != nil {
+				n.terminalTaskStarts.Add(-1)
+				return nil, err
+			}
+			defer func() {
+				defer n.terminalTaskStarts.Add(-1)
+				if resultErr != nil {
+					return
+				}
+				if out, ok := result.(map[string]any); ok {
+					if sess, ok := out["session"].(*proto.Session); ok && sess != nil && sess.SessionID != "" {
+						st, _ := n.state.get(sess.SessionID)
+						st.SupervisedTask = true
+						n.state.put(sess.SessionID, st)
+						if n.confirmSupervisedDispatch(ctx, sess.SessionID) == nil {
+							reservation, _ := n.state.get(pending)
+							reservation.SupervisedPending = false
+							n.state.put(pending, reservation)
+							if n.confirmSupervisedDispatch(ctx, pending) == nil {
+								n.state.delete(pending)
+							}
+						}
+					}
+				}
+			}()
+		}
 		startKey := proto.StartIdempotencyKey(p.IdempotencyKey)
 		if startKey == "" && p.OpID != "" && p.ResumeSessionID == "" && p.InPane == "" {
 			key := proto.StartIdempotencyKey(p.OpID)
@@ -2463,12 +2502,12 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		// Only Claude Code has a session id before it starts; another agent picks its own (start_agent.go).
 		asyncAgent := n.startAgentType(p.Launcher, p.AgentType)
 		if p.Async && p.ResumeSessionID == "" && asyncAgent == "claude" {
-			s, err := n.startAsyncIn(p.Host, p.SessionID, p.Cwd, p.Launcher, p.Prompt, p.WorkspaceID, p.PermissionMode, p.Effort, tab, modelExecution{ModelAliases: modelAliases, ExplicitModel: p.ExplicitModel, CodexEffortFallback: p.CodexEffortFallback, Source: p.ModelSource, InPane: p.InPane, PlanThen: p.PlanThen, Model: p.Model, Effort: p.Effort, Orchestrator: p.Orchestrator, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, Ultracode: p.Ultracode, SecretTicket: p.SecretTicket, Goal: goal, Speed: p.Speed, TaskInstructions: p.TaskInstructions, TaskAttachments: p.TaskAttachments, taskSpace: taskSpace})
+			s, err := n.startAsyncIn(p.Host, p.SessionID, p.Cwd, p.Launcher, p.Prompt, p.WorkspaceID, p.PermissionMode, p.Effort, tab, modelExecution{ModelAliases: modelAliases, ExplicitModel: p.ExplicitModel, CodexEffortFallback: p.CodexEffortFallback, Source: p.ModelSource, InPane: p.InPane, PlanThen: p.PlanThen, Model: p.Model, Effort: p.Effort, Orchestrator: p.Orchestrator, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, Ultracode: p.Ultracode, SecretTicket: p.SecretTicket, Goal: goal, Speed: p.Speed, TaskInstructions: p.TaskInstructions, TaskAttachments: p.TaskAttachments, SupervisedTask: p.SupervisedTask || p.IsSubagent, taskSpace: taskSpace})
 			return n.creationResult(s, err, p.ResumeSessionID, p.CreationID, p.Incarnation, taskSpace)
 		}
 		r := resumed{cwd: p.Cwd, launcher: p.Launcher, mode: p.PermissionMode, effort: p.Effort, tab: tab,
 			taskID: p.TaskID, workspaceID: p.WorkspaceID, workspaceLabel: p.WorkspaceLabel,
-			execution: modelExecution{ModelAliases: modelAliases, ExplicitModel: p.ExplicitModel, CodexEffortFallback: p.CodexEffortFallback, Source: p.ModelSource, InPane: p.InPane, PlanThen: p.PlanThen, Model: p.Model, Effort: p.Effort, Orchestrator: p.Orchestrator, ServiceTier: p.ServiceTier, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, Ultracode: p.Ultracode, SecretTicket: p.SecretTicket, Goal: goal, Speed: p.Speed, TaskInstructions: p.TaskInstructions, TaskAttachments: p.TaskAttachments, taskSpace: taskSpace}}
+			execution: modelExecution{ModelAliases: modelAliases, ExplicitModel: p.ExplicitModel, CodexEffortFallback: p.CodexEffortFallback, Source: p.ModelSource, InPane: p.InPane, PlanThen: p.PlanThen, Model: p.Model, Effort: p.Effort, Orchestrator: p.Orchestrator, ServiceTier: p.ServiceTier, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, Ultracode: p.Ultracode, SecretTicket: p.SecretTicket, Goal: goal, Speed: p.Speed, TaskInstructions: p.TaskInstructions, TaskAttachments: p.TaskAttachments, SupervisedTask: p.SupervisedTask || p.IsSubagent, taskSpace: taskSpace}}
 		if p.ResumeSessionID != "" {
 			// A message carrying out a launcher switch quits the agent and starts it again in its terminal
 			// (launcher_switch.go): the Resume waits for it, then finds the agent running, or resumes it as it is.
@@ -2709,6 +2748,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case "session.send", proto.MethodSessionSendUnseen:
 		var opts sendOpts
 		_ = json.Unmarshal(params, &opts)
+		if opts.TerminalInstance != "" && n.terminalInstance(ctx, p.SessionID) != opts.TerminalInstance {
+			return nil, n.terminalUnavailable(ctx)
+		}
 		var isAssistant bool
 		var assistantCwd string
 		if p.ModelSource.Role != "" {

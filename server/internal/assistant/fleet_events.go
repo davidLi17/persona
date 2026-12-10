@@ -437,6 +437,13 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 			return nil, true, err
 		}
 		session := p.SessionID.String()
+		if p.LocalTerminal != "" {
+			ctx = withLocalTerminal(ctx, machine, session, p.LocalTerminal)
+			if !s.localTerminalAllowed(ctx, machine, session) {
+				return nil, true, localTerminalRefusal()
+			}
+			p.Assistant = true
+		}
 		ctx = withNodeCallerCwd(ctx, machine, session, p.CallerCwd)
 		tools, err := s.sessionMCPToolsChecked(ctx, machine, session, p.Assistant, p.Guest)
 		return map[string]any{"tools": tools}, true, err
@@ -447,6 +454,14 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 			return nil, true, err
 		}
 		session := p.SessionID.String()
+		if p.LocalTerminal != "" {
+			ctx = withLocalTerminal(ctx, machine, session, p.LocalTerminal)
+			if !s.localTerminalAllowed(ctx, machine, session) {
+				p.LocalTerminal = ""
+			} else {
+				p.Assistant = true
+			}
+		}
 		ctx = withNodeCallerCwd(ctx, machine, session, p.CallerCwd)
 		if p.VisibilityOnly {
 			decision := s.toolVisibilityDecision(ctx, machine, session, false)
@@ -476,7 +491,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		// (guest.go), has no ToolSearch to load one with (node/assistant_guest.go). An unchanged or failed answer
 		// carries no list to mark.
 		if tools, ok := out["tools"].([]proto.Tool); ok {
-			deferring := p.Assistant && !p.Guest && !s.isGuest(ctx, machine, session)
+			deferring := p.Assistant && p.LocalTerminal == "" && !p.Guest && !s.isGuest(ctx, machine, session)
 			out["tools"] = s.withCLIToolMounting(ctx, machine, session, s.withToolLoading(ctx, session, tools, deferring), deferring)
 		}
 		return out, true, nil
@@ -484,6 +499,12 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		p, err := mcpdedup.DecodeRequest(params)
 		if err != nil {
 			return nil, true, err
+		}
+		if p.LocalTerminal() != "" {
+			ctx = withLocalTerminal(ctx, machine, p.SessionID(), p.LocalTerminal())
+			if !s.localTerminalAllowed(ctx, machine, p.SessionID()) {
+				return proto.TextResult(localTerminalRefusal().Error(), true), true, nil
+			}
 		}
 		ctx = withNodeCallerCwd(ctx, machine, p.SessionID(), p.CallerCwd())
 		ctx = devicewire.WithSourcePermission(ctx, proto.SourcePermission{})

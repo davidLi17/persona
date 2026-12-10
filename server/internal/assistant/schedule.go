@@ -56,9 +56,10 @@ import (
 // on an approval. loadSchedule moves the old lists over once, ids and times kept.
 
 type Task struct {
-	TodoID       string                `json:"todo_id,omitempty"`
-	TodoProgress *scheduleTodoProgress `json:"todo_progress,omitempty"` // hub-owned, preserved across client edits
-	todoBefore   *scheduleTodoSnapshot
+	TerminalInstance string                `json:"terminal_instance,omitempty"`
+	TodoID           string                `json:"todo_id,omitempty"`
+	TodoProgress     *scheduleTodoProgress `json:"todo_progress,omitempty"` // hub-owned, preserved across client edits
+	todoBefore       *scheduleTodoSnapshot
 	// FreshEachRun starts a separate conversation for each recurring run. The last
 	// conversation is retained for run history and the existing busy check.
 	FreshEachRun bool           `json:"fresh_each_run,omitempty"`
@@ -1090,6 +1091,7 @@ func (s *Service) toolScheduleFollowup(ctx context.Context, machine, sessionID s
 		return "", err
 	}
 	if !a.NewConversation && !t.FreshEachRun {
+		t.TerminalInstance = terminalIdentity(ctx, machine, sessionID)
 		t.SessionID = sessionID
 	}
 	if push != nil {
@@ -2885,6 +2887,9 @@ func (s *Service) runTaskTracked(t Task, due, now time.Time, manual, retried boo
 	defer s.sched.end(t.ID)
 	run.noticeOrigin = failureNoticeOrigin{MachineID: t.MachineID, SessionID: t.SessionID}
 	run.noticeOriginSet = true
+	if t.TerminalInstance != "" {
+		return s.runTerminalFollowup(ctx, t, run, due, now, manual)
+	}
 	t, model, err := s.taskRunSnapshot(ctx, t)
 	run.Kind, run.Title = t.kind(), t.label()
 	if t.TodoID != "" && t.Repeat != repeatOnce {

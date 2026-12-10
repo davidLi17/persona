@@ -17,6 +17,9 @@ import (
 
 func TestAssistantMachineAuthorization(t *testing.T) {
 	s, d, _, ext := privacyService(t)
+	// Exercise authorization with the full MCP catalog; core-only mounting is
+	// verified independently by TestCLIMountingSettingAndFullCatalog.
+	setSettings(t, s, func(v *Settings) { v.CLITools = ptr(false) })
 	ctx := context.Background()
 	d.setSessions("server", []proto.Session{
 		{SessionID: "main", Cwd: "/home/u/.persona/assistant"},

@@ -132,6 +132,9 @@ func (s *Service) startingSpace(machine, sessionID string) (space string, known,
 // assistant flag selects the tool set; it does not grant access to it. Unknown sessions on the
 // configured machines are permitted during startup (including Codex's temporary proc-* IDs).
 func (s *Service) assistantCaller(ctx context.Context, machine, session string) bool {
+	if terminalIdentity(ctx, machine, session) != "" {
+		return s.localTerminalAllowed(ctx, machine, session)
+	}
 	if machine == "" {
 		return false
 	}

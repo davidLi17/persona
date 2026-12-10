@@ -35,13 +35,15 @@ func normalizeSegmentInputs(ids []string) []string {
 // rows without a launcher or directory; newer nodes ignore those rows when loading
 // and write no rows for sessions they did not start (#5510).
 type NodeSession struct {
-	ModelSource      json.RawMessage `json:"model_source,omitempty"`
-	CreationID       string          `json:"creation_id,omitempty"`
-	Incarnation      string          `json:"incarnation,omitempty"`
-	Model            string          `json:"model,omitempty"`
-	ModelFingerprint string          `json:"model_fingerprint,omitempty"`
-	ModelEffort      string          `json:"model_effort,omitempty"`
-	InheritedTitle   string          `json:"inherited_title,omitempty"`
+	SupervisedPending bool            `json:"supervised_pending,omitempty"`
+	SupervisedTask    bool            `json:"supervised_task,omitempty"`
+	ModelSource       json.RawMessage `json:"model_source,omitempty"`
+	CreationID        string          `json:"creation_id,omitempty"`
+	Incarnation       string          `json:"incarnation,omitempty"`
+	Model             string          `json:"model,omitempty"`
+	ModelFingerprint  string          `json:"model_fingerprint,omitempty"`
+	ModelEffort       string          `json:"model_effort,omitempty"`
+	InheritedTitle    string          `json:"inherited_title,omitempty"`
 	// SideOf and SidePromoted keep side membership and explicit promotion across node restarts.
 	SideOf         string          `json:"side_of,omitempty"`
 	SidePromoted   bool            `json:"side_promoted,omitempty"`
@@ -196,7 +198,7 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 			'app_mode_at', $45::bigint, 'agy_idle_compacted', $46::jsonb, 'is_subagent', $47::boolean,
 			'parent_session_id', $48::text, 'parent_machine_id', $49::text, 'subagent_origin', $50::text,
 			'guest_room_id', $51::text, 'segment_operation', $52::text, 'automatic_compacts', $53::jsonb,
-			'fresh_fork', $54::boolean, 'inherited_title', $55::text) || jsonb_build_object('side_of', $56::text, 'side_promoted', $57::boolean), now() FROM saved
+			'fresh_fork', $54::boolean, 'inherited_title', $55::text) || jsonb_build_object('side_of', $56::text, 'side_promoted', $57::boolean, 'supervised_task', $58::boolean, 'supervised_pending', $59::boolean), now() FROM saved
 		ON CONFLICT (key) DO UPDATE SET value = (CASE
 			WHEN COALESCE((settings.value->>'stop_cause_at')::bigint, 0) > $26
 				OR (COALESCE((settings.value->>'stop_cause_at')::bigint, 0) = $26
@@ -210,6 +212,7 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 				'started_at_unknown', CASE WHEN $6::timestamptz IS NULL
 					THEN COALESCE(settings.value->'started_at_unknown', 'false'::jsonb) ELSE 'false'::jsonb END,
 				'remote_agent', COALESCE((settings.value->>'remote_agent')::boolean, false) OR $38::boolean,
+ 'supervised_task', COALESCE((settings.value->>'supervised_task')::boolean, false) OR $58::boolean,
 				'runtime_assistant', COALESCE((settings.value->>'runtime_assistant')::boolean, false) OR $41::boolean,
 				'external_resume', COALESCE((settings.value->>'external_resume')::boolean, $43::boolean),
 				'launch_transcript', COALESCE(NULLIF(settings.value->>'launch_transcript', ''), $44::text),
@@ -258,7 +261,7 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 		s.EngineRuntime, jsonOrNil(s.ModelSource), s.DesktopPendingModel, s.DesktopPendingEffort, s.AppModeExplicit, s.RanAt, s.StartOpID, s.RemoteAgent,
 		jsonOrNil(segmentInputs), jsonOrNil(s.OrcaTerminal), s.RuntimeAssistant, jsonOrNil(s.AgyIdleUncompactable), s.ExternalResume, s.LaunchTranscript, s.AppModeAt,
 		jsonOrNil(s.AgyIdleCompacted), s.IsSubagent, s.ParentSessionID, s.ParentMachineID, s.SubagentOrigin, s.GuestRoomID, s.SegmentOperation, s.AutomaticCompacts,
-		s.FreshFork, s.InheritedTitle, s.SideOf, s.SidePromoted)
+		s.FreshFork, s.InheritedTitle, s.SideOf, s.SidePromoted, s.SupervisedTask, s.SupervisedPending)
 	return err
 }
 
@@ -270,14 +273,16 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 const nodeSessionsSQL = `SELECT n.session_id, n.pane, n.launcher, n.cwd, n.started_at, n.tasks, n.creation_id, n.incarnation,
 		COALESCE((SELECT s.value FROM settings s WHERE s.key = 'node_model.' || n.machine_id || '.' || n.session_id), '{}')
 		FROM node_sessions n
-		WHERE n.machine_id = $1 AND (n.started_at > now() - interval '60 days' OR n.creation_id <> '')`
+		WHERE n.machine_id = $1 AND (n.started_at > now() - interval '60 days' OR n.creation_id <> '' OR EXISTS (SELECT 1 FROM settings source WHERE source.key = 'node_model.' || n.machine_id || '.' || n.session_id AND source.value @> '{"supervised_task":true}'::jsonb))`
 
 // nodeModel is the node_model.<machine>.<session> settings value PutNodeSession writes.
 type nodeModel struct {
-	Model            string `json:"model"`
-	ModelFingerprint string `json:"model_fingerprint"`
-	ModelEffort      string `json:"model_effort"`
-	InheritedTitle   string `json:"inherited_title"`
+	SupervisedPending bool   `json:"supervised_pending"`
+	SupervisedTask    bool   `json:"supervised_task"`
+	Model             string `json:"model"`
+	ModelFingerprint  string `json:"model_fingerprint"`
+	ModelEffort       string `json:"model_effort"`
+	InheritedTitle    string `json:"inherited_title"`
 	// SideOf and SidePromoted keep side membership and explicit promotion across node restarts.
 	SideOf               string          `json:"side_of"`
 	SidePromoted         bool            `json:"side_promoted"`
@@ -384,6 +389,8 @@ func (d *DB) NodeSessions(ctx context.Context, machine string) (map[string]NodeS
 		s.EngineRuntime = m.EngineRuntime
 		s.StartOpID = m.StartOpID
 		s.RemoteAgent = m.RemoteAgent
+		s.SupervisedTask = m.SupervisedTask
+		s.SupervisedPending = m.SupervisedPending
 		s.RuntimeAssistant = m.RuntimeAssistant
 		s.SegmentOperation = m.SegmentOperation
 		s.SegmentInputs = m.SegmentInputs

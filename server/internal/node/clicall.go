@@ -37,21 +37,23 @@ var errNoPeer = errors.New("the process at the other end of a socket is not know
 
 // assistantCaller is the assistant conversation whose process is c's peer or an ancestor of it.
 func (n *Node) assistantCaller(c net.Conn) (string, bool) {
-	pid, err := peerPID(c)
+	pid, err := ccPluginPeerPID(c)
 	if err != nil {
 		return "", false
 	}
-	return n.assistantOf(pid, parentPID)
+	line := verifiedTerminalLineage(pid)
+	if n.terminalSessionBeforeAssistant(line) != "" {
+		return "", false
+	}
+	return n.assistantOf(pid, terminalParent(line))
 }
 
 // CLI must authenticate the socket peer on Windows too. The plugin's kernel
 // reader already supports Windows AF_UNIX; retain peerPID's legacy MCP fallback.
 func (n *Node) cliAssistantCaller(c net.Conn) (string, bool) {
-	pid, err := ccPluginPeerPID(c)
-	if err != nil {
-		return "", false
-	}
-	return n.assistantOf(pid, parentPID)
+	// Both checks use the Windows-capable kernel peer reader. The shared check
+	// also prevents a terminal/Worker from inheriting an assistant ancestor.
+	return n.assistantCaller(c)
 }
 
 // assistantOf is the assistant conversation whose process is pid or an ancestor of it (parent gives a process's).
@@ -165,8 +167,16 @@ func (n *Node) mcpSession(c net.Conn, req sockRequest) (string, bool, *runtimeCo
 		}
 		return req.SessionID, false, nil
 	}
-	pid, err := peerPID(c)
-	if id, rt, ok := n.mcpAssistantOf(pid, err, parentPID, req.SessionID); ok {
+	pid, err := ccPluginPeerPID(c)
+	parent := parentPID
+	if err == nil {
+		line := verifiedTerminalLineage(pid)
+		if worker := n.terminalSessionBeforeAssistant(line); worker != "" {
+			return worker, false, nil
+		}
+		parent = terminalParent(line)
+	}
+	if id, rt, ok := n.mcpAssistantOf(pid, err, parent, req.SessionID); ok {
 		return id, true, rt
 	}
 	n.logf("%s: the caller (pid %d) says it is the assistant, but its process is not one Persona runs for the assistant: answered as an agent's", req.Kind, pid)
@@ -362,6 +372,25 @@ func verifiedSessionRequiredMsg(name string) string {
 // task_plan, the decisions of the Agent's own to-do, …). A call that names no known Agent session gets the assistant's
 // check below, unchanged; no Agent-side exception grants connector access.
 func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.ToolResult {
+	if id, instance := n.localTerminalCaller(ctx, c, req); id != "" {
+		var res proto.ToolResult
+		if n.peer == nil {
+			return proto.ErrorResult(proto.ToolErrorUnavailable, "Persona hub error: not connected", 0)
+		}
+		ctx = context.WithValue(ctx, terminalCallerKey{}, instance)
+		if req.Name == toolMailSaveAttachment {
+			return n.saveMailAttachment(ctx, req.Args, id, false, false)
+		}
+		params := map[string]any{"name": req.Name, "args": req.Args, "session_id": id, "assistant": false, "local_terminal": instance}
+		if req.Name == assistantwire.ExpandEventTool {
+			params["verified_event_caller"] = true
+		}
+		if err := n.peer.Call(ctx, "mcp.call", params, &res); err != nil {
+			return proto.ErrorResult(proto.ToolErrorUnavailable, "Persona hub error: "+err.Error(), 0)
+		}
+		n.toolViews.stripResult(id, req.Name, &res)
+		return res
+	}
 	boundAsst, isAsstCaller := n.cliAssistantCaller(c)
 	if isAsstCaller {
 		return n.cliAssistantCall(ctx, c, req, n.canonicalAssistantSession(boundAsst))
@@ -454,6 +483,9 @@ func (n *Node) cliAssistantCall(ctx context.Context, c net.Conn, req sockRequest
 // a2aCaller binds a shell or MCP process to a local execution session. The
 // requested session alone is never sufficient to read another agent's mailbox.
 func (n *Node) a2aCaller(ctx context.Context, c net.Conn, req sockRequest, claimed string) (string, bool) {
+	if id, _ := n.localTerminalCaller(ctx, c, req); id != "" && (claimed == "" || claimed == id) {
+		return id, false
+	}
 	if id, ok := n.assistantCaller(c); ok {
 		n.mu.Lock()
 		p := n.procs[id]

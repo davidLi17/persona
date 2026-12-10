@@ -275,6 +275,12 @@ func (s *Service) mcpCall(ctx context.Context, machine, session, name string, ar
 func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool, origin string) proto.ToolResult {
 	ctx, endConfirmationCall := withToolConfirmationCall(ctx, machine, session, name, args, assistant, origin)
 	defer endConfirmationCall()
+	if terminalIdentity(ctx, machine, session) != "" {
+		if !s.localTerminalAllowed(ctx, machine, session) {
+			return proto.TextResult(localTerminalRefusal().Error(), true)
+		}
+		assistant = true
+	}
 	if extwire.IsWebBundleReviewSession(session) {
 		return proto.TextResult(i18n.T(s.lang(ctx), "web-bundle.restricted_session"), true)
 	}
@@ -547,6 +553,13 @@ func (s *Service) mailAttachment(ctx context.Context, machine string, req proto.
 	// Not named "name": the i18n key check resolves constants by name across the package, and a constant called
 	// name would turn every "prefix."+name text wrapper into one whole key.
 	const saveAttachmentTool = "mail_save_attachment"
+	if req.LocalTerminal != "" {
+		ctx = withLocalTerminal(ctx, machine, req.SessionID, req.LocalTerminal)
+		if !s.localTerminalAllowed(ctx, machine, req.SessionID) {
+			return proto.MailAttachment{}, localTerminalRefusal()
+		}
+		req.Assistant = true
+	}
 	if err := s.toolVisibilityRefusal(ctx, machine, req.SessionID, saveAttachmentTool); err != nil {
 		return proto.MailAttachment{}, err
 	}

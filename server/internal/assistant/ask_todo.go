@@ -50,10 +50,11 @@ var askClaimHold = 5 * time.Minute
 
 // askTodo is the record of a question that became a to-do.
 type askTodo struct {
-	TodoID      string `json:"todo_id"`
-	Interaction string `json:"interaction_id"`
-	MachineID   string `json:"machine_id"`
-	SessionID   string `json:"session_id"`
+	TerminalInstance string `json:"terminal_instance,omitempty"`
+	TodoID           string `json:"todo_id"`
+	Interaction      string `json:"interaction_id"`
+	MachineID        string `json:"machine_id"`
+	SessionID        string `json:"session_id"`
 	// Questions are the questions as asked.
 	Questions       []string         `json:"questions"`
 	QuestionDetails []proto.Question `json:"question_details,omitempty"`
@@ -151,7 +152,7 @@ func (s *Service) questionTodo(ctx context.Context, ix proto.Interaction, notes 
 	for _, q := range ix.Questions {
 		questions = append(questions, strings.TrimSpace(q.Question))
 	}
-	rec := askTodo{TodoID: id, Interaction: ix.ID, MachineID: ix.MachineID, SessionID: ix.SessionID,
+	rec := askTodo{TodoID: id, Interaction: ix.ID, MachineID: ix.MachineID, SessionID: ix.SessionID, TerminalInstance: s.askTerminalInstance(ix.ID),
 		Questions: questions, QuestionDetails: ix.Questions, AskedAt: ix.CreatedAt, CardSource: questionOwnerSource(ix)}
 	if d, ok := askDeadlineOf(ix); ok {
 		rec.Deadline, rec.Reversible, rec.Recommends = d.At, d.Reversible, d.Recommends
@@ -392,6 +393,9 @@ func renderAskDefault(a askTodo, loc *time.Location, choices []askChoice) string
 // askTarget is where a's message goes: the conversation that asked, else (its node says it is gone) the main
 // conversation of now. A node that can't be reached is no answer: the message waits in that conversation's queue.
 func (s *Service) askTarget(ctx context.Context, a askTodo) (machine, to string, err error) {
+	if a.TerminalInstance != "" {
+		return a.MachineID, a.SessionID, nil
+	}
 	var res struct {
 		OK bool `json:"ok"`
 	}
@@ -418,11 +422,17 @@ func (s *Service) relayToAsker(ctx context.Context, a askTodo, from, text string
 }
 
 func (s *Service) relayToAskerMsg(ctx context.Context, a askTodo, msg relayMsg) error {
+	if a.TerminalInstance != "" {
+		msg.TerminalInstance, msg.TargetMachine = a.TerminalInstance, a.MachineID
+	}
 	machine, to, err := s.askTarget(ctx, a)
 	if err != nil {
 		return err
 	}
 	c, ok := s.session(ctx, machine, to)
+	if a.TerminalInstance != "" && (!ok || c.Status == proto.StatusOffline) {
+		s.logf("ask_user %s: original terminal %s/%s unavailable; retained only in its queue", a.TodoID, machine, to)
+	}
 	if !ok || c.Status == proto.StatusWorking || c.Starting || s.relayWaits(to, msg) {
 		if s.queueRelay(to, msg) == 0 {
 			return errors.New("the relay queue can't be read")

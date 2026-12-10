@@ -103,10 +103,11 @@ func (n *Node) promptChanged(id, pane, rev string, d *screen.Dialog) error {
 
 // sendOpts are the optional fields of session.send.
 type sendOpts struct {
-	ClientMsgID    string `json:"client_msg_id"`
-	TaskID         string `json:"task_id"`
-	WorkspaceID    string `json:"workspace_id"`
-	WorkspaceLabel string `json:"workspace_label"`
+	TerminalInstance string `json:"terminal_instance,omitempty"`
+	ClientMsgID      string `json:"client_msg_id"`
+	TaskID           string `json:"task_id"`
+	WorkspaceID      string `json:"workspace_id"`
+	WorkspaceLabel   string `json:"workspace_label"`
 	// ClearDraft is the draft the user saw in a refusal and chose to clear: cleared only if the box still shows it.
 	ClearDraft string `json:"clear_draft"`
 	// WaitForEffort says the sender can keep the message if the thinking effort is still pending.
