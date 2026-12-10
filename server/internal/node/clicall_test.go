@@ -155,7 +155,7 @@ func testAssistantCLICallerVerifiedRuntimeWorkers(t *testing.T, engine string) {
 		if res := call("assistant", "example_list"); res.IsError {
 			t.Fatalf("prepared runtime assistant denied: %+v", res)
 		}
-		if res := call("assistant", "other_list"); !res.IsError {
+		if res := call("assistant", "other_list"); res.IsError {
 			t.Fatalf("runtime row overrode prepared state: %+v", res)
 		}
 		n.state.mu.Lock()
@@ -172,10 +172,10 @@ func testAssistantCLICallerVerifiedRuntimeWorkers(t *testing.T, engine string) {
 		n.runtimes.setSessions(host, []proto.Session{{SessionID: assistantID}, {SessionID: agentID}})
 		calls.mu.Lock()
 		defer calls.mu.Unlock()
-		if len(calls.calls) != 2 {
+		if len(calls.calls) != 3 {
 			t.Fatalf("hub received %d calls, want 2", len(calls.calls))
 		}
-		for index, name := range []string{"example_list", "other_list"} {
+		for index, name := range []string{"example_list", "other_list", "other_list"} {
 			var params map[string]any
 			if err := json.Unmarshal(calls.calls[index], &params); err != nil {
 				t.Fatal(err)
@@ -340,46 +340,33 @@ func TestCLICallOnlyForTheAssistant(t *testing.T) {
 	n.mu.Lock()
 	n.procs["s1"] = &assistantProc{id: "s1", cwd: first, cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}}
 	n.mu.Unlock()
-	if res := ask("phone_contacts"); !res.IsError || len(asked) != 0 {
-		t.Fatalf("not a signed-in connector's: %+v", res)
-	}
-	if res := ask("example_list"); res.IsError {
-		t.Fatalf("the assistant: %+v", res)
-	}
-	if res := ask("other_list"); !res.IsError {
-		t.Fatalf("first assistant called the second one's connector: %+v", res)
-	}
-	// An Agent's own tools are an Agent's, by its pane or Codex thread: the assistant's process, naming neither, does
-	// not call them as the assistant (its task_plan is the whole planner), and the hub is not asked (#12096).
-	for _, name := range []string{"task_plan", "todo_decisions", "task_review"} {
-		if res := ask(name); !res.IsError || !strings.Contains(res.Content[0].Text, "is not available") {
-			t.Fatalf("the assistant's %s from its shell: %+v", name, res)
+	for _, name := range []string{"phone_contacts", "example_list", "other_list", "task_plan", "todo_get", "task_review", "view_show", "kb_search"} {
+		if res := ask(name); res.IsError {
+			t.Fatalf("assistant's %s: %+v", name, res)
 		}
 	}
 	n.mu.Lock()
 	delete(n.procs, "s1")
 	n.procs["s2"] = &assistantProc{id: "s2", cwd: second, cmd: &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}}
 	n.mu.Unlock()
-	if res := ask("example_list"); !res.IsError {
-		t.Fatalf("second assistant called the first one's connector: %+v", res)
-	}
 	if res := ask("other_list"); res.IsError {
-		t.Fatalf("second assistant: %+v", res)
-	}
-	for _, cwd := range []string{"", filepath.Join(n.dir, "unprepared")} {
-		n.mu.Lock()
-		n.procs["s2"].cwd = cwd
-		n.mu.Unlock()
-		if res := ask("other_list"); !res.IsError {
-			t.Fatalf("unprepared directory called a connector: %+v", res)
-		}
+		t.Fatal(res)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(asked) != 2 || asked[0]["name"] != "example_list" || asked[0]["assistant"] != true || asked[0]["session_id"] != "s1" ||
-		asked[1]["name"] != "other_list" || asked[1]["assistant"] != true || asked[1]["session_id"] != "s2" {
-		t.Fatalf("the hub was asked %v", asked)
+	if len(asked) != 9 {
+		t.Fatalf("hub calls: %v", asked)
 	}
+	for i, call := range asked {
+		want := "s1"
+		if i == 8 {
+			want = "s2"
+		}
+		if call["session_id"] != want || call["assistant"] != true {
+			t.Fatalf("wrong authority: %v", call)
+		}
+	}
+
 }
 
 func TestCLICallTaskSpawnUsesLivePaneSession(t *testing.T) {

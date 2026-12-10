@@ -332,6 +332,8 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 		}
 	case "cli.call": // personad tg: the node, not the caller, says whether it is the assistant (clicall.go)
 		resp = n.cliCall(ctx, c, req)
+	case "cli.tools":
+		resp = n.cliTools(ctx, c, req)
 	case "mcp.call":
 		if webBundleSessionReserved(req.SessionID) {
 			resp = proto.TextResult(errWebBundleReviewSession.Error(), true)

@@ -73,6 +73,11 @@ var readTimeout = 30 * time.Second
 
 // deadline is how long a call of tool may wait for its answer, and whether the tool only reads.
 func deadline(tool string) (time.Duration, bool) {
+	// These calls own their question's expiry on the server (including explicit
+	// deadlines and async wait=false). Disconnecting still cancels the call.
+	if tool == "ask_user" || tool == "ask_escalate" {
+		return 0, false
+	}
 	if wait, ok := assistantwire.ReadToolWaits[tool]; ok {
 		return readTimeout + wait, true
 	}
@@ -131,9 +136,9 @@ var call = func(ctx context.Context, name string, args any) (proto.ToolResult, e
 }
 
 const (
-	usageTool = "personad tool <tool> [<json args> | -]"
+	usageTool = "personad tool <tool> [<json args> | -] [--format json|text]"
 	usageCLI  = "personad tool --cli <connector> [--format json|text] <words…>"
-	usage     = "personad tool: a connector's tools from the assistant's shell, through the Persona hub\n  " + usageTool + "\n  " + usageCLI +
+	usage     = "personad tool: tools authorized for the current Persona session\n  " + usageTool + "\n  personad tool --list\n  personad tool <tool> --help\n  " + usageCLI +
 		"\n  from an Agent's pane: its own tools (task_spawn, todo_decisions, a task leader's task_plan, …), as its MCP server calls them" +
 		"\n  a2a_sessions, a2a_read, a2a_send, a2a_get, a2a_report, a2a_cancel: communicate through Persona A2A" +
 		"\n  onepassword_vaults, onepassword_search, onepassword_item: read-only 1Password metadata (no values, no desktop prompts)" +
@@ -147,15 +152,39 @@ func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 		fmt.Fprintln(stdout, usage)
 		return exitOK
 	}
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	if len(args) > 0 && args[0] == "secret_store" {
-		return secretStore(ctx, args[1:], stdin, stdout, stderr)
-	}
 	if len(args) > 0 && args[0] == "--cli" {
+		ctx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
 		return commandLine(ctx, args[1:], stdin, stdout, stderr)
 	}
-	out := failer{name: "personad tool", stderr: stderr}
+	out := failer{name: "personad tool", text: true, stderr: stderr}
+	format, words, mistake := formatFlag(args)
+	if len(words) == len(args) {
+		format = "text"
+	}
+	out.text = format != "json"
+	if mistake != "" {
+		return out.fail(exitUsage, mistake, 0)
+	}
+	if format != "json" && format != "text" {
+		return out.fail(exitUsage, "--format: json or text", 0)
+	}
+	args = words
+	out.text = format != "json"
+	if len(args) > 0 && safeToolName(args[0]) {
+		out.tool = args[0]
+	}
+	if len(args) == 1 && args[0] == "--list" {
+		return showTools(ctx, "", format, stdout, out)
+	}
+	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+		return showTools(ctx, args[0], format, stdout, out)
+	}
+	if len(args) > 0 && args[0] == "secret_store" {
+		ctx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		return secretStore(ctx, args[1:], stdin, stdout, stderr, out.text)
+	}
 	var toolArgs json.RawMessage = json.RawMessage(`{}`)
 	switch {
 	case len(args) == 0 || args[0] == "":
@@ -177,8 +206,11 @@ func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 		return out.fail(exitUsage, mistake, 0)
 	}
 	wait, read := deadline(args[0])
-	ctx, stop := context.WithTimeout(ctx, wait)
-	defer stop()
+	if wait > 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, wait)
+		defer stop()
+	}
 	res, err := call(ctx, args[0], toolArgs)
 	if err != nil {
 		if timedOut(ctx, err) {
@@ -186,12 +218,32 @@ func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 		}
 		return out.unreachable(ctx, err)
 	}
-	text := firstText(res)
+	if res.IsError {
+		return out.resultFailure(ctx, res)
+	}
+	hint, next := continuation(args[0], toolArgs, res)
+	if format == "json" {
+		if err := json.NewEncoder(stdout).Encode(struct {
+			proto.ToolResult
+			Hint        string `json:"hint,omitempty"`
+			NextCommand string `json:"next_command,omitempty"`
+		}{res, hint, next}); err != nil {
+			return out.fail(exitFailed, err.Error(), 0)
+		}
+		return exitOK
+	}
+	var rendered bytes.Buffer
+	if err := writeResult(&rendered, res); err != nil {
+		return out.fail(exitFailed, err.Error(), 0)
+	}
 	if res.IsError {
 		code, retry := classify(res)
-		return out.fail(code, text, retry)
+		return out.fail(code, strings.TrimSuffix(rendered.String(), "\n"), retry)
 	}
-	fmt.Fprintln(stdout, text)
+	fmt.Fprint(stdout, rendered.String())
+	if hint != "" {
+		fmt.Fprintf(stdout, "Hint: %s\nNext: %s\n", hint, next)
+	}
 	return exitOK
 }
 
@@ -265,6 +317,9 @@ func commandLine(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		out.name = p.Name
 	}
 	if p.Exit != nil {
+		if *p.Exit != exitOK {
+			return out.fail(*p.Exit, strings.TrimSpace(p.Stderr+"\n"+p.Stdout), 0)
+		}
 		if p.Stdout != "" {
 			fmt.Fprintln(stdout, strings.TrimRight(p.Stdout, "\n"))
 		}
@@ -280,6 +335,7 @@ func commandLine(ctx context.Context, args []string, stdin io.Reader, stdout, st
 	if p.Call == nil || p.Call.Tool == "" {
 		return out.fail(exitFailed, conn+"_cli named no tool to call", 0)
 	}
+	out.tool = p.Call.Tool
 	toolArgs := bytes.TrimSpace(p.Call.Args)
 	if len(toolArgs) == 0 || bytes.Equal(toolArgs, []byte("null")) {
 		toolArgs = json.RawMessage(`{}`)
@@ -355,29 +411,14 @@ func formatFlag(args []string) (format string, words []string, mistake string) {
 // failer writes a failure as the format says: "<name>: …" for people, one line of JSON for a program.
 type failer struct {
 	name   string
+	tool   string
 	text   bool
 	stderr io.Writer
 }
 
 func (f failer) fail(code int, msg string, retry int) int {
-	if f.text {
-		fmt.Fprintln(f.stderr, f.name+": "+msg)
-		return code
-	}
-	kind := kinds[code]
-	if kind == "" {
-		kind = "failed"
-	}
-	out := map[string]any{"error": msg, "kind": kind}
-	if retry > 0 {
-		out["retry_after"] = retry
-	}
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b) // one line, with its newline
-	enc.SetEscapeHTML(false)   // the usage's <tool> stays readable as it is, not \u003ctool\u003e
-	_ = enc.Encode(out)
-	_, _ = f.stderr.Write(b.Bytes())
-	return code
+	problem := f.problem(code, msg, retry)
+	return f.emit(code, problem)
 }
 
 // unreachable is the failure of a call that did not come back: interrupted when ctx ended first (the caller stopped

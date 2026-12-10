@@ -15,7 +15,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -354,34 +353,24 @@ func verifiedSessionRequiredMsg(name string) string {
 // check below, unchanged; no Agent-side exception grants connector access.
 func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.ToolResult {
 	boundAsst, isAsstCaller := n.assistantCaller(c)
+	if isAsstCaller {
+		return n.cliAssistantCall(ctx, c, req, n.canonicalAssistantSession(boundAsst))
+	}
 	if slices.Contains(callerTools, req.Name) {
 		session, assistant := "", false
-		if isAsstCaller {
-			// Check OS-verified assistant lineage before cliAgentCaller so an assistant or origin:inbox
-			// worker can never spoof another pane or Codex thread via request parameters. Non-A2A agent
-			// callerTools (task_plan, todo_decisions, …) stay unrouted here so they hit the assistant
-			// refusal below (#12096) instead of borrowing a forged pane.
-			if assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || strings.HasPrefix(req.Name, "resource_") {
-				session, assistant = n.a2aCaller(ctx, c, req, "")
-				if session == "" {
-					return proto.ErrorResult(proto.ToolErrorUnavailable, verifiedSessionRequiredMsg(req.Name), 0)
-				}
+		session = n.cliAgentCaller(req)
+		if assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || strings.HasPrefix(req.Name, "resource_") {
+			claimed := req.SessionID
+			if claimed == "" && req.CodexThreadID != "" {
+				claimed = session
 			}
-		} else {
-			session = n.cliAgentCaller(req)
-			if assistantwire.IsA2ATool(req.Name) || req.Name == assistantwire.ExpandEventTool || req.Name == "secret_store" || isOnePasswordReadTool(req.Name) || strings.HasPrefix(req.Name, "resource_") {
-				claimed := req.SessionID
-				if claimed == "" && req.CodexThreadID != "" {
-					claimed = session
-				}
-				session, assistant = n.a2aCaller(ctx, c, req, claimed)
-				if session == "" {
-					return proto.ErrorResult(proto.ToolErrorUnavailable, verifiedSessionRequiredMsg(req.Name), 0)
-				}
-			} else if session == "" && c != nil {
-				if pid, err := peerPID(c); err == nil {
-					session, _ = n.runtimeAgentCaller(lineage(pid, parentPID), req, "")
-				}
+			session, assistant = n.a2aCaller(ctx, c, req, claimed)
+			if session == "" {
+				return proto.ErrorResult(proto.ToolErrorUnavailable, verifiedSessionRequiredMsg(req.Name), 0)
+			}
+		} else if session == "" && c != nil {
+			if pid, err := peerPID(c); err == nil {
+				session, _ = n.runtimeAgentCaller(lineage(pid, parentPID), req, "")
 			}
 		}
 		if session != "" {
@@ -417,34 +406,17 @@ func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.T
 			return proto.ErrorResult(proto.ToolErrorUnavailable, "task_spawn is not available: no Agent session is known for this pane or Codex thread", 0)
 		}
 	}
-	if !isAsstCaller && strings.HasPrefix(req.Name, "onepassword_") {
+	if strings.HasPrefix(req.Name, "onepassword_") {
 		return proto.ErrorResult(proto.ToolErrorUnavailable, req.Name+" is not an available 1Password tool; use onepassword_vaults, onepassword_search, onepassword_item, or personad tool secret_store --from-file -", 0)
 	}
-	if !isAsstCaller {
-		return proto.ErrorResult(proto.ToolErrorUnavailable, "这个命令只能在助手的对话里用：这个进程不是 Persona 为助手起的", 0)
-	}
-	session := boundAsst
+	return proto.ErrorResult(proto.ToolErrorUnavailable, "这个命令只能在助手的对话里用：这个进程不是 Persona 为助手起的", 0)
+}
+
+// The OS-verified assistant gets its session's complete catalog, independently of
+// which definitions its MCP client mounts. Authorization stays in mcp.call.
+func (n *Node) cliAssistantCall(ctx context.Context, c net.Conn, req sockRequest, session string) proto.ToolResult {
 	if n.guestOf(session) != nil {
 		return toolVisibilityDenied()
-	}
-	n.mu.Lock()
-	cwd := ""
-	p := n.procs[session]
-	if p != nil {
-		cwd = p.cwd
-	}
-	n.mu.Unlock()
-	if p == nil {
-		if st, ok := n.state.get(session); ok && st.Cwd != "" {
-			cwd = st.Cwd
-		} else if s, _, ok := n.runtimes.rowOf(session); ok && s.Cwd != "" {
-			cwd = s.Cwd
-		} else if n.runtimeAssistant(session) {
-			cwd = identity.AssistantDir(n.home)
-		}
-	}
-	if !n.mayCall(cwd, req.Name) {
-		return proto.ErrorResult(proto.ToolErrorUnavailable, req.Name+" is not available: the command line calls only the tools of the hub's connectors that are signed in", 0)
 	}
 	if req.Name == toolMailSaveAttachment { // writes on this machine (mailattachment.go)
 		return n.saveMailAttachment(ctx, req.Args, session, true, false)
@@ -454,6 +426,9 @@ func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.T
 	}
 	var res proto.ToolResult
 	params := map[string]any{"name": req.Name, "args": req.Args, "session_id": session, "assistant": true}
+	if req.Name == assistantwire.ExpandEventTool {
+		params["verified_event_caller"] = true
+	}
 	n.putMCPCallerCwd(c, params, session)
 	n.putSourcePermission(c, params, session, req.Name, req.Args)
 	if origin := n.assistantOrigin(session); origin != "" {

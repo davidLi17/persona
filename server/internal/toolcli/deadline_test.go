@@ -44,24 +44,23 @@ func TestReadThatGetsNoAnswerFailsSoon(t *testing.T) {
 	readTimeout = 50 * time.Millisecond
 	fakeDial(t, stuck)
 	start := time.Now()
-	code, out, errOut := runMain("a2a_read", `{"machine_id":"m","session_id":"s","turns":4}`)
+	code, out, errOut := runMain("a2a_read", `{"machine_id":"m","session_id":"s","turns":4}`, "--format", "json")
 	if took := time.Since(start); took > 10*time.Second {
 		t.Fatalf("the read took %v", took)
 	}
-	var failure struct {
-		Error string `json:"error"`
-		Kind  string `json:"kind"`
+	var envelope struct {
+		Error cliProblem `json:"error"`
 	}
-	if err := json.Unmarshal([]byte(errOut), &failure); err != nil || code != exitUnavailable || out != "" || failure.Kind != "unavailable" {
+	if err := json.Unmarshal([]byte(errOut), &envelope); err != nil || code != exitUnavailable || out != "" || envelope.Error.Code != "TIMEOUT" {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	for _, want := range []string{"a2a_read got no answer within 50ms", "Persona node on this machine", "can be tried again"} {
-		if !strings.Contains(failure.Error, want) {
-			t.Errorf("error %q lacks %q", failure.Error, want)
+		if !strings.Contains(envelope.Error.Message, want) {
+			t.Errorf("error %q lacks %q", envelope.Error.Message, want)
 		}
 	}
-	if strings.Contains(failure.Error, "not reachable") {
-		t.Errorf("a node that took the call and did not answer is not one that cannot be reached: %q", failure.Error)
+	if strings.Contains(envelope.Error.Message, "not reachable") {
+		t.Errorf("a node that took the call and did not answer is not one that cannot be reached: %q", envelope.Error.Message)
 	}
 }
 

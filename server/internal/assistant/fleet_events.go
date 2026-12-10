@@ -429,6 +429,17 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		}
 		out, err := s.mailAttachment(ctx, machine, p)
 		return out, true, err
+	case "cli.tools":
+		// Full authorized catalog: MCP mounting/loading policy must never trim this.
+		ctx = withToolSet(ctx, params)
+		var p assistantwire.MCPToolsQuery
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, true, err
+		}
+		session := p.SessionID.String()
+		ctx = withNodeCallerCwd(ctx, machine, session, p.CallerCwd)
+		tools, err := s.sessionMCPToolsChecked(ctx, machine, session, p.Assistant, p.Guest)
+		return map[string]any{"tools": tools}, true, err
 	case assistantwire.NodeMCPTools:
 		ctx = withToolSet(ctx, params) // a narrower set the process asks for (supervise_round.go)
 		var p assistantwire.MCPToolsQuery

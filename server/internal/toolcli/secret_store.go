@@ -101,12 +101,12 @@ Read-only metadata tools (never prompt or return secret values):
   personad tool onepassword_search '{"vault":"<vault-id>","query":"<title>"}'
   personad tool onepassword_item '{"vault":"<vault-id>","item":"<item-id>"}'`
 
-func secretStore(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func secretStore(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, text ...bool) int {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
 		fmt.Fprintln(stdout, secretStoreUsage)
 		return exitOK
 	}
-	fail := failer{name: "personad tool secret_store", stderr: stderr}
+	fail := failer{name: "personad tool secret_store", tool: "secret_store", text: len(text) > 0 && text[0], stderr: stderr}
 	var raw []byte
 	var err error
 	switch {
