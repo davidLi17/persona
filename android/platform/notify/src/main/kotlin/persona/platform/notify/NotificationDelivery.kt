@@ -12,6 +12,10 @@ import persona.core.contracts.api.DoneNotification
 import persona.core.contracts.api.InteractionCenter
 import persona.core.contracts.api.SessionsRepository
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.filter
@@ -46,12 +50,31 @@ internal class NotificationDelivery(
     private val showing: () -> Set<String> = notified,
     private val retractOccurrence: ((String, String) -> Unit)? = null,
     private val notifiedOccurrences: () -> Map<String, String?> = { emptyMap() },
+    private val postWithPreferences: (NotifyEvent, DeviceNotificationPreferences) -> Unit = { event, _ -> postNotify(event) },
 ) {
     private fun retractCard(id: String, createdAt: String?) {
         if (createdAt != null && retractOccurrence != null) retractOccurrence.invoke(id, createdAt) else retract(id)
     }
 
     suspend fun accept(event: ServerEvent) {
+        // An accepted notify frame has no state snapshot to refetch after a temporary route/HTTP failure.
+        // Keep that frame while retrying; notificationEvents keeps other event consumers moving.
+        for (attempt in 0..2) {
+            try {
+                withTimeout(8_000) { acceptOnce(event) }
+                return
+            } catch (failure: Exception) {
+                if (failure is CancellationException && failure !is TimeoutCancellationException) throw failure
+                if (event !is NotifyEvent || attempt == 2) {
+                    if (failure is PreferencesNotReady) return
+                    throw failure
+                }
+                delay(250L shl attempt)
+            }
+        }
+    }
+
+    private suspend fun acceptOnce(event: ServerEvent) {
         when (event) {
             is InteractionResolvedEvent -> retractCard(event.id, event.createdAt)
             is InteractionEvent -> {
@@ -68,7 +91,7 @@ internal class NotificationDelivery(
                 val session = NotificationPolicy.session(event)
                 if (session != null && (suppressed(session) || quiet(session))) return
                 if (event.kind != "interaction" && NotificationPolicy.channel(event) == null) return
-                val settings = preferences() ?: return
+                val settings = preferences() ?: throw PreferencesNotReady()
                 if ((event.kind == "interaction" || event.kind == "alert" || event.kind == "reply") && !settings.input) return
                 if (event.kind == "done" && settings.done == DoneNotification.Off) return
                 // Long/Always and session mute/seen suppression remain the hub's decision.
@@ -83,7 +106,7 @@ internal class NotificationDelivery(
                     if (ix.isDisplayMirror) return
                     if (NotificationPolicy.expired(ix)) { retractCard(id, ix.createdAt); return }
                     if (session == null || !suppressed(session)) postInteraction(ix, event.quiet, null)
-                } else if (session == null || !suppressed(session)) postNotify(event)
+                } else if (session == null || !suppressed(session)) postWithPreferences(event, settings)
             }
             else -> Unit
         }
@@ -130,4 +153,6 @@ internal class NotificationDelivery(
 
     /** A quiet task's agent (#1731): the hub sends no alert for it; one from an older hub is not shown either. */
     private fun quiet(session: SessionKey) = sessions.sessions.value.any { it.key == session && it.quiet }
+
+    private class PreferencesNotReady : Exception()
 }

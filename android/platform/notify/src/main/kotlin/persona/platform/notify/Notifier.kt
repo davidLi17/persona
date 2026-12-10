@@ -257,11 +257,11 @@ class Notifier @Inject constructor(
             }.build()
     }
 
-    fun postNotify(event: NotifyEvent) {
+    fun postNotify(event: NotifyEvent, deliveryPreferences: DeviceNotificationPreferences? = null) {
         val channel = NotificationPolicy.channel(event) ?: return
-        val settings = preferences.preferences.value ?: return
+        val settings = deliveryPreferences ?: preferences.preferences.value ?: return
         if (channel == CH_DONE && settings.done == DoneNotification.Off) return
-        if (channel == CH_ALERT && !settings.input) return
+        if (event.kind == "alert" && !settings.input) return
         // #13402: a categorized extension alert posts on its own channel ext.<extension>.<category> inside the
         // extension's group, lazily created with a temporary name until the connect sync names it from the server
         // list. The CH_ALERT input gate above still applies; uncategorized, missing or malformed categories stay
@@ -282,7 +282,7 @@ class Notifier @Inject constructor(
         val tag = NotificationPolicy.tag(event)
         val extension = prepareExtensionNotification(context, event, tag)
         val title = event.title.ifBlank { when (channel) { CH_DONE -> context.getString(R.string.notify_title_done); CH_ALERT -> context.getString(R.string.notify_title_alert); else -> "Persona" } }
-        post(tag, EVENT_ID, base(postChannel).forSession(session)
+        post(tag, EVENT_ID, base(postChannel, settings.lockDetails).forSession(session)
             .setContentTitle(title)
             .setContentText(event.body.ifBlank { event.subtitle })
             .setSubText(event.subtitle.takeIf { it.isNotBlank() })
@@ -295,7 +295,7 @@ class Notifier @Inject constructor(
                     setContentIntent(intents.contentIntent(extension.body, title))
                     extension.buttons.forEach { addAction(intents.action(it)) }
                 } else if (session != null) setContentIntent(open(session, if (event.kind == "assistant") true else isAssistant(session)))
-            }.build())
+            }.build(), retryOnFailure = deliveryPreferences != null)
     }
 
     internal fun notifyExtensionReport(report: ExtensionNotificationActionReport) = when (report) {
@@ -482,7 +482,7 @@ class Notifier @Inject constructor(
         }
 
     @Synchronized
-    private fun post(tag: String?, id: Int, notification: Notification) {
+    private fun post(tag: String?, id: Int, notification: Notification, retryOnFailure: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED) return
         val occurrence = notification.extras.getString(ActionReceiver.EXTRA_CREATED_AT)
@@ -495,11 +495,12 @@ class Notifier @Inject constructor(
             val currentAt = current?.notification?.extras?.getString(ActionReceiver.EXTRA_CREATED_AT)
             if (currentAt != null && currentAt != occurrence) return
         }
-        runCatching { manager.notify(tag, id, notification) }.onSuccess {
+        val result = runCatching { manager.notify(tag, id, notification) }.onSuccess {
             if (notification.extras.getBoolean(EXTRA_REQUEST) && tag?.startsWith(INTERACTION_PREFIX) == true) {
                 requestHistory.mark(tag.removePrefix(INTERACTION_PREFIX), occurrence)
             }
         }
+        if (retryOnFailure) result.getOrThrow()
     }
 
     companion object {
