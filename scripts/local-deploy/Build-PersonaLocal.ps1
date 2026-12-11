@@ -5,6 +5,7 @@ param(
     [string]$Version,
     [string]$Commit,
     [switch]$RebuildWeb,
+    [ValidateSet('production', 'development-update')][string]$WebMode = 'production',
     [switch]$VerifyOnly,
     [string]$Binary,
     [string]$RuntimeDist
@@ -72,16 +73,27 @@ if ((Get-Item -LiteralPath $dist).Attributes -band [IO.FileAttributes]::ReparseP
 $null = New-Item -ItemType Directory -Path $Stage
 $Stage = (Get-Item -LiteralPath $Stage).FullName
 $readme = [IO.File]::ReadAllBytes((Join-Path $dist 'README.md'))
+$webSource = $liveWeb
+if ($RebuildWeb) {
+    if ($WebMode -eq 'development-update') {
+        Write-Warning 'Using the existing Web development updater mode: compilation and resource checks run; performance budgets are not enforced.'
+    }
+    & python "$Source\scripts\privacy_check.py" *> "$Stage\build-web.log"
+    if ($LASTEXITCODE -ne 0) { throw 'Privacy check failed; see build-web.log.' }
+    & $script:PersonaPwsh -NoProfile -File $queue "$Source\web" /heavy npm run pake:build *>> "$Stage\build-web.log"
+    if ($LASTEXITCODE -ne 0) { throw 'Password client build failed; see build-web.log.' }
+    & $script:PersonaPwsh -NoProfile -File $queue "$Source\web" /heavy node node_modules/typescript/bin/tsc -b *>> "$Stage\build-web.log"
+    if ($LASTEXITCODE -ne 0) { throw 'Web type check failed; see build-web.log.' }
+    & $script:PersonaPwsh -NoProfile -File $queue "$Source\web" /heavy node node_modules/vite/bin/vite.js build --mode $WebMode *>> "$Stage\build-web.log"
+    if ($LASTEXITCODE -ne 0) { throw 'Web build failed; see build-web.log.' }
+    & $script:PersonaPwsh -NoProfile -File $queue "$Source\web" /heavy node node_modules/vite/bin/vite.js build --config vite.public.config.ts *>> "$Stage\build-web.log"
+    if ($LASTEXITCODE -ne 0) { throw 'Public web build failed; see build-web.log.' }
+    $webSource = "$Source\web\dist"
+}
 Remove-Item -LiteralPath $dist -Recurse -Force
 $null = New-Item -ItemType Directory -Path $dist
-if ($RebuildWeb) {
-    & $script:PersonaPwsh -NoProfile -File $queue "$Source\web" /heavy npm run build *> "$Stage\build-web.log"
-    if ($LASTEXITCODE -ne 0) { throw 'Web build failed; see build-web.log.' }
-    Copy-Item -Path "$Source\web\dist\*" -Destination $dist -Recurse -Force
-    Copy-Item -LiteralPath "$Source\web\dist\.build.json" -Destination $dist -Force
-} else {
-    Copy-Item -Path "$liveWeb\*" -Destination $dist -Recurse -Force
-}
+Copy-Item -Path "$webSource\*" -Destination $dist -Recurse -Force
+if ($RebuildWeb) { Copy-Item -LiteralPath "$webSource\.build.json" -Destination $dist -Force }
 $candidateWebHash = (Get-FileHash -LiteralPath "$dist\index.html").Hash
 [IO.File]::WriteAllBytes((Join-Path $dist 'README.md'), $readme)
 & pwsh -NoProfile -File $queue "$Source\server" /heavy go run ./internal/webasset/precompress internal/hub/webdist *> "$Stage\build-precompress.log"
@@ -99,7 +111,7 @@ $after = Invoke-RestMethod 'http://127.0.0.1:18660/api/v1/health' -NoProxy
 if ($after.version -cne $baseline.version -or $after.commit -cne $baseline.commit -or [string]$after.build -cne [string]$baseline.build -or (Get-FileHash -LiteralPath "$liveWeb\index.html").Hash -cne $webHash) { throw 'Running release or UI changed during build; do not deploy.' }
 $hub = Get-Item -LiteralPath 'E:\tools\persona-local\bin\personad.exe'
 $node = Get-Item -LiteralPath 'C:\Users\Administrator\.persona\bin\personad.exe'
-[ordered]@{schema=1;version=$Version;channel='release';build=$build;commit=$Commit;sha256=(Get-FileHash -LiteralPath $exe).Hash;bytes=(Get-Item -LiteralPath $exe).Length;web_index_sha256=$candidateWebHash;baseline=$baseline;baseline_hub_hash=(Get-FileHash -LiteralPath $hub.FullName).Hash;baseline_hub_bytes=$hub.Length;baseline_node_hash=(Get-FileHash -LiteralPath $node.FullName).Hash;baseline_node_bytes=$node.Length;database_migrations=@();web_rebuilt=[bool]$RebuildWeb;web_reused_from_running_version=$(if ($RebuildWeb) { $null } else { $baseline.version });runtime_dist=(Join-Path $Source 'server\internal\runtimepkg\dist')} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Stage\manifest.json" -Encoding utf8
+[ordered]@{schema=1;version=$Version;channel='release';build=$build;commit=$Commit;sha256=(Get-FileHash -LiteralPath $exe).Hash;bytes=(Get-Item -LiteralPath $exe).Length;web_index_sha256=$candidateWebHash;baseline=$baseline;baseline_hub_hash=(Get-FileHash -LiteralPath $hub.FullName).Hash;baseline_hub_bytes=$hub.Length;baseline_node_hash=(Get-FileHash -LiteralPath $node.FullName).Hash;baseline_node_bytes=$node.Length;database_migrations=@();web_rebuilt=[bool]$RebuildWeb;web_mode=$(if ($RebuildWeb) { $WebMode } else { $null });web_reused_from_running_version=$(if ($RebuildWeb) { $null } else { $baseline.version });runtime_dist=(Join-Path $Source 'server\internal\runtimepkg\dist')} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Stage\manifest.json" -Encoding utf8
 & $exe version -v
 if ($LASTEXITCODE -ne 0) { throw 'Built personad version check failed.' }
 Write-Host "Verified build ready: $Stage"
