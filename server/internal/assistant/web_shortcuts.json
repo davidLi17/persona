@@ -1,0 +1,133 @@
+[
+  {
+    "id": "jump",
+    "chord": "Mod+K",
+    "scope": "global",
+    "overlay": true,
+    "icon": "search"
+  },
+  {
+    "id": "commands",
+    "chord": "Mod+Shift+P",
+    "scope": "global",
+    "overlay": true,
+    "icon": "run"
+  },
+  {
+    "id": "help",
+    "chord": "Mod+/",
+    "scope": "global",
+    "overlay": true,
+    "icon": "keyboard"
+  },
+  {
+    "id": "settings",
+    "chord": "Mod+,",
+    "scope": "global",
+    "icon": "gear"
+  },
+  {
+    "id": "persona",
+    "chord": "Mod+Alt+P",
+    "scope": "global",
+    "icon": "chat"
+  },
+  {
+    "id": "machine",
+    "chord": "Mod+1-9",
+    "scope": "global",
+    "icon": "machine"
+  },
+  {
+    "id": "left-sidebar",
+    "chord": "Mod+Alt+B",
+    "scope": "global",
+    "icon": "sidebar"
+  },
+  {
+    "id": "maximize",
+    "chord": "Mod+Shift+Enter",
+    "scope": "global",
+    "icon": "layers"
+  },
+  {
+    "id": "terminal-chat",
+    "chord": "Mod+J",
+    "scope": "session",
+    "icon": "terminal"
+  },
+  {
+    "id": "terminal-mode",
+    "chord": "Mod+Alt+F",
+    "scope": "session",
+    "icon": "sidebar"
+  },
+  {
+    "id": "right-panel",
+    "chord": "Mod+B",
+    "scope": "session",
+    "icon": "sidebar"
+  },
+  {
+    "id": "focus-input",
+    "chord": "Mod+I",
+    "scope": "session",
+    "icon": "keyboard"
+  },
+  {
+    "id": "focus-card",
+    "chord": "Mod+Alt+Enter",
+    "scope": "session",
+    "icon": "enter"
+  },
+  {
+    "id": "prev-tab",
+    "chord": "Mod+Alt+Left",
+    "scope": "session",
+    "icon": "arrowLeft"
+  },
+  {
+    "id": "next-tab",
+    "chord": "Mod+Alt+Right",
+    "scope": "session",
+    "icon": "arrowRight"
+  },
+  {
+    "id": "sidebar-grouping",
+    "chord": "Mod+E",
+    "scope": "sidebar",
+    "icon": "filter"
+  },
+  {
+    "id": "prev-row",
+    "chord": "Mod+Alt+Up",
+    "scope": "sidebar",
+    "repeat": true,
+    "icon": "up"
+  },
+  {
+    "id": "next-row",
+    "chord": "Mod+Alt+Down",
+    "scope": "sidebar",
+    "repeat": true,
+    "icon": "arrowDown"
+  },
+  {
+    "id": "collapse-tree",
+    "chord": "Mod+Alt+Shift+Up",
+    "scope": "sidebar",
+    "icon": "chevron"
+  },
+  {
+    "id": "expand-tree",
+    "chord": "Mod+Alt+Shift+Down",
+    "scope": "sidebar",
+    "icon": "chevron"
+  },
+  {
+    "id": "terminal-find",
+    "chord": "Mod+Shift+F",
+    "macChord": "Mod+F",
+    "scope": "session"
+  }
+]

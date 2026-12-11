@@ -1,5 +1,5 @@
 // The keyboard shortcuts of the web client (docs/web/web.md "Keyboard shortcuts"): the registry of commands (id, label, default chord,
-// scope), chord parsing / formatting per platform, the user's rebindings (localStorage), the reserved chords, and the
+// scope), chord parsing / formatting per platform, the account's rebindings, the reserved chords, and the
 // dispatcher that App.tsx's keydown listener and the terminal's key handler call.
 //
 // Every chord carries Mod (⌘ on a Mac, Ctrl elsewhere): a bare key is never a shortcut, so typing and the terminal's own
@@ -7,6 +7,7 @@
 import { useSyncExternalStore } from "react";
 import type { IconName } from "../ui/icons";
 import { herdrOwnsKey, inFullSurface } from "./terminal-conflicts";
+import shortcutCatalog from "../../../server/internal/assistant/web_shortcuts.json";
 
 // ── platform ─────────────────────────────────────────────
 
@@ -223,33 +224,10 @@ export type LabeledShortcutDef = ShortcutDef & { label: string };
  *   Mod+1–9 computers · Mod+Alt+←/→ previous / next tab on this machine. Persona's own: Mod+Alt+P opens Persona.
  * Not taken over: Moshi's Mod+Alt+1–3 (choose the right panel's tab), which Persona has no single place for.
  */
-export const SHORTCUTS: readonly ShortcutDef[] = [
-  { id: "jump", chord: "Mod+K", scope: "global", overlay: true, icon: "search" },
-  { id: "commands", chord: "Mod+Shift+P", scope: "global", overlay: true, icon: "run" },
-  { id: "help", chord: "Mod+/", scope: "global", overlay: true, icon: "keyboard" },
-  { id: "settings", chord: "Mod+,", scope: "global", icon: "gear" },
-  // the sidebar's first row, Persona's main conversation (#5581); not in Moshi's keymap. Mod+Alt+P: P for Persona, free in
-  // Chrome / Safari / Firefox and not a terminal's control key (Mod+Shift+P is the palette, Mod+P the browser's print)
-  { id: "persona", chord: "Mod+Alt+P", scope: "global", icon: "chat" },
-  { id: "machine", chord: `Mod+${DIGITS}`, scope: "global", icon: "machine" },
-  { id: "left-sidebar", chord: "Mod+Alt+B", scope: "global", icon: "sidebar" },
-  { id: "maximize", chord: "Mod+Shift+Enter", scope: "global", icon: "layers" },
-  { id: "terminal-chat", chord: "Mod+J", scope: "session", icon: "terminal" },
-  { id: "terminal-mode", chord: "Mod+Alt+F", scope: "session", icon: "sidebar" },
-  { id: "right-panel", chord: "Mod+B", scope: "session", icon: "sidebar" },
-  { id: "focus-input", chord: "Mod+I", scope: "session", icon: "keyboard" },
-  // Persona's own: the first waiting card answers from the keyboard while it has focus (lib/card-keys.ts). Mod+Alt+Enter
-  // is free — Mod+Enter is the dialogs' (reserved above), Mod+Shift+Enter maximizes, and ⌘⌥⏎ / Ctrl+Alt+Enter is no
-  // browser or system key
-  { id: "focus-card", chord: "Mod+Alt+Enter", scope: "session", icon: "enter" },
-  { id: "prev-tab", chord: "Mod+Alt+Left", scope: "session", icon: "arrowLeft" },
-  { id: "next-tab", chord: "Mod+Alt+Right", scope: "session", icon: "arrowRight" },
-  { id: "sidebar-grouping", chord: "Mod+E", scope: "sidebar", icon: "filter" },
-  { id: "prev-row", chord: "Mod+Alt+Up", scope: "sidebar", repeat: true, icon: "up" },
-  { id: "next-row", chord: "Mod+Alt+Down", scope: "sidebar", repeat: true, icon: "arrowDown" },
-  { id: "collapse-tree", chord: "Mod+Alt+Shift+Up", scope: "sidebar", icon: "chevron" },
-  { id: "expand-tree", chord: "Mod+Alt+Shift+Down", scope: "sidebar", icon: "chevron" },
-];
+export const SHORTCUTS: readonly ShortcutDef[] = shortcutCatalog.map((def) => ({
+  ...def,
+  chord: currentPlatform() === "mac" && "macChord" in def ? def.macChord! : def.chord,
+})) as ShortcutDef[];
 
 export const shortcutDef = (id: string) => SHORTCUTS.find((s) => s.id === id);
 
@@ -267,9 +245,7 @@ export interface LocalShortcut {
 /** A terminal-fixed shortcut with its localized name and note, for the lazy help and settings UI. */
 export type LabeledLocalShortcut = LocalShortcut & { label: string; note?: string };
 
-export const LOCAL_SHORTCUTS: readonly LocalShortcut[] = [
-  { id: "terminal-find", chord: { mac: "Mod+F", other: "Mod+Shift+F" } },
-];
+export const LOCAL_SHORTCUTS: readonly LocalShortcut[] = [];
 
 // ── the user's bindings ──────────────────────────────────
 
@@ -313,7 +289,7 @@ export function conflictOf(id: string, chord: string, bindings: Bindings): Short
 /** On a conflict, `with` is the command that has the chord and `chord` the chord pressed (the settings offer "Replace"). */
 export type Check = { ok: true; chord: string } | { ok: false; reason: "mod" | "key" | "reserved" | "conflict" | "digits"; message: string; with?: string; chord?: string };
 
-/** What localStorage held, kept to what still makes sense: known commands, valid chords that are not reserved, or "". */
+/** Account overrides, kept to what still makes sense: known commands, valid chords that are not reserved, or "". */
 export function sanitizeOverrides(raw: unknown, platform: Platform = currentPlatform()): Overrides {
   const out: Overrides = {};
   if (!raw || typeof raw !== "object") return out;
@@ -360,34 +336,23 @@ export function sanitizePrefs(raw: unknown, platform: Platform = currentPlatform
   return { overrides: sanitizeOverrides(r.overrides, platform), disabled: [...new Set(disabled)], off: r.off === true };
 }
 
-function load(): ShortcutPrefs {
-  try {
-    return sanitizePrefs(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null"));
-  } catch {
-    return { ...EMPTY_PREFS };
-  }
-}
-
 const isEmpty = (p: ShortcutPrefs) => !Object.keys(p.overrides).length && !p.disabled.length && !p.off;
 
-let prefs: ShortcutPrefs = load();
+let prefs: ShortcutPrefs = { ...EMPTY_PREFS };
 let configured: Bindings = bindingsOf(prefs.overrides);
 let snapshot: Bindings = activeBindings(prefs);
 const subscribers = new Set<() => void>();
 
-function commit(next: ShortcutPrefs, save = true) {
+function commit(next: ShortcutPrefs) {
   prefs = next;
   configured = bindingsOf(next.overrides);
   snapshot = activeBindings(next);
-  if (save) {
-    try {
-      if (isEmpty(next)) localStorage.removeItem(STORAGE_KEY);
-      else localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // storage full or blocked: the bindings last until the page is closed
-    }
-  }
   subscribers.forEach((f) => f());
+}
+
+/** Replace the account snapshot after a read, save or push; never persist it in browser storage. */
+export function applyShortcutOverrides(overrides: Overrides) {
+  commit({ overrides: sanitizeOverrides(overrides), disabled: [], off: false });
 }
 
 /** The chords that fire now (cleared and turned-off commands have ""). */
@@ -452,13 +417,6 @@ export function resetAllBindings() {
 function subscribe(f: () => void) {
   subscribers.add(f);
   return () => void subscribers.delete(f);
-}
-
-// another tab rebinding
-if (typeof addEventListener !== "undefined") {
-  addEventListener("storage", (e) => {
-    if (e.key === STORAGE_KEY || e.key === null) commit(load(), false);
-  });
 }
 
 /** The chords that fire, live. */
@@ -583,10 +541,10 @@ export interface DispatchEnv {
 /** Runs the command a keydown is for. true: it did, and the event is consumed (no browser action, no one else sees it). */
 export function dispatchKey(e: Dispatchable, env: DispatchEnv = {}): boolean {
   if (recording > 0 || e.defaultPrevented) return false;
-  // herdr's own key in its full surface (Ctrl+B, its prefix, where Mod is Ctrl) is not a shortcut there (lib/terminal-conflicts.ts)
-  if (herdrOwnsKey(e) && inFullSurface(e.target)) return false;
   const hit = matchShortcut(e, env.bindings, env.platform);
   if (!hit) return false;
+  // Layout toggles win over editor and terminal bindings; other commands respect the full terminal.
+  if (!isSidebarShortcut(hit.def.id) && herdrOwnsKey(e) && inFullSurface(e.target)) return false;
   if (env.overlay && !hit.def.overlay) return false;
   const run = handlers.get(hit.def.id);
   if (!run) return false;
@@ -600,4 +558,12 @@ export function dispatchKey(e: Dispatchable, env: DispatchEnv = {}): boolean {
   e.preventDefault();
   e.stopPropagation();
   return true;
+}
+
+/** The capture listener handles only layout toggles, before input and editor keymaps. */
+export const isSidebarShortcut = (id: string) => id === "left-sidebar" || id === "right-panel";
+
+export function dispatchSidebarKey(e: Dispatchable, env: DispatchEnv = {}): boolean {
+  const hit = matchShortcut(e, env.bindings, env.platform);
+  return Boolean(hit && isSidebarShortcut(hit.def.id) && dispatchKey(e, env));
 }
