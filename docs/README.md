@@ -77,3 +77,4 @@ Issue and PR numbers in lines written up to 2026-11-07 (check `git blame`) refer
 
 - [Self-deployment principles](self-deploy/SELF-DEPLOY.md)
 - [Selected upstream fixes](self-deploy/absorb-checklist.md)
+- [Account shortcut settings and API](self-deploy/shortcuts.md)
