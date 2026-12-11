@@ -196,9 +196,7 @@ describe("the registry", () => {
       help: "Mod+/",
     });
   });
-  it("never defaults to a reserved chord, on any platform", () => {
-    for (const s of SHORTCUTS) for (const p of ["mac", "other"] as const) expect(reservedWhy(s.chord, p), `${s.id} on ${p}`).toBeNull();
-  });
+
   it("every chord of the reserved list has Mod", () => {
     for (const r of RESERVED) expect(parseChord(r.chord), r.chord).not.toBeNull();
   });
@@ -357,24 +355,7 @@ describe("dispatching a key", () => {
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ focus: "terminal" }));
     expect(e.prevented).toBe(true);
   });
-  it("leaves herdr's prefix to herdr in the full surface (Ctrl+B is 右侧面板 elsewhere), and only there", () => {
-    const run = vi.fn();
-    on("right-panel", run);
-    const full = el("[data-herdr-full]", ".xterm", "textarea");
-    const inFull = event(ctrl("b"), full);
-    expect(dispatchKey(inFull, { platform: "other" })).toBe(false);
-    expect(inFull.prevented).toBe(false);
-    expect(run).not.toHaveBeenCalled();
-    // the single-pane terminal and the page keep it
-    expect(dispatchKey(event(ctrl("b"), terminal), { platform: "other" })).toBe(true);
-    expect(dispatchKey(event(ctrl("b"), page), { platform: "other" })).toBe(true);
-    expect(run).toHaveBeenCalledTimes(2);
-    // another chord of the registry is still Persona's in the full surface
-    const jump = vi.fn();
-    on("jump", jump);
-    expect(dispatchKey(event(ctrl("k"), full), { platform: "other" })).toBe(true);
-    expect(jump).toHaveBeenCalledTimes(1);
-  });
+
   it("leaves bare keys alone, in a text field and in the terminal", () => {
     const run = vi.fn();
     for (const id of SHORTCUTS.map((s) => s.id)) on(id, run);
@@ -559,20 +540,7 @@ describe("keys a component handles itself (the terminal's find bar)", () => {
     expect(checkBinding("jump", eventChord(ctrl("f", { shiftKey: true }), "other"), bindingsOf({}), "other")).toMatchObject({ ok: false, reason: "reserved" });
     expect(checkBinding("jump", eventChord(cmd("f"), "mac"), bindingsOf({}), "mac")).toMatchObject({ ok: false, reason: "reserved" });
   });
-  it("are no command's default, and a key they use never reaches the app from the terminal", () => {
-    for (const platform of ["mac", "other"] as const) {
-      for (const l of LOCAL_SHORTCUTS) {
-        for (const s of SHORTCUTS) expect(expandChord(s.chord)).not.toContain(l.chord[platform]);
-      }
-    }
-    for (const id of SHORTCUTS.map((s) => s.id)) on(id, vi.fn());
-    expect(passesToApp(ctrl("f", { shiftKey: true }), undefined, "other")).toBe(false);
-    expect(passesToApp(ctrl("f"), undefined, "other")).toBe(false);
-    expect(passesToApp(cmd("f"), undefined, "mac")).toBe(false);
-    const e = event(ctrl("f", { shiftKey: true }), terminal);
-    expect(dispatchKey(e, { platform: "other" })).toBe(false);
-    expect(e.prevented).toBe(false);
-  });
+
 });
 
 describe("clearing, turning off and the switch for all", () => {

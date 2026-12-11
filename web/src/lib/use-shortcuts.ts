@@ -15,8 +15,9 @@ import { canShowTerminal, readView, rememberView, resolveView } from "./session-
 import { cycleGrouping, groupingLabel, setAllFolded, stepSidebarRow } from "./sidebar-api";
 import { focusWaitingCard } from "./card-keys";
 import { COMPOSER_INPUT } from "./dock-focus";
-import { dispatchKey, registerShortcut } from "./shortcuts";
+import { dispatchKey, dispatchSidebarKey, registerShortcut } from "./shortcuts";
 import { getSession, getState } from "./store";
+import { startShortcutSettings } from "./shortcut-settings";
 
 export interface ShortcutContext {
   route: Route;
@@ -88,6 +89,7 @@ export function useShortcuts(ctx: ShortcutContext) {
   at.current = ctx;
 
   useEffect(() => {
+    const stopSettings = startShortcutSettings();
     const off = [
       registerShortcut("jump", () => paletteKey("jump")),
       registerShortcut("commands", () => paletteKey("command")),
@@ -155,8 +157,12 @@ export function useShortcuts(ctx: ShortcutContext) {
       navigate(withWorkView(to, inWorkView(at.current.route)));
     }
     const key = (e: KeyboardEvent) => void dispatchKey(e, { overlay: overlayOpen() });
+    const sidebarKey = (e: KeyboardEvent) => void dispatchSidebarKey(e, { overlay: overlayOpen() });
+    addEventListener("keydown", sidebarKey, true);
     addEventListener("keydown", key);
     return () => {
+      stopSettings();
+      removeEventListener("keydown", sidebarKey, true);
       removeEventListener("keydown", key);
       off.forEach((f) => f());
     };

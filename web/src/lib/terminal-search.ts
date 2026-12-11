@@ -1,3 +1,4 @@
+import { chordOfEvent, getShortcutPrefs, type Bindings } from "./shortcuts";
 // Searching the web terminal's text (docs/integrations/terminal.md "What search covers"). What can be searched depends on who holds the text:
 // xterm holds only the screen (scrollback 0: herdr redraws the grid in place), and while watching, the page holds the
 // pages of herdr's history it loaded above it — and the whole screen too once "Wrap long lines" draws it. So there are two lists of
@@ -116,9 +117,15 @@ export function queryFromSelection(selection: string): string | null {
 export function isFindShortcut(
   e: { type: string; key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean },
   where: { mac: boolean; driving: boolean },
+  bindings?: Bindings,
 ): boolean {
-  if (e.type !== "keydown" || e.altKey || e.key.toLowerCase() !== "f") return false;
-  if (where.mac) return e.metaKey && !e.ctrlKey && !e.shiftKey;
-  if (e.metaKey || !e.ctrlKey) return false;
-  return e.shiftKey || !where.driving;
+  if (e.type !== "keydown") return false;
+  const platform = where.mac ? "mac" : "other";
+  const fallback = where.mac ? "Mod+F" : "Mod+Shift+F";
+  const prefs = getShortcutPrefs();
+  const bound = bindings?.["terminal-find"] ?? (prefs.off || prefs.disabled.includes("terminal-find") ? "" : prefs.overrides["terminal-find"] ?? fallback);
+  const chord = chordOfEvent(e, platform);
+  if (chord && bound === chord) return true;
+  // Preserve the upstream read-only terminal's Ctrl+F alias only at its default binding.
+  return !where.mac && !where.driving && bound === fallback && chord === "Mod+F";
 }

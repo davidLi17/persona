@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import { SHORTCUTS as STRUCTURAL_SHORTCUTS, type LabeledShortcutDef, type ShortcutScope } from "./shortcuts";
 
 export function commandLabel(id: string): string {
+  if (id === "terminal-find") return t("lib-shortcuts.local_terminal_find");
   return id === "terminal-mode" ? t("terminal-full.cmd_terminal_mode") : t(`lib-shortcuts.cmd_${id.replaceAll("-", "_")}`);
 }
 
