@@ -6,7 +6,7 @@
   "recording_label": "{name}: press the new shortcut, Esc to cancel",
   "chord_label": "{name}: {chord}, click to change",
   "recording": "Press new shortcut…",
-  "terminal_title": "In the terminal (fixed)",
+  "terminal_title": "In the terminal",
   "terminal_footer": "The terminal handles these keys itself. They can't be changed, and no other shortcut takes them.",
   "title": "Shortcuts",
   "enable_all": "Enable shortcuts",
@@ -20,5 +20,14 @@
   "replace": "Replace",
   "taken": "{chord} is used by \"{label}\". Replacing clears its shortcut",
   "default_taken": "The default {chord} is used by \"{label}\". Replacing clears its shortcut",
-  "help_command": "\"Keyboard shortcuts\""
+  "help_command": "\"Keyboard shortcuts\"",
+  "read_only": "This device can only view shortcuts.",
+  "instructions": "Click a shortcut, then press the new keys to save. Esc cancels. Occupied shortcuts are swapped automatically.",
+  "swapped": "{name} changed to {chord}",
+  "saving": "Saving…",
+  "account_hint": "Shortcuts are saved to your account and shared with your other browsers and desktop app.",
+  "retry": "Retry",
+  "modified": "Modified",
+  "saved": "Saved to your account",
+  "default_chord": "Default: {chord}"
 }
