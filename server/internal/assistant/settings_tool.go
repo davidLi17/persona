@@ -300,6 +300,7 @@ var moduleSettingKeys = map[string]bool{"assistant.briefing_waits": true, weekly
 func (s *Service) allOwnSettings() []ownSetting {
 	getSet := []string{"get", "set"}
 	settings := []ownSetting{
+		s.webShortcutSetting(),
 		{Setting: Setting{Key: outboundPrivacyKey, Title: "Outbound privacy screening", Actions: getSet,
 			About: "how Persona checks content before using an existing external send authorization",
 			Value: `"rules_only", "model_only" or "rules_and_model" (default)`},
@@ -1054,7 +1055,7 @@ func (s *Service) listSettings(ctx context.Context, own []ownSetting) (string, e
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Key < all[j].Key })
 	var b strings.Builder
-	b.WriteString("Settings you can read and (with the user's approval on the phone) change:\n")
+	b.WriteString("Settings you can read and change (approval requirements are listed per setting):\n")
 	for _, st := range all {
 		fmt.Fprintf(&b, "- %s (%s): %s. Actions: %s.", st.Key, st.Title, st.About, strings.Join(st.Actions, ", "))
 		if st.Value != "" {
@@ -1124,6 +1125,9 @@ func (s *Service) ownSettingActionExact(ctx context.Context, call ToolCall, o ow
 	}
 	if change.apply == nil {
 		return change.summary, nil // nothing to change
+	}
+	if o.Key == webShortcutsKey {
+		return change.apply(ctx)
 	}
 	toolName := o.toolName
 	if toolName == "" {

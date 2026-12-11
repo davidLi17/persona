@@ -95,7 +95,8 @@ var readOnlyAllowedRoutes = map[string]bool{
 	"GET /api/v1/sessions/{mid}/{sid}/items/{iid}/visualization": true,
 
 	// B. Core views — agents
-	"GET /api/v1/agents": true,
+	"GET /api/v1/agents":                                      true,
+	"GET /api/v1/web/shortcuts":                               true,
 	"GET /api/v1/agents/accounts/{source}/{accountId}/avatar": true,
 	"GET /api/v1/agents/display-settings":                     true,
 	"GET /api/v1/agents/sessions":                             true,
