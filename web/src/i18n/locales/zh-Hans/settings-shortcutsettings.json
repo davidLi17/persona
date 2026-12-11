@@ -6,7 +6,7 @@
   "recording_label": "{name}：请按下新快捷键，按 Esc 取消",
   "chord_label": "{name}：{chord}，点击修改",
   "recording": "请按下新快捷键…",
-  "terminal_title": "终端内（固定）",
+  "terminal_title": "终端内",
   "terminal_footer": "这些快捷键由终端自行处理，无法修改，也不会被其他快捷键占用。",
   "title": "快捷键",
   "enable_all": "启用快捷键",
@@ -20,5 +20,14 @@
   "replace": "替换",
   "taken": "{chord} 已被「{label}」占用，替换将清空其原有快捷键。",
   "default_taken": "默认快捷键 {chord} 已被「{label}」占用，替换将清空其原有快捷键。",
-  "help_command": "「快捷键帮助」"
+  "help_command": "「快捷键帮助」",
+  "read_only": "当前设备只能查看快捷键。",
+  "instructions": "点击快捷键后按下新的组合键即可保存，按 Esc 取消。新组合键已被占用时，两项会自动互换。",
+  "swapped": "{name} 已改为 {chord}",
+  "saving": "正在保存…",
+  "account_hint": "快捷键随账号保存，在其他浏览器和桌面端也会使用。",
+  "retry": "重试",
+  "modified": "已修改",
+  "saved": "已保存到账号",
+  "default_chord": "默认：{chord}"
 }

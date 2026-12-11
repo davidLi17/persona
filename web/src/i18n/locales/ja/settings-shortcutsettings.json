@@ -6,7 +6,7 @@
   "recording_label": "{name}：新しいショートカットを押してください。Escでキャンセル",
   "chord_label": "{name}：{chord}、クリックして変更",
   "recording": "新しいキーを入力…",
-  "terminal_title": "ターミナル内（固定）",
+  "terminal_title": "ターミナル内",
   "terminal_footer": "これらのキーはターミナル自身が処理します。変更できず、ほかのショートカットに使われることもありません。",
   "title": "ショートカット",
   "enable_all": "ショートカットを有効にする",
@@ -20,5 +20,14 @@
   "replace": "置き換え",
   "taken": "{chord}は「{label}」が使用中です。置き換えるとそのショートカットは消去されます",
   "default_taken": "デフォルトの{chord}は「{label}」が使用中です。置き換えるとそのショートカットは消去されます",
-  "help_command": "「キーボードショートカット」"
+  "help_command": "「キーボードショートカット」",
+  "read_only": "このデバイスではショートカットの表示のみ可能です。",
+  "instructions": "ショートカットをクリックして新しいキーを押すと保存されます。Esc でキャンセルします。使用中のキーは自動的に入れ替わります。",
+  "swapped": "{name} を {chord} に変更しました",
+  "saving": "保存中…",
+  "account_hint": "ショートカットはアカウントに保存され、他のブラウザーやデスクトップアプリでも使われます。",
+  "retry": "再試行",
+  "modified": "変更済み",
+  "saved": "アカウントに保存しました",
+  "default_chord": "既定：{chord}"
 }
