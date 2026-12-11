@@ -62,3 +62,9 @@ An AI can therefore explain the returned swaps accurately. Setting the left side
 ## Local build
 
 Use `Build-PersonaLocal.ps1 -RebuildWeb` for frontend changes. It builds the web client and embeds the new assets and build timestamp in `personad`; the server's existing asset timestamp selection then serves this newer embedded copy. The default build path still reuses the running web client. Deployment continues to use only `E:\tools\persona-local\Deploy-Persona.ps1`, including its existing preflight, lock and recovery checks.
+
+## Verification
+
+From `server/`, run `go test ./internal/assistant -run '^TestWebShortcuts' -count=1 -timeout 90s` and `go test ./internal/hub -run '^TestWebShortcutsRoutesAreRelayed$' -count=1 -timeout 60s`. Only the shortcut cases run. They cover unchanged defaults, swapping default and custom bindings, restoration, disabling, account persistence across client reads, immediate AI writes without a card, shared UI/tool storage, live change events, validation, read-only access and Hub forwarding.
+
+The deployment build and the final browser/Windows-shell behavior are separate integration checks after the runtime and settings-page branches are merged. A server test pass does not establish those results.
