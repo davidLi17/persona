@@ -116,6 +116,7 @@ fun AssistantSidebarContent(
     onOverview: (() -> Unit)? = null,
     overviewCount: Int = 0,
     overviewDot: Boolean = false,
+    pendingRequests: List<persona.core.contracts.Interaction> = emptyList(),
 ) {
     val choice by AssistantManagerChoice.current.collectAsStateWithLifecycle()
     val received = snapshot.takeIf { it.managerId == choice.shown }
@@ -206,10 +207,11 @@ fun AssistantSidebarContent(
     val orderedSnapshot = if (conversationArrangeUi.arranging || conversationArrangeUi.pending > 0) {
         received.copy(conversationOrder = conversationArrangeUi.order)
     } else received
-    val groups = remember(orderedSnapshot, query, ended, archived, words, history.titles, history.tagEdits, history.activeTag) {
+    val conversationTreeEnabled = sidebarConversationTreeEnabled()
+    val groups = remember(conversationTreeEnabled, orderedSnapshot, query, ended, archived, words, history.titles, history.tagEdits, history.activeTag) {
         conversationGroups(orderedSnapshot.copy(conversations = history.tagged(orderedSnapshot.conversations.filter { it.key !in archived }.map {
             if (it.key in ended) it.copy(status = "offline", state = "offline") else it
-        })), query, words, activeTag = history.activeTag)
+        })), query, words, activeTag = history.activeTag, conversationTreeEnabled = conversationTreeEnabled)
     }
     val latestArrangeActivityIds = rememberUpdatedState(groups.others.map { it.sessionId })
     val beginArrange: (() -> Unit)? = conversationArranger?.let { controller ->
@@ -317,7 +319,7 @@ fun AssistantSidebarContent(
                 onTodos = onTodos, todoCount = todoCount, showTodos = showTodos,
                 settingsCount = settingsCount, settingsDot = settingsDot, settingsBadge = settingsBadge,
                 pages = pages, onPage = onPage, onOpenTodo = onOpenTodo, onOpenAgent = onOpenAgent, switcher = switcher,
-                found = foundChats, searchPartial = searchPartial,
+                found = foundChats, searchPartial = searchPartial, pendingRequests = pendingRequests,
                 fullWindowSearch = fullWindowSearch,
                 onFullSearch = { if (fullWindowSearch) openSearch(merged?.agentsInFront == true) },
                 shadedPlace = shadedPlace,

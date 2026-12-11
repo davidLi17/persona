@@ -184,6 +184,17 @@ class AppStyleStore(context: Context) {
         SidebarIconMode.Default
     }
 
+    /** Settings › Appearance: show conversation task trees on this device, on by default. */
+    private val currentSidebarConversationTree = MutableStateFlow(preferences.getBoolean(KEY_SIDEBAR_CONVERSATION_TREE, true))
+    val sidebarConversationTreeEnabled: StateFlow<Boolean> = currentSidebarConversationTree.asStateFlow()
+
+    fun setSidebarConversationTreeEnabled(enabled: Boolean) {
+        preferences.edit().apply {
+            putBoolean(KEY_SIDEBAR_CONVERSATION_TREE, enabled)
+        }.apply()
+        currentSidebarConversationTree.value = enabled
+    }
+
     private val currentTheme = MutableStateFlow(preferences.getString(KEY_THEME, null))
     val themeKey: StateFlow<String?> = currentTheme.asStateFlow()
     fun setTheme(key: String?) {
@@ -308,6 +319,7 @@ class AppStyleStore(context: Context) {
         const val KEY_AGENT_ICON_BACKDROP = "agent_icon_backdrop"
         const val KEY_AGENT_ENGINE_BADGE = "agent_engine_badge"
         const val KEY_SIDEBAR_ICON_MODE = "sidebar_icons"
+        const val KEY_SIDEBAR_CONVERSATION_TREE = "sidebar_conversation_tree"
     }
 }
 
