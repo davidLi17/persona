@@ -45,7 +45,8 @@ func TestModelRunCodexWindowsScript(t *testing.T) {
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Cwd != dir || got.Input != "prompt bytes 中文" || !strings.Contains(got.Source, `"role":"background"`) {
+	// PowerShell can expand the temporary directory's short Windows name.
+	if !sameDir(got.Cwd, dir) || got.Input != "prompt bytes 中文" || !strings.Contains(got.Source, `"role":"background"`) {
 		t.Fatal(string(raw))
 	}
 	for i, arg := range got.Args {
