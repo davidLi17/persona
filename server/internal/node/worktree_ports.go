@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
@@ -117,14 +119,16 @@ func worktreePortFor(list []listedWorktree, top string) (int, bool) {
 	keys := make([]string, 0, len(list)-1)
 	own := ""
 	for i, w := range list {
+		// Git for Windows may list the same checkout with different case and separators.
+		listed := realPath(filepath.Clean(filepath.FromSlash(w.path)))
 		if i == 0 || w.bare {
-			if realPath(filepath.Clean(filepath.FromSlash(w.path))) == top {
+			if proto.NodeSame(listed, top) {
 				return 0, false // the main checkout keeps the defaults
 			}
 			continue
 		}
 		keys = append(keys, w.key)
-		if realPath(filepath.Clean(filepath.FromSlash(w.path))) == top {
+		if proto.NodeSame(listed, top) {
 			own = w.key
 		}
 	}

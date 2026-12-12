@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/host"
 )
 
 // portRepo is a repository with one commit on main, and git configured only for the test.
@@ -264,8 +267,10 @@ func TestWorktreeStatusReportsPorts(t *testing.T) {
 
 // A start in a linked worktree opens its tab with the ports in the shell's environment (herdr's workspace.create env).
 func TestStartTabInWorktreeCarriesPorts(t *testing.T) {
-	useSignedInClaudeProbe(t)
-	withPaneShell(t, "/bin/zsh")
+	if runtime.GOOS != "windows" {
+		useSignedInClaudeProbe(t)
+		withPaneShell(t, "/bin/zsh")
+	}
 	n, f, home := herdrNode(t)
 	withStartWaits(n, 200*time.Millisecond, 200*time.Millisecond) // the fake shell never runs claude
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
@@ -287,7 +292,23 @@ func TestStartTabInWorktreeCarriesPorts(t *testing.T) {
 	f.reply("workspace.list", map[string]any{"workspaces": []any{}})
 	f.reply("workspace.create", map[string]any{"workspace": map[string]any{"workspace_id": "w7"},
 		"tab": map[string]any{"tab_id": "w7:t1"}, "root_pane": map[string]any{"pane_id": "w7:p1"}})
-	_, _ = request(t, n, "session.start", map[string]any{"cwd": wt, "launcher": "claude"})
+	if runtime.GOOS == "windows" {
+		// Exercise the native terminal guard without the Unix Claude sign-in fixture.
+		ps, err := windowsLoginShell()
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := filepath.Join(home, "herdr.toml")
+		if err := os.WriteFile(config, []byte("[terminal]\ndefault_shell = "+strconv.Quote(ps)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HERDR_CONFIG_PATH", config)
+		if _, err := n.newTab(t.Context(), n.hosts.Get(host.Herdr).(host.Launcher), wt, "", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		_, _ = request(t, n, "session.start", map[string]any{"cwd": wt, "launcher": "claude"})
+	}
 	spaces := callsOf(f, "workspace.create")
 	if len(spaces) == 0 {
 		t.Fatalf("workspace.create %v", f.trace("workspace.create"))
