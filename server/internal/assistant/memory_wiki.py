@@ -21,7 +21,7 @@ def revision(section):
 
 
 def catalog():
-    # Never forward the rest of the vault, old bodies, paths or chat metadata.
+    # Hash exactly the range that the engine's replace_section would replace.
     rows = {}
     for scope, rel in FILES.items():
         path = engine.output_path(repo, rel)
@@ -40,8 +40,40 @@ def catalog():
             if not title or len(title) > 100 or engine.check_secrets(title + " " + anchor, rel):
                 raise ValueError("unsafe heading")
             rows[anchor] = dict(anchor=anchor, title=title, scope=scope,
+                                body="\n".join(lines[number:end]).strip(),
                                 revision=revision("\n".join(lines[number-1:end])))
     return rows
+
+
+def in_scope(row, project):
+    if row["scope"] == "personal":
+        return not project
+    if not project:
+        return False
+    if row["anchor"].startswith("memory.persona.") or row["body"].startswith("仅用于项目「"):
+        return row["body"].startswith("仅用于项目「%s」。" % project)
+    return row["title"] == project or row["title"].startswith(project + " · ")
+
+
+def readable(row):
+    # A clipped or structured record cannot be faithfully replaced by one line.
+    body = row["body"]
+    return (body and len(body.encode()) <= 768 and body.isprintable()
+            and not re.search(r"[<>]|[A-Za-z]:[\\/]|https?://|@", body)
+            and not engine.check_secrets(body, "memory"))
+
+
+def candidates(project):
+    for row in catalog().values():
+        if not in_scope(row, project):
+            continue
+        if readable(row):
+            # Old title-only judgments must not permit a whole-section write.
+            row["revision"] = "full-" + row["revision"]
+        else:
+            del row["body"]
+            row["revision"] = "withheld"
+        yield row
 
 
 def payload(req):
@@ -93,15 +125,13 @@ def save(req):
     if req["previous"] and req["previous"] != anchor:
         return conflict
     if old:
-        if old["scope"] != scope:
+        if old["scope"] != scope or not in_scope(old, req["project"]):
             return conflict
         if anchor.startswith("memory.persona.") and anchor != generated:
             return conflict
-        if scope == "project" and anchor != generated and req["project"] not in old["title"]:
-            return conflict
         # Identical content is also how a retry resumes after commit but before render.
         if old["revision"] != wanted:
-            if new or req["revision"] != old["revision"]:
+            if new or not readable(old) or req["revision"] != "full-" + old["revision"]:
                 return conflict
             if req["expected"] and req["expected"] != old["revision"]:
                 return conflict
@@ -121,8 +151,8 @@ def save(req):
 
 
 def main(req):
-    if req is None:
-        return list(catalog().values())
+    if "catalog" in req:
+        return list(candidates(req["catalog"]))
     # Compare the model's snapshot and upsert under the same engine lock.
     # The child process owns this lock for its entire write, including render.
     os.environ.pop("AGENT_WIKI_LOCK_HELD", None)

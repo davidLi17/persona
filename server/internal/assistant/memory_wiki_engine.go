@@ -76,10 +76,27 @@ func (w localWiki) run(ctx context.Context, input any) []byte {
 	return out
 }
 
-func (w localWiki) catalog() string {
+func (w localWiki) catalog(project string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	return strings.TrimSpace(string(w.run(ctx, nil)))
+	var rows []map[string]string
+	if json.Unmarshal(w.run(ctx, map[string]string{"catalog": project}), &rows) != nil {
+		return ""
+	}
+	// Keep headings available for matching even when a body must be withheld.
+	// Leave room within the semantic input's 16 KiB budget for the index.
+	remaining := 8192
+	for _, row := range rows {
+		body := row["body"]
+		if len(body) > remaining || lessonHasSecret(body) || hasOutboundPrivacySignal(body) {
+			delete(row, "body")
+			row["revision"] = "withheld"
+			continue
+		}
+		remaining -= len(body)
+	}
+	raw, _ := json.Marshal(rows)
+	return string(raw)
 }
 
 func (w localWiki) write(ctx context.Context, d OwnerDecision, previous wikiReceipt) wikiReceipt {

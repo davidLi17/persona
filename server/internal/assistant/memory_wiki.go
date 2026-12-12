@@ -29,7 +29,7 @@ type wikiBook struct {
 }
 
 func init() {
-	ownerWikiCatalog = func() string { return installedWiki().catalog() }
+	ownerWikiCatalog = func(project string) string { return installedWiki().catalog(project) }
 	syncOwnerWiki = func(ctx context.Context, s *Service, d OwnerDecision) {
 		if wikiAllowed(d) {
 			s.writeOwnerWiki(ctx, d)
@@ -104,7 +104,7 @@ func wikiStatus(ctx context.Context, s *Service, d OwnerDecision) string {
 	case "synced":
 		return "Wiki 已同步四端 · " + r.Commit
 	case "conflict":
-		return "Wiki 条目已变化或不匹配，已保留原文"
+		return "Wiki 旧内容不完整或版本不匹配，已保留原文"
 	case "edited":
 		return "Wiki 或客户端有本地改动，处理后自动重试"
 	case "blocked":

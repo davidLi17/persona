@@ -76,12 +76,21 @@ func TestOwnerWikiLocalEngine(t *testing.T) {
 		wikiPut(t, filepath.Join(w.home, target, "SKILL.md"), "edited")
 	}
 	file := filepath.Join(w.repo, "topics/memory/preferences.md")
-	wikiPut(t, file, "# Preferences\n\n### memory.preference.language · 回复语言\n默认用英文回答。\n")
+	const exception = "引用段落保留原文。"
+	const oldLanguage = "默认用英文回答。" + exception
+	longBody := strings.Repeat("保留原有设置。", 50) + "不得丢弃的末条条件。"
+	wikiPut(t, file, "# Preferences\n\n### memory.preference.language · 回复语言\n"+oldLanguage+"\n\n### memory.preference.format · 打印格式\n"+longBody+"\n")
+	wikiPut(t, filepath.Join(w.repo, "topics/memory/projects.md"), "# Projects\n\n### memory.project.sample · 示例 · 打包\n使用项目指定的包管理器。\n")
 	git("add", ".")
 	git("commit", "-qm", "seed")
 	ctx := t.Context()
 	s := newServiceOn(t, newFakeHub().withMachine(), &memStore{})
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.MainMachineID, v.Main = "server", "server", "main1" })
+	projectInput := string(ownerEvidence(OwnerDecision{Project: "示例"}, nil).Catalog)
+	unrelated := string(ownerEvidence(OwnerDecision{Project: "另一个项目"}, nil).Catalog)
+	if !strings.Contains(projectInput, "使用项目指定的包管理器") || strings.Contains(projectInput, oldLanguage) || unrelated != "[]" {
+		t.Fatal("Wiki text must be restricted to the current scope")
+	}
 	save := func(c ownerChange) OwnerDecision {
 		t.Helper()
 		list, err := s.CurrentOwnerDecisions(ctx)
@@ -116,19 +125,21 @@ func TestOwnerWikiLocalEngine(t *testing.T) {
 		}
 		t.Fatalf("want %s, status %q", want, ownerWikiStatus(ctx, s, d))
 	}
-	match := func(c *ownerChange) {
+	match := func(c *ownerChange) string {
 		t.Helper()
-		var catalog []struct{ Anchor, Revision, Title string }
-		if err := json.Unmarshal([]byte(ownerWikiCatalog()), &catalog); err != nil {
+		var catalog []struct{ Anchor, Revision, Title, Body string }
+		input := ownerEvidence(OwnerDecision{Quote: c.Evidence}, nil)
+		if err := json.Unmarshal(input.Catalog, &catalog); err != nil {
 			t.Fatal(err)
 		}
 		for _, r := range catalog {
 			if r.Title == c.WikiTitle {
 				c.WikiAnchor, c.WikiRevision = r.Anchor, r.Revision
-				return
+				return r.Body
 			}
 		}
 		t.Fatal("missing candidate")
+		return ""
 	}
 	score := 83
 	c := ownerChange{Source: "owner", Safe: true, Durable: true, Evidence: "以后导出表格默认用制表符分隔。", Kind: "decision", Scope: "personal", Topic: "table_separator", Relation: "new", Choice: "导出表格默认使用制表符。", Score: &score, ScoreReason: "减少导入错误", WikiEligible: true, WikiTitle: "表格分隔符", WikiAnchor: "new"}
@@ -153,8 +164,14 @@ func TestOwnerWikiLocalEngine(t *testing.T) {
 	}
 	// Adopt the model-selected native stable id, not a second Persona section.
 	c.Topic, c.Relation, c.ReplacesID = "language", "new", ""
-	c.WikiTitle, c.Evidence, c.Choice = "回复语言", "以后默认中文回复。", "默认用中文回答。"
-	match(&c)
+	c.WikiTitle, c.Evidence = "回复语言", "以后默认中文回复。"
+	prior := match(&c)
+	if prior != oldLanguage {
+		t.Fatal("model input lacks the exception from the original Wiki")
+	}
+	// Simulate the model editing the complete Wiki text from the shared input.
+	c.Choice = strings.Replace(prior, "英文", "中文", 1)
+	t.Log("ownerEvidence included original exception")
 	entry := filepath.Join(w.home, ".codex/AGENTS.md")
 	original := wikiRead(t, entry)
 	wikiPut(t, entry, "manual edit")
@@ -179,7 +196,7 @@ func TestOwnerWikiLocalEngine(t *testing.T) {
 	s.reviewImprovements(ctx)
 	panel(pending, "已同步四端")
 	body = wikiRead(t, file)
-	if strings.Count(body, "memory.preference.language") != 1 || strings.Contains(body, "英文") || !strings.Contains(body, "中文") {
+	if strings.Count(body, "memory.preference.language") != 1 || strings.Contains(body, "英文") || !strings.Contains(body, "中文") || !strings.Contains(body, exception) {
 		t.Fatal(body)
 	}
 	for _, target := range targets {
@@ -194,6 +211,16 @@ func TestOwnerWikiLocalEngine(t *testing.T) {
 		}
 	}
 	t.Log("four entries matched", sha, "three edited skills preserved")
+	partial := c
+	partial.Topic, partial.WikiTitle, partial.Evidence, partial.Choice = "print_format", "打印格式", "今后打印用横向。", "横向打印。"
+	if match(&partial) != "" || partial.WikiRevision != "withheld" {
+		t.Fatal("partial content was exposed as complete")
+	}
+	panel(save(partial), "已保留原文")
+	if wikiRead(t, file) != body || git("rev-parse", "--short", "HEAD") != sha {
+		t.Fatal("incomplete source replaced")
+	}
+	t.Log("withheld body preserved in full, including its final condition")
 	match(&c)
 	wikiPut(t, file, strings.Replace(body, "中文", "手工修改", 1))
 	git("commit", "-qam", "manual")
