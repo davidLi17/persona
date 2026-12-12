@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,9 +49,48 @@ enum class ModelPillWidth {
             composerDp >= SMALL -> Small
             else -> Compact
         }
+
+        /** Picks the widest pill that fits inside an expanded toolbar slot without crowding leading controls. */
+        fun forToolbar(composerDp: Float, availableWidth: Dp): ModelPillWidth? = when {
+            availableWidth < Tokens.MinTouch.android -> null
+            composerDp >= NARROW && availableWidth >= Tokens.Size.box150 -> of(composerDp)
+            availableWidth >= Tokens.Size.box150 -> Small
+            availableWidth >= Tokens.Size.box80 -> AgentComposer
+            else -> Compact
+        }
+
         private const val WIDE = 600f
         private const val NARROW = 520f
         private const val SMALL = 420f
+    }
+}
+
+/**
+ * Fits the model pill inside [ComposerFrame]'s remaining toolbar space.
+ * Glass phones retain the compact pill, and the compact Agent shell keeps its own width choices.
+ */
+@Composable
+fun ComposerModelPillSlot(
+    composerDp: Float,
+    compactShell: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable (ModelPillWidth) -> Unit,
+) {
+    when {
+        compactShell -> BoxWithConstraints(modifier, contentAlignment = Alignment.CenterEnd) {
+            when {
+                maxWidth >= Tokens.Size.box80 -> content(ModelPillWidth.AgentComposer)
+                maxWidth >= Tokens.MinTouch.android -> content(ModelPillWidth.Compact)
+                else -> Unit
+            }
+        }
+        else -> BoxWithConstraints(modifier, contentAlignment = Alignment.CenterEnd) {
+            ModelPillWidth.forToolbar(composerDp, maxWidth)?.let { width ->
+                val useCompact = PersonaTheme.style == AppStyle.Glass &&
+                    (ModelPillWidth.of(composerDp) == ModelPillWidth.Compact || width == ModelPillWidth.AgentComposer)
+                content(if (useCompact) ModelPillWidth.Compact else width)
+            }
+        }
     }
 }
 
