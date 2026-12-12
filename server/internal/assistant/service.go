@@ -333,6 +333,7 @@ type Service struct {
 	seq   uint64
 
 	startingAssistants assistantStarts // machine_privacy.go
+	memoryWiki         wikiBook        // memory_wiki.go
 
 	// running is Run's context: it ends when the service stops (runCtx).
 	running atomic.Pointer[context.Context]
