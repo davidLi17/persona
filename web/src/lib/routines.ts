@@ -48,6 +48,7 @@ export interface TaskExecution {
   agent?: string;
   model?: string;
   effort?: string;
+  speed?: string;
   runtime?: string;
   cwd?: string;
   permission_mode?: string;
@@ -89,6 +90,7 @@ export interface Task {
   run_execution?: TaskExecution;
   permission_mode?: string;
   effort?: string;
+  speed?: string;
   /** "Push when done" (hubs with the task_push feature): "" every run's answer, "asked" only what a run sends with notify_user.
    *  An "asked" task always runs in its own conversation (docs/assistant/assistant.md "Push after running"). */
   push?: Push;
@@ -366,14 +368,14 @@ export function effortLabel(id?: string): string {
 type TaskLauncherName = Named & { agent?: string; agent_type?: string };
 
 /** The same effective launcher/backend/model/effort line, with metadata from its execution computer. */
-export function taskExecutionSummary(ex: Pick<TaskExecution, "launcher" | "agent" | "model" | "effort">, names: readonly TaskLauncherName[] | undefined, fallback: string): string {
+export function taskExecutionSummary(ex: Pick<TaskExecution, "launcher" | "agent" | "model" | "effort" | "speed">, names: readonly TaskLauncherName[] | undefined, fallback: string): string {
   const title = launcherTitle(ex.launcher, names);
   const known = names?.find((l) => l.name === ex.launcher);
   const agent = ex.agent || known?.agent_type || known?.agent || (["claude", "codex"].includes(ex.launcher) ? ex.launcher : "");
   // the engine once: not after a launcher title that already names it ("Claude Code · RelayGate" runs claude)
   const shownTitle = (title || "").toLowerCase();
   const named = Boolean(agent) && [agent, agentName(agent)].some((w) => w && shownTitle.includes(w.toLowerCase()));
-  return [title || fallback, named ? "" : agent, ex.model || fallback, ex.effort || fallback].filter(Boolean).join(" · ");
+  return [title || fallback, named ? "" : agent, ex.model || fallback, ex.effort || fallback, ex.speed === "standard" && t("ui-modelpanel.speed_standard")].filter(Boolean).join(" · ");
 }
 
 /** The effective execution context, or a legacy task's explicit settings; `danger` for "Allow all".
@@ -406,7 +408,7 @@ export function taskExecutionNeedsOwnChat(d: Task, saved?: Task | null): boolean
   const legacy = saved && saved.session_id === d.session_id && !saved.model && !saved.cwd && !saved.execution_machine_id &&
     !taskStartsFresh(saved) &&
     (["launcher", "effort"] as const).every((key) => (d[key] ?? "").trim() === (saved[key] ?? "").trim());
-  return !!d.model?.trim() || !!d.execution_machine_id?.trim() || !!d.cwd ||
+  return !!d.speed || !!d.model?.trim() || !!d.execution_machine_id?.trim() || !!d.cwd ||
     (!legacy && !!(d.launcher?.trim() || d.effort?.trim()));
 }
 
@@ -445,7 +447,7 @@ export function sameTask(a: Task, b: Task): boolean {
   if (a.title.trim() !== b.title.trim() || a.prompt.trim() !== b.prompt.trim() || a.repeat !== b.repeat || a.enabled !== b.enabled) return false;
   if (Boolean(a.prompt_selections) !== Boolean(b.prompt_selections)) return false;
   if ((a.session_id ?? "") !== (b.session_id ?? "")) return false;
-  for (const key of ["launcher", "model", "effort", "cwd", "execution_machine_id"] as const) {
+  for (const key of ["launcher", "model", "effort", "speed", "cwd", "execution_machine_id"] as const) {
     if (key === "cwd" ? (a.cwd ?? "") !== (b.cwd ?? "") : (a[key] ?? "").trim() !== (b[key] ?? "").trim()) return false;
   }
   if ((a.permission_mode ?? "") !== (b.permission_mode ?? "")) return false;
@@ -487,7 +489,7 @@ function untilBody(d: Task, saved?: Task | null): string | null | undefined {
 /** The hub uses the same sparse settings and destination to preview references and to save the task. */
 export function taskInputSettings(d: Task, saved?: Task | null): Record<string, unknown> {
   const body: Record<string, unknown> = {};
-  for (const key of ["launcher", "model", "effort", "cwd", "execution_machine_id"] as const) {
+  for (const key of ["launcher", "model", "effort", "speed", "cwd", "execution_machine_id"] as const) {
     const value = key === "cwd" ? d.cwd ?? "" : (d[key] ?? "").trim();
     const previous = key === "cwd" ? saved?.cwd ?? "" : (saved?.[key] ?? "").trim();
     if (value !== previous) body[key] = value;

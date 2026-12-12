@@ -14,6 +14,7 @@ func TestCodexAssistantStartSpeedPrecedesFirstTurn(t *testing.T) {
 		name, tier, refuse string
 	}{
 		{name: "Fast and effort stay independent", tier: "priority"},
+		{name: "Standard overrides inherited Fast", tier: "default"},
 		{name: "untouched start has no speed override"},
 		{name: "a native refusal prevents the first turn", tier: "priority", refuse: "Fast unavailable"},
 	} {
@@ -23,8 +24,12 @@ func TestCodexAssistantStartSpeedPrecedesFirstTurn(t *testing.T) {
 			withFakeHub(t, n)
 			cwd := t.TempDir()
 			p, c, f := newFakeCodex(t, n, cwd)
+			initialTier := "default"
+			if tc.tier == "default" {
+				initialTier = "priority"
+			}
 			f.results["thread/start"] = map[string]any{
-				"thread": map[string]any{"id": testThread}, "model": "example", "serviceTier": "default",
+				"thread": map[string]any{"id": testThread}, "model": "example", "serviceTier": initialTier,
 			}
 			f.results["model/list"] = map[string]any{"data": []any{map[string]any{
 				"model": "example", "serviceTiers": []proto.ServiceTier{{ID: "priority", Name: "Fast"}},
@@ -83,7 +88,7 @@ func TestCodexAssistantStartSpeedPrecedesFirstTurn(t *testing.T) {
 				}
 				var params map[string]any
 				_ = json.Unmarshal(updates[0].Params, &params)
-				if len(params) != 2 || params["threadId"] != testThread || params["serviceTier"] != "priority" {
+				if len(params) != 2 || params["threadId"] != testThread || params["serviceTier"] != tc.tier {
 					t.Fatalf("speed changed other settings: %v", params)
 				}
 			}

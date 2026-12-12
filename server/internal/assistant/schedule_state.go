@@ -58,6 +58,9 @@ func ignoreTaskStateNote(raw map[string]json.RawMessage) {
 }
 
 func editTaskState(task *Task, input Task, raw map[string]json.RawMessage, now time.Time) error {
+	if _, present := raw["speed"]; present {
+		task.Speed = input.Speed
+	}
 	if _, present := raw["fresh_each_run"]; present {
 		task.FreshEachRun = input.FreshEachRun
 	}

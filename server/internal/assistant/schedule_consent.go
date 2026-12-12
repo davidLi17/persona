@@ -292,6 +292,7 @@ type taskDefinitionSnapshot struct {
 	TodoID             string        `json:"todo_id,omitempty"`
 	PageID             string        `json:"page_id,omitempty"`
 	Tier               string        `json:"tier,omitempty"`
+	Speed              string        `json:"speed,omitempty"`
 	Delivery           *TaskDelivery `json:"delivery,omitempty"`
 	SessionID          string        `json:"session_id,omitempty"`
 	PromptSelections   bool          `json:"prompt_selections,omitempty"`
@@ -332,6 +333,7 @@ func canonicalTaskDefinition(t Task) []byte {
 		TodoID:             t.TodoID,
 		PageID:             t.PageID,
 		Tier:               t.Tier,
+		Speed:              t.Speed,
 		Delivery:           t.Delivery,
 		SessionID:          t.SessionID,
 		PromptSelections:   t.PromptSelections,
@@ -391,6 +393,7 @@ func scheduleConsentToolInput(loc *time.Location, req recurringConsentRequest) j
 		Push     string        `json:"push,omitempty"`
 		Inbox    string        `json:"inbox,omitempty"`
 		Tier     string        `json:"tier,omitempty"`
+		Speed    string        `json:"speed,omitempty"`
 		Until    string        `json:"until,omitempty"`
 		Prompt   string        `json:"prompt,omitempty"`
 		RunIf    *routineCheck `json:"run_if,omitempty"`
@@ -404,6 +407,7 @@ func scheduleConsentToolInput(loc *time.Location, req recurringConsentRequest) j
 			Push:     t.Push,
 			Inbox:    t.Inbox,
 			Tier:     t.Tier,
+			Speed:    t.Speed,
 			Prompt:   t.Prompt,
 			RunIf:    t.RunIf,
 		}
