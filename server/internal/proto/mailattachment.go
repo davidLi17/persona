@@ -12,6 +12,7 @@ const MaxMailAttachment = 25 << 20
 // MailAttachmentRequest asks for one attachment: the arguments of mail_save_attachment that name it, and who called
 // the tool. Which machine asks is the connection's, never a field.
 type MailAttachmentRequest struct {
+	ViaCLI        bool   `json:"via_cli,omitempty"`
 	LocalTerminal string `json:"local_terminal,omitempty"`
 	AccountID     string `json:"account_id"`
 	UID           uint32 `json:"uid"`

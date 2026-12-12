@@ -978,7 +978,7 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 			if !owned && p.SessionID != "" && !n.localToolVisible(ctx, "", p.Name) {
 				return toolVisibilityDenied(), nil
 			}
-			return n.saveMailAttachment(ctx, p.Args, p.SessionID, assistant, isGuest), nil
+			return n.saveMailAttachment(ctx, p.Args, p.SessionID, assistant, isGuest, false), nil
 		}
 		if g := n.gateTool(p.Name); assistant && !isGuest && g != nil {
 			if !n.localToolVisible(ctx, p.SessionID, p.Name) {

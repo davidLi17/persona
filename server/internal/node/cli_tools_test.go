@@ -25,7 +25,7 @@ func TestCLIAssistantGeneralToolsRoute(t *testing.T) {
 	for _, raw := range calls.calls {
 		var call map[string]any
 		_ = json.Unmarshal(raw, &call)
-		if call["session_id"] != "assistant-session" || call["assistant"] != true {
+		if call["session_id"] != "assistant-session" || call["assistant"] != true || call["via_cli"] != true {
 			t.Fatal(string(raw))
 		}
 	}

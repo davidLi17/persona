@@ -10,6 +10,7 @@ import (
 // Request is the decoded payload of one node "mcp.call" RPC. All fields are unexported to stay compliant with the
 // library layer's no-exported-record ratchet.
 type Request struct {
+	viaCLI                 bool
 	localTerminal          string
 	name                   string
 	args                   json.RawMessage
@@ -30,6 +31,7 @@ type Request struct {
 // DecodeRequest decodes the JSON params of a node "mcp.call" RPC.
 func DecodeRequest(params json.RawMessage) (Request, error) {
 	var wire struct {
+		ViaCLI                 bool                   `json:"via_cli"`
 		LocalTerminal          string                 `json:"local_terminal"`
 		Name                   string                 `json:"name"`
 		Args                   json.RawMessage        `json:"args"`
@@ -50,6 +52,7 @@ func DecodeRequest(params json.RawMessage) (Request, error) {
 		return Request{}, err
 	}
 	return Request{
+		viaCLI:                 wire.ViaCLI,
 		localTerminal:          wire.LocalTerminal,
 		name:                   wire.Name,
 		args:                   wire.Args,
@@ -77,6 +80,8 @@ func NewRequest(sessionID, opID, name string, args json.RawMessage) Request {
 		opID:      opID,
 	}
 }
+
+func (r Request) ViaCLI() bool { return r.viaCLI }
 
 func (r Request) LocalTerminal() string { return r.localTerminal }
 

@@ -45,6 +45,7 @@ func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool 
 	if event == "session.items" {
 		// Raw runtime items invalidate an existing review before followedItems filters them for other consumers.
 		s.conversationTopicsItems(machine, params)
+		s.fleet.telemetry.ObserveSessionItems(machine, params, SessionItems{})
 	}
 	if !s.fleetOn() {
 		return true
@@ -427,7 +428,12 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, true, err
 		}
+		start := time.Now()
 		out, err := s.mailAttachment(ctx, machine, p)
+		if p.ViaCLI {
+			at := time.Now()
+			s.fleet.telemetry.Record(assistantwire.CapabilityCLITool, "mail_save_attachment", err != nil, at.Sub(start), at)
+		}
 		return out, true, err
 	case "cli.tools":
 		// Full authorized catalog: MCP mounting/loading policy must never trim this.
@@ -536,29 +542,30 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		if res, refused := s.guestRefuses(ctx, machine, p.SessionID(), p.Name(), p.Guest()); refused {
 			return res, true, nil
 		}
-		res, err := s.fleet.mcpOps.Do(ctx, mcpdedup.StoreOf(s.store()), machine, p, func(ctx context.Context) mcpdedup.Outcome {
+		run := s.fleet.telemetry.ObserveMCP(s.usageKind(p.Name(), p.ViaCLI()), p, func(ctx context.Context) proto.ToolResult {
 			if id, handoff, err := s.handoffOf(ctx, machine, p.SessionID()); err == nil && handoff {
-				return mcpdedup.ClassifyResult(s.larkModule().HandoffToolCall(ctx, id, p.Name(), p.Args()))
+				return s.larkModule().HandoffToolCall(ctx, id, p.Name(), p.Args())
 			}
 			if key, group, err := s.groupGuestOf(ctx, machine, p.SessionID()); err == nil && group {
 				lark := s.larkModule()
 				if res, own := lark.GuestToolCall(ctx, key, p.SessionID(), p.Name(), p.Args()); own {
-					return mcpdedup.ClassifyResult(res)
+					return res
 				}
 				done := lark.GuestToolStep(ctx, key, p.Name())
 				res := s.mcpCallWithOrigin(ctx, machine, p.SessionID(), p.Name(), p.Args(), false, p.Origin())
 				done(res.IsError)
-				return mcpdedup.ClassifyResult(res)
+				return res
 			}
 			if rec, room, err := s.roomOf(ctx, machine, p.SessionID()); err == nil && room {
-				return mcpdedup.ClassifyResult(s.roomToolCall(ctx, rec, p.Name(), p.Args()))
+				return s.roomToolCall(ctx, rec, p.Name(), p.Args())
 			}
 			res := s.mcpCallWithOrigin(ctx, machine, p.SessionID(), p.Name(), p.Args(), p.Assistant(), p.Origin())
 			if p.Assistant() {
 				res = s.a2aAttachInTurn(ctx, p.SessionID(), res)
 			}
-			return mcpdedup.ClassifyResult(res)
+			return res
 		})
+		res, err := s.fleet.mcpOps.Do(ctx, mcpdedup.StoreOf(s.store()), machine, p, run)
 		return res, true, err
 	}
 	return nil, false, nil

@@ -39,7 +39,7 @@ type mailAttachmentArgs struct {
 
 // saveMailAttachment is the tool for this node's caller: session is its conversation, assistant and guest what the
 // caller is, passed on so the manager can check them as it does an mcp.call.
-func (n *Node) saveMailAttachment(ctx context.Context, args json.RawMessage, session string, assistant, guest bool) proto.ToolResult {
+func (n *Node) saveMailAttachment(ctx context.Context, args json.RawMessage, session string, assistant, guest, viaCLI bool) proto.ToolResult {
 	if !n.localToolVisible(ctx, session, toolMailSaveAttachment) {
 		return toolVisibilityDenied()
 	}
@@ -49,7 +49,7 @@ func (n *Node) saveMailAttachment(ctx context.Context, args json.RawMessage, ses
 			return out, errors.New("Persona hub is not connected")
 		}
 		err := n.peer.Call(ctx, proto.MethodMailAttachment, proto.MailAttachmentRequest{AccountID: a.AccountID, UID: a.UID,
-			Mailbox: a.Mailbox, AttachmentID: a.AttachmentID, SessionID: session, Assistant: assistant, Guest: guest, LocalTerminal: terminalContextInstance(ctx)}, &out)
+			Mailbox: a.Mailbox, AttachmentID: a.AttachmentID, SessionID: session, Assistant: assistant, Guest: guest, ViaCLI: viaCLI, LocalTerminal: terminalContextInstance(ctx)}, &out)
 		return out, err
 	})
 }

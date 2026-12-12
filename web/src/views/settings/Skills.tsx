@@ -11,6 +11,7 @@ import { importSkill, readSkillZIP, skillImportError, skillImportList, type Skil
 import { Button, cx, Dialog, Loading } from "../../ui/atoms";
 import { ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
+import { CapabilityUsage } from "./CapabilityUsage";
 import { Group, Pill, Row, RowFailed, SettingsHint } from "./SettingsParts";
 
 type Phase = "select" | "checking" | "preview" | "installing" | "success" | "undoing" | "undone";
@@ -125,11 +126,11 @@ function SkillsForManager({ manager, owner }: { manager: string; owner: string }
 
   return (
     <>
+      <CapabilityUsage manager={manager} owner={owner} skills={list} />
       <Group
-        anchor="skills"
         title={
           <span className="flex items-center gap-2">
-            {t("settings-skills.title")}
+            {t("settings-skills.shared_title")}
             {list && list.length > 0 && <span className="font-normal tabular-nums">{t("settings-skills.count", { count: list.length })}</span>}
           </span>
         }
