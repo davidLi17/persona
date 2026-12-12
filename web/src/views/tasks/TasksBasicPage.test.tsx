@@ -164,6 +164,15 @@ function makeRichDetail(overrides: Record<string, unknown> = {}) {
         created_at: "2026-12-01T08:10:00Z",
         updated_at: "2026-12-01T08:10:00Z",
       },
+      {
+        id: "blk_2",
+        kind: "manual_wait",
+        target: "Legal sign-off",
+        state: "active",
+        edge_epoch: 1,
+        created_at: "2026-12-01T08:11:00Z",
+        updated_at: "2026-12-01T08:11:00Z",
+      },
     ],
     links: [
       {
@@ -934,7 +943,7 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     expect(host.querySelector('[data-testid="task-decisions-section"]')?.textContent).toContain("Target icon");
 
     // Loop 4: Gates, 3 link roles (delivery/reference/context), timeline with cause_ref, images
-    expect(host.querySelector('[data-testid="task-gates-section"]')?.textContent).toContain("pull/20112");
+    expect(host.querySelector('[data-testid="task-gates-section"]')?.textContent).toContain("nwverse/persona#20112");
     expect(host.querySelector('[data-link-role="delivery"]')?.textContent).toContain("P2-9 Web Core PR");
     expect(host.querySelector('[data-link-role="reference"]')?.textContent).toContain("Architecture Spec");
     expect(host.querySelector('[data-link-role="context"]')?.textContent).toContain("Tasks Evolution Context");
@@ -956,7 +965,7 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     const satisfyBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === t("tasks-core.gate_satisfy"))!;
     act(() => satisfyBtn.click());
     await flush();
-    expect(requests.some((r) => r.method === "POST" && r.url === "/api/v1/tasks/todo_cold_51/gates/blk_1/satisfy")).toBe(true);
+    expect(requests.some((r) => r.method === "POST" && r.url === "/api/v1/tasks/todo_cold_51/gates/blk_2/satisfy")).toBe(true);
 
     // Trigger Loop 5 open agent navigation
     const openAgentBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("tasks-core.agent_open")))!;
@@ -2162,6 +2171,8 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
               id: "blk_done",
               kind: "todo_done",
               target: "todo_prereq_1",
+              target_title: "Draft the release notes",
+              target_status: "done",
               state: "satisfied",
               edge_epoch: 1,
               created_at: "2026-12-01T07:00:00Z",
@@ -2217,11 +2228,12 @@ describe("TaskDetailView independent (manager, id) cold read and 5 closed loops"
     }
 
     // Active gate is promoted in Tier 1; satisfied historical gate is folded at bottom near timeline.
-    expect(host.querySelector('[data-testid="task-gates-section"]')?.textContent).toContain("pull/22512");
+    expect(host.querySelector('[data-testid="task-gates-section"]')?.textContent).toContain("nwverse/persona#22512");
     expect(host.querySelector('[data-testid="task-gates-section"]')?.textContent).not.toContain("todo_prereq_1");
     const gatesHistory = host.querySelector<HTMLDetailsElement>('[data-testid="task-gates-history"]')!;
     expect(gatesHistory.open).toBe(false);
-    expect(gatesHistory.textContent).toContain("todo_prereq_1");
+    expect(gatesHistory.textContent).toContain("Draft the release notes");
+    expect(gatesHistory.textContent).not.toContain("todo_prereq_1");
 
     // 3. Tier 2: GitHub & GitLab grouped repo cards + Feishu/Web typed cards + quick-paste URL mount.
     const repoGroups = [...host.querySelectorAll<HTMLElement>('[data-testid="task-links-repo-group"]')];

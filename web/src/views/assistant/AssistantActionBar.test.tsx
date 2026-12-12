@@ -655,14 +655,12 @@ describe("Assistant Needs you / In progress trays", () => {
         await vi.dynamicImportSettled();
         await new Promise((r) => setTimeout(r, 0));
       });
-      // 3+ cards default to a compact summary group (#17766) while surfacing up to 2 urgent attention cards (failed + needs_you)
       const group = host.querySelector("[data-handoff-cards]")!;
       expect(group.getAttribute("data-handoff-cards")).toBe("4");
       expect(group.getAttribute("data-handoff-group")).toBe("collapsed");
       const toggle = group.querySelector<HTMLButtonElement>("[data-handoff-group-toggle]")!;
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      const surfaced = [...group.querySelectorAll<HTMLElement>("[data-handoff-card]")];
-      expect(surfaced.map((el) => el.getAttribute("data-handoff-card"))).toEqual(["tray-plan-many/2", "demo/second"]);
+      expect(group.querySelectorAll("[data-handoff-card]")).toHaveLength(0);
       // expanding reveals all 4 cards in original plan order with no duplicates
       act(() => toggle.click());
       expect(toggle.getAttribute("aria-expanded")).toBe("true");

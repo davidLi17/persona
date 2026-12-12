@@ -37,7 +37,7 @@ import {
   taskCompositeKey,
   taskListApiFilter,
   taskPhaseTone,
-  taskWaitKey,
+  taskWaitWords,
   type TaskListFilter,
   type TaskSummary,
 } from "../../features/tasks";
@@ -82,11 +82,7 @@ function phaseLabel(phase: string): string {
 }
 
 function waitSummary(task: TaskSummary): string {
-  if (!task.wait) return "";
-  const reason = task.wait.reason?.trim();
-  if (reason) return reason;
-  const kind = taskWaitKey(task.wait);
-  return kind ? t(`tasks-core.wait_${kind}`) : "";
+  return taskWaitWords(task.wait);
 }
 
 export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSidebar }: TasksBasicPageProps) {
@@ -774,7 +770,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                                 {waitText && (
                                   <>
                                     <span className="tasks-core-meta-sep" aria-hidden="true">·</span>
-                                    <span className="min-w-0 truncate text-ink-2">{waitText}</span>
+                                    <span className="min-w-0 truncate text-ink-2" title={waitText}>{waitText}</span>
                                   </>
                                 )}
                                 {agentCount > 0 && (

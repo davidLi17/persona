@@ -2,6 +2,7 @@
 // Never stores or requests workspace `board` projections. Keyed by (manager, id)
 // and cleared automatically whenever auth credentials change.
 
+import { t } from "../../i18n";
 import { onCredentialChange } from "../../lib/api";
 import { defaultManager } from "../../lib/manager-choice";
 import type {
@@ -391,4 +392,17 @@ export function shouldContinueTaskPaging({
     return counts.open > 0 && openScanned < counts.open;
   }
   return counts.closed > 0 && matchedCount < counts.closed;
+}
+
+/** What a waiting task waits for, in words (#26743): the task blocking it when the hub names one ("Blocked by Organize
+ *  the test data", "… and 2 more"), else the hub's own reason, else the words for the kind of wait. */
+export function taskWaitWords(wait: CoreTaskWait | undefined): string {
+  if (!wait) return "";
+  const by = (wait.blocked_by ?? []).filter((p) => p.title.trim());
+  if (by.length === 1) return t("tasks-core.blocked_by", { title: by[0].title.trim() });
+  if (by.length > 1) return t("tasks-core.blocked_by_more", { title: by[0].title.trim(), count: by.length - 1 });
+  const reason = wait.reason?.trim();
+  if (reason) return reason;
+  const kind = parseTaskWaitKind(wait.kind);
+  return t(`tasks-core.wait_${typeof kind === "string" ? kind : "unknown"}`);
 }

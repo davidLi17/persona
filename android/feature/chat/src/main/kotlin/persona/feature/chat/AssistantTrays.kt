@@ -153,8 +153,8 @@ internal data class TrayProgress(val id: String, val title: String, val todo: To
 internal fun trayProgress(todos: List<Todo>, plans: List<TaskPlan>, host: AssistantTaskHost,
     feed: List<FeedItem> = emptyList(), projected: List<AssistantTaskCard> = emptyList(), everyTodo: Boolean = false,
     requests: List<Interaction> = host.pending): List<TrayProgress> {
-    // the main conversation watches every task (docs/assistant/unified-entry.md): a row for each to-do, whatever its origin (#3331)
-    val own = { todo: Todo -> everyTodo || todo.origin == host.conversation }
+    // the main conversation watches every task (docs/assistant/unified-entry.md); any other watches tasks it originated or supervises (#28499)
+    val own = { todo: Todo -> everyTodo || todo.origin == host.conversation || todo.supervision?.supervisor == host.conversation }
     val todosById = todos.associateBy { it.id }
     val sessionsByKey = host.sessions.associateBy { it.key }
     val bound = plans.flatMap { plan -> plan.tasks.mapIndexedNotNull { index, task ->
@@ -355,7 +355,7 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
         if (!showHeldEntry && state.expanded == AssistantTray.HeldPushes) state.expanded = null
         if (state.expanded != AssistantTray.HeldPushes) p2Open = false
     }
-    val everyTodo = main != null && main == host.conversation
+    val everyTodo = !main.isNullOrBlank() && main == host.conversation
     val conversationTaskCards = taskCards[host.conversation].orEmpty()
     val progress = remember(todos, plans, host.conversation, host.sessions, host.tasks, feed, conversationTaskCards, everyTodo, requests) {
         trayProgress(todos, plans.values.toList(), host, feed, conversationTaskCards, everyTodo = everyTodo, requests = requests)
@@ -405,6 +405,9 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
     }
     val standalone = remember(host.conversation, main, host.sessions, todos, hierarchy) {
         persona.core.domain.tasks.dockAgents(host.conversation, main, host.sessions, todos, hierarchy)
+    }
+    val boardCount = remember(todos, host.conversation, main, standalone.size) {
+        conversationTaskBoardTodos(todos, host.conversation, main).size + standalone.size
     }
     // Glass folds the shelved tasks into one line under In progress, as iOS (#4339 C18); Brief and Board keep the tray as it was.
     val shelvedLine = PersonaTheme.style == AppStyle.Glass
@@ -459,7 +462,7 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
                         TrayPanelHeader(
                             title = stringResource(tray.label),
                             countText = pluralStringResource(R.plurals.chat_tray_items, count, count),
-                            action = trayPanelAction(tray, host, approvals, progress.size + standalone.size, onApprove,
+                            action = trayPanelAction(tray, host, approvals, boardCount, onApprove,
                                 enabled, busy, heldLoading),
                         )
                     }

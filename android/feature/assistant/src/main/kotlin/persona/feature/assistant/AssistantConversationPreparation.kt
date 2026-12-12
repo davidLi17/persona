@@ -55,10 +55,11 @@ internal fun rememberAssistantConversationPreparation(
     val orderedSnapshot = if (conversationArrangeUi.arranging || conversationArrangeUi.pending > 0) {
         snapshot.copy(conversationOrder = conversationArrangeUi.order)
     } else snapshot
-    val groups = remember(orderedSnapshot, query, ended, archived, words, history.titles, history.tagEdits, history.activeTag) {
+    val conversationTreeEnabled = sidebarConversationTreeEnabled()
+    val groups = remember(conversationTreeEnabled, orderedSnapshot, query, ended, archived, words, history.titles, history.tagEdits, history.activeTag) {
         conversationGroups(orderedSnapshot.copy(conversations = history.tagged(orderedSnapshot.conversations.filter { it.key !in archived }.map {
             if (it.key in ended) it.copy(status = "offline", state = "offline") else it
-        })), query, words, activeTag = history.activeTag)
+        })), query, words, activeTag = history.activeTag, conversationTreeEnabled = conversationTreeEnabled)
     }
     val latestArrangeActivityIds = rememberUpdatedState(groups.others.map { it.sessionId })
     val beginArrange: (() -> Unit)? = conversationArranger?.let { controller ->

@@ -1,5 +1,5 @@
 // Collapsible summary card and consecutive-run batching for multi-task hand-offs (#17766).
-// Loaded lazily when 3+ hand-off cards or consecutive hand-off feed items appear so the cold first screen stays
+// Loaded lazily when 2+ hand-off cards or consecutive hand-off feed items appear so the cold first screen stays
 // well within FIRST_SCREEN_BUDGET.
 import { Fragment, memo, useContext, useId, useMemo, useState } from "react";
 import { field, itemPlan, useFeed, type FeedItem, type TaskPlan } from "../../lib/feed";
@@ -24,9 +24,6 @@ import {
   taskHandoffs,
   type Handoff,
 } from "./Handoff";
-
-/** Maximum urgent attention cards surfaced directly beneath a collapsed summary bar. */
-export const HANDOFF_MAX_SURFACED = 2;
 
 /** Live summary bucket of a single hand-off card, mirroring HandoffCard's own precedence. */
 export type HandoffBucket = "failed" | "interrupted" | "needs_you" | "starting" | "working" | "done";
@@ -86,20 +83,7 @@ export function handoffStatusSummary(buckets: readonly HandoffBucket[]): Handoff
   return out;
 }
 
-/** Up to HANDOFF_MAX_SURFACED urgent cards (failed / interrupted / needs_you) to keep visible while collapsed, with
- *  failures and interruptions prioritized ahead of needs_you and relative order preserved within each tier. */
-export function surfacedAttentionHandoffs(handoffs: readonly Handoff[], buckets: readonly HandoffBucket[], max = HANDOFF_MAX_SURFACED): Handoff[] {
-  const critical: Handoff[] = [];
-  const waiting: Handoff[] = [];
-  for (let i = 0; i < handoffs.length; i++) {
-    const b = buckets[i];
-    if (b === "failed" || b === "interrupted") critical.push(handoffs[i]!);
-    else if (b === "needs_you") waiting.push(handoffs[i]!);
-  }
-  return [...critical, ...waiting].slice(0, max);
-}
-
-/** Compact collapsible summary card for 3+ hand-off cards with live status aggregation and urgent attention surfacing. */
+/** One summary per dispatch, with all rows behind its toggle (#30163). */
 export function HandoffGroup({ handoffs, groupKey }: { handoffs: Handoff[]; groupKey?: string }) {
   const groupState = useContext(HandoffGroupStateContext);
   const [expanded, setExpanded] = useState<boolean>(() => Boolean(groupKey && groupState?.get(groupKey)));
@@ -108,7 +92,6 @@ export function HandoffGroup({ handoffs, groupKey }: { handoffs: Handoff[]; grou
   const bucketKey = useStore((s) => handoffs.map((h) => handoffLiveBucket(h, s)).join(","));
   const buckets = bucketKey ? (bucketKey.split(",") as HandoffBucket[]) : [];
   const segments = handoffStatusSummary(buckets);
-  const surfaced = expanded ? [] : surfacedAttentionHandoffs(handoffs, buckets);
   const toggle = () => {
     setExpanded((prev) => {
       const next = !prev;
@@ -121,6 +104,7 @@ export function HandoffGroup({ handoffs, groupKey }: { handoffs: Handoff[]; grou
     <div data-handoff-cards={handoffs.length} data-handoff-group={expanded ? "expanded" : "collapsed"} className="w-full min-w-0 overflow-hidden rounded-card bg-surface shadow-card">
       <button
         type="button"
+        data-handoff-group-head
         data-handoff-group-toggle
         aria-expanded={expanded}
         aria-controls={expanded ? listId : undefined}
@@ -159,10 +143,6 @@ export function HandoffGroup({ handoffs, groupKey }: { handoffs: Handoff[]; grou
       {expanded ? (
         <div id={listId} data-handoff-group-list className="divide-y divide-line border-t border-line">
           {handoffs.map((h) => <HandoffCard key={h.key} handoff={h} row />)}
-        </div>
-      ) : surfaced.length > 0 ? (
-        <div data-handoff-surfaced className="divide-y divide-line border-t border-line">
-          {surfaced.map((h) => <HandoffCard key={h.key} handoff={h} row />)}
         </div>
       ) : null}
     </div>
