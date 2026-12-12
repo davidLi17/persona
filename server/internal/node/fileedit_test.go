@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -99,19 +100,24 @@ func TestRenameFile(t *testing.T) {
 	_, err = editCall(t, n, "file.rename", map[string]any{"path": "~/proj/nope.txt", "name": "x"})
 	wantCode(t, err, proto.CodeNotFound)
 
-	target := filepath.Join(home, "proj", "b.txt")
-	if err := os.Symlink(target, filepath.Join(home, "link")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := editCall(t, n, "file.rename", map[string]any{"path": "~/link", "name": "link2"}); err != nil {
-		t.Fatal(err)
-	}
-	if st, err := os.Lstat(filepath.Join(home, "link2")); err != nil || st.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("the link was not renamed as a link: %v", err)
-	}
-	if fileText(t, target) != "b" {
-		t.Fatal("the link's target changed")
-	}
+	t.Run("symlink", func(t *testing.T) {
+		target := filepath.Join(home, "proj", "b.txt")
+		if err := os.Symlink(target, filepath.Join(home, "link")); err != nil {
+			if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+				t.Skip("Windows symlink creation requires Developer Mode or the symlink privilege")
+			}
+			t.Fatal(err)
+		}
+		if _, err := editCall(t, n, "file.rename", map[string]any{"path": "~/link", "name": "link2"}); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := os.Lstat(filepath.Join(home, "link2")); err != nil || st.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("the link was not renamed as a link: %v", err)
+		}
+		if fileText(t, target) != "b" {
+			t.Fatal("the link's target changed")
+		}
+	})
 
 	if _, err := editCall(t, n, "file.rename", map[string]any{"path": "~/proj/c.txt", "name": "C.txt"}); err != nil {
 		t.Fatalf("case-only rename: %v", err)
