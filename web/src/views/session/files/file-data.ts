@@ -11,7 +11,7 @@ export async function fileBytes(mid: string, f: FileContent, cwd?: string, signa
     if (f.truncated) throw new Error(t("session-files-fileview.hub_too_old_preview"));
     return base64Bytes(f.data).buffer;
   }
-  const res = await fetch(fileDownloadURL(mid, f.path, cwd), { signal });
+  const res = await fetch(f.download_url ?? fileDownloadURL(mid, f.path, cwd), { signal });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}) as Record<string, unknown>);
     throw new Error(typeof body.error === "string" ? body.error : `HTTP ${res.status}`);
