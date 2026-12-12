@@ -185,7 +185,6 @@ printf '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_toke
 		"\n-c\nmcp_servers={}\n",
 		"\n-c\nweb_search=\"disabled\"\n",
 		"\n-c\nagents.max_depth=0\n",
-		"\n-c\ninclude_apply_patch_tool=false\n",
 		"\n--disable\nshell_tool\n",
 		"\n--disable\nunified_exec\n",
 		"\n--disable\napps\n",

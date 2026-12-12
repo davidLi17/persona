@@ -256,7 +256,7 @@ only the prompt and the answer travel.
     Any residual Claude project entry for the temp directory is removed on exit.
   - **Codex (`codex exec`)**: `exec --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check -s read-only --color never --json`
     with `-c approval_policy="never"`, `-c mcp_servers={}`, `-c web_search="disabled"`, `-c agents.max_depth=0`,
-    `-c include_apply_patch_tool=false`, and `--disable` for `shell_tool`, `unified_exec`, `apps`, `plugins`, `hooks`,
+    and `--disable` for `shell_tool`, `unified_exec`, `apps`, `plugins`, `hooks`,
     `multi_agent_v2`, `multi_agent`, `sleep_tool`, `view_image`, `goals`, `code_mode_host`, `browser_use`, `computer_use`,
     `image_generation`, and `memories`. System prompt goes via `-c model_instructions_file=...`, effort via
     `-c model_reasoning_effort=...`, and the user prompt via stdin (`-`).

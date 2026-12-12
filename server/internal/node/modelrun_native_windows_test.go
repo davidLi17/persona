@@ -111,13 +111,17 @@ func TestModelRunCodexWindowsNative(t *testing.T) {
 	if record.Cwd != dir || record.Input != params.Prompt || record.Source != `{"role":"background"}` {
 		t.Fatalf("record=%+v", record)
 	}
-	for _, flag := range []string{"exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--json", "mcp_servers={}", "shell_tool", "multi_agent"} {
+	for _, flag := range []string{"exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--json", "read-only", "approval_policy=\"never\"", "mcp_servers={}", "shell_tool", "unified_exec", "multi_agent"} {
 		if !slices.Contains(record.Args, flag) {
 			t.Errorf("missing isolation argument %s", flag)
 		}
 	}
 	var system string
 	for _, arg := range record.Args {
+		// Codex 0.177.3 rejects this legacy key before reading the prompt.
+		if strings.HasPrefix(arg, "include_apply_patch_tool=") {
+			t.Fatalf("unsupported Codex configuration: %s", arg)
+		}
 		if strings.HasPrefix(arg, "model_instructions_file=") {
 			var cfg struct {
 				Path string `toml:"model_instructions_file"`

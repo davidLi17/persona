@@ -306,8 +306,6 @@ func (n *Node) modelRunCodex(ctx context.Context, p proto.ModelRunParams, dir st
 	args = append(args, "-c", `web_search="disabled"`)
 	// -c agents.max_depth=0: forbids nested sub-agent delegation as defense-in-depth alongside --disable multi_agent*.
 	args = append(args, "-c", `agents.max_depth=0`)
-	// -c include_apply_patch_tool=false: suppresses file-patching tool declarations in addition to the read-only sandbox.
-	args = append(args, "-c", `include_apply_patch_tool=false`)
 	// --disable shell_tool: removes the built-in shell execution tool so the model cannot execute commands or read local files.
 	args = append(args, "--disable", "shell_tool")
 	// --disable unified_exec: disables the unified PTY/exec backend paired with shell_tool.
