@@ -24,17 +24,28 @@ type improvementRef struct {
 }
 
 type improvement struct {
-	ID        string           `json:"id"`
-	Scope     string           `json:"scope"`
-	Quote     string           `json:"quote"`
-	Previous  string           `json:"previous,omitempty"`
-	Change    string           `json:"change"`
-	At        time.Time        `json:"at"`
-	Source    *improvementRef  `json:"source,omitempty"`
-	Conflicts []improvementRef `json:"conflicts"`
-	Status    string           `json:"status"`
-	Evidence  []improvementRef `json:"evidence"`
+	ID          string           `json:"id"`
+	Scope       string           `json:"scope"`
+	Quote       string           `json:"quote"`
+	Previous    string           `json:"previous,omitempty"`
+	Change      string           `json:"change"`
+	At          time.Time        `json:"at"`
+	Source      *improvementRef  `json:"source,omitempty"`
+	Conflicts   []improvementRef `json:"conflicts"`
+	Status      string           `json:"status"`
+	Evidence    []improvementRef `json:"evidence"`
+	Usage       string           `json:"usage,omitempty"`
+	Condition   string           `json:"condition,omitempty"`
+	Alternative string           `json:"alternative,omitempty"`
+	Reason      string           `json:"reason,omitempty"`
+	ReviewWhen  string           `json:"review_when,omitempty"`
+	Score       *int             `json:"score,omitempty"`
+	ScoreReason string           `json:"score_reason,omitempty"`
+	WikiStatus  string           `json:"wiki_status,omitempty"`
 }
+
+var retryOwnerWiki func(context.Context, *Service, []OwnerDecision)
+var ownerWikiStatus func(context.Context, *Service, OwnerDecision) string
 
 // Only the idle loop publishes a snapshot. Cache small findings, never transcripts,
 // decisions or a verdict. Reads rejoin current permissions and task events.
@@ -78,14 +89,56 @@ func (s *Service) reviewImprovements(ctx context.Context) {
 		return
 	}
 	s.improvements(ctx, decisions, true)
+	if retryOwnerWiki != nil {
+		retryOwnerWiki(ctx, s, decisions)
+	}
+}
+
+// The model's assessment explains selection. Neither this assessment nor
+// a successful wiki write is evidence of what happened in a later task.
+func (s *Service) improvementFor(ctx context.Context, d OwnerDecision, scan bool) improvement {
+	row := improvement{
+		ID: d.ID, Quote: d.Quote, Previous: d.Replaces, At: d.At,
+		Scope: "未指定项目", Change: d.Choice, Usage: "decision",
+		Condition: d.Condition, Alternative: d.Alternative, Reason: d.Reason, ReviewWhen: d.ReviewWhen,
+		Status: "pending", Conflicts: []improvementRef{}, Evidence: []improvementRef{},
+	}
+	if d.Project != "" {
+		row.Scope = "项目 " + d.Project
+	} else if d.Scope == "personal" {
+		row.Scope = "本人所有项目"
+	}
+	if d.Conversation != "" {
+		row.Source = &improvementRef{Kind: "conversation", Conversation: d.Conversation, Label: "查看原对话"}
+	}
+	if d.ScoreReason != "" && d.Score >= 0 && d.Score <= 100 {
+		row.Score, row.ScoreReason = &d.Score, d.ScoreReason
+	}
+	if d.Kind == "knowledge" {
+		row.Usage = "ranked"
+		if d.Score <= 0 || d.Score > 100 {
+			row.Usage = "stored"
+		}
+	}
+	if !scan && ownerWikiStatus != nil {
+		row.WikiStatus = ownerWikiStatus(ctx, s, d)
+	}
+	return row
 }
 
 func (s *Service) improvements(ctx context.Context, decisions []OwnerDecision, scan bool) []improvement {
 	items := []improvement{}
 	byProject := map[string]OwnerDecision{}
 	for _, d := range decisions {
-		if d.Topic == verificationTopic && d.ID != "" && !d.At.IsZero() && (d.Choice == selfTestChoice || d.Choice == independentChoice) {
-			byProject[d.Project] = d
+		if d.ID == "" || d.At.IsZero() || d.Topic == "" || d.Choice == "" {
+			continue
+		}
+		if d.Topic == verificationTopic {
+			if (d.Kind == "" || d.Kind == "decision") && (d.Choice == selfTestChoice || d.Choice == independentChoice) {
+				byProject[d.Project] = d
+			}
+		} else if !scan && (d.Kind == "decision" || d.Kind == "knowledge") {
+			items = append(items, s.improvementFor(ctx, d, false))
 		}
 	}
 	if len(byProject) == 0 {
@@ -109,19 +162,10 @@ func (s *Service) improvements(ctx context.Context, decisions []OwnerDecision, s
 	}
 	tasks := s.improvementTasks(ctx, byProject, chats)
 	for project, d := range byProject {
-		row := improvement{
-			ID: d.ID, Quote: d.Quote, Previous: d.Replaces, At: d.At,
-			Scope: "未指定项目", Change: "合并后由开发者自测，不再另派验收",
-			Status: "pending", Conflicts: []improvementRef{}, Evidence: []improvementRef{},
-		}
-		if project != "" {
-			row.Scope = "项目 " + project
-		}
+		row := s.improvementFor(ctx, d, scan)
+		row.Change = "合并后由开发者自测，不再另派验收"
 		if d.Choice == independentChoice {
 			row.Change = "合并后另派独立验收"
-		}
-		if d.Conversation != "" {
-			row.Source = &improvementRef{Kind: "conversation", Conversation: d.Conversation, Label: "本人原话"}
 		}
 		for _, id := range slices.Compact([]string{cfg.Main, d.Conversation}) {
 			chat, ok := chats[id]

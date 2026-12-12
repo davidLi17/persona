@@ -119,3 +119,25 @@ it("clears the previous manager's records on denial and can retry", async () => 
   await click(button("重试"));
   expect(panel().textContent).toContain("暂无改进记录");
 });
+
+it("separates the owner's change, assistant estimate and wiki result from execution", async () => {
+  response = Response.json({ items: [{
+    id: "preference", scope: "本人所有项目", usage: "decision", change: "默认用中文回复",
+    quote: "以后都用中文吧", previous: "用英文", condition: "日常问答", alternative: "保留英文原名",
+    score: 0, score_reason: "要求容易重获，仍按本人决定执行", wiki_status: "Wiki 已同步", status: "applied",
+    source: { kind: "conversation", label: "查看原对话", conversation_id: "aside" },
+  }, {
+    id: "lesson", usage: "ranked", scope: "项目 Example", change: "保留回退方案",
+    reason: "复现耗时两天", review_when: "升级后", score: 98, score_reason: "避免再次丢失环境", wiki_status: "Wiki 有冲突",
+  }, { id: "volatile", usage: "stored", change: "余额以现查为准", score: 0, score_reason: "容易过时" }] });
+  await render();
+  const [choice, lesson, volatile] = panel().querySelectorAll("article");
+  for (const text of ["本人决定", "默认用中文回复", "以后都用中文吧", "用英文", "日常问答", "保留英文原名", "助手推断", "0/100", "容易重获", "Wiki 已同步", "待验证"]) {
+    expect(choice.textContent).toContain(text);
+  }
+  expect(routeAt(choice.querySelector("a")!.href)).toMatchObject({ sid: "aside" });
+  expect(panel().textContent).not.toContain("已按新决定执行");
+  for (const text of ["按价值选取", "复现耗时两天", "升级后", "98/100", "Wiki 有冲突"]) expect(lesson.textContent).toContain(text);
+  expect(lesson.textContent).not.toContain("待验证");
+  expect(volatile.textContent).toContain("不自动带入");
+});

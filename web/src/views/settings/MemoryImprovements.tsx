@@ -19,13 +19,20 @@ interface Reference {
   name?: string;
 }
 
-// Only explicit decisions come from this endpoint. Ordinary memory cards can contain inferences.
 interface Improvement {
   id: string;
   scope: string;
   quote: string;
   change: string;
   previous?: string;
+  usage?: "decision" | "ranked" | "stored";
+  condition?: string;
+  alternative?: string;
+  reason?: string;
+  review_when?: string;
+  score?: number;
+  score_reason?: string;
+  wiki_status?: string;
   source?: Reference;
   status: "pending" | "applied" | "recurred";
   conflicts?: Reference[];
@@ -57,22 +64,36 @@ function RecordLink({ record, nav }: { record: Reference; nav: Navigation }) {
 }
 
 function Decision({ item, nav }: { item: Improvement; nav: Navigation }) {
-  const { change, scope, quote, source, previous, conflicts, evidence, status } = item;
+  const { change, scope, quote, source, previous, conflicts, evidence, usage } = item;
+  const status = evidence?.some(r => r.kind === "todo" && r.todo_id) ? item.status : "pending";
   return (
     <article className="space-y-2 text-meta leading-relaxed text-ink [overflow-wrap:anywhere]">
       <h3 className="font-semibold">{change}</h3>
-      {scope && <p className="text-ink-2">{scope}</p>}
-      <div className="border-l-2 border-line pl-3">
-        <h4 className="font-medium">{t("settings-assistantsettings.improvements_quote")}</h4>
-        <blockquote className="whitespace-pre-wrap">{quote}</blockquote>
-        {source && <RecordLink record={source} nav={nav} />}
+      <div className="flex flex-wrap items-center gap-2 text-ink-2">
+        {usage === "decision" && <Tag tone="accent">{t("settings-assistantsettings.improvements_decision")}</Tag>}
+        {usage === "ranked" && <Tag>{t("settings-assistantsettings.improvements_ranked")}</Tag>}
+        {usage === "stored" && <Tag>{t("settings-assistantsettings.improvements_stored")}</Tag>}
+        {scope}
       </div>
+      {item.condition && <p>{t("settings-assistantsettings.improvements_condition", { condition: item.condition })}</p>}
+      {item.alternative && <p>{t("settings-assistantsettings.improvements_alternative", { alternative: item.alternative })}</p>}
       {previous && <p className="text-ink-2">{t("settings-assistantsettings.improvements_previous", { previous })}</p>}
+      {(quote || source) && <div className="border-l-2 border-line pl-3">
+        <h4 className="font-medium">{t("settings-assistantsettings.improvements_quote")}</h4>
+        {quote && <blockquote className="whitespace-pre-wrap">{quote}</blockquote>}
+        {source && <RecordLink record={source} nav={nav} />}
+      </div>}
+      {item.reason && item.reason !== item.score_reason && <p>{t("settings-assistantsettings.improvements_reason", { reason: item.reason })}</p>}
+      {item.review_when && <p>{t("settings-assistantsettings.improvements_review", { when: item.review_when })}</p>}
+      {item.score != null && item.score_reason && <p className="text-ink-2">
+        {t("settings-assistantsettings.improvements_value", { score: item.score, reason: item.score_reason })}
+      </p>}
+      {item.wiki_status && <p className="text-ink-2">{item.wiki_status}</p>}
       {!!conflicts?.length && <div>
         <h4 className="font-medium">{t("settings-assistantsettings.improvements_conflicts")}</h4>
         {conflicts.map((r, i) => <RecordLink key={i} record={r} nav={nav} />)}
       </div>}
-      <div>
+      {(usage === "decision" || !usage || !!evidence?.length) && <div>
         <h4 className="flex flex-wrap items-center gap-2 font-medium">
           {t("settings-assistantsettings.improvements_effect")}
           {status === "applied" ? <Tag tone="green">{t("settings-assistantsettings.improvements_applied")}</Tag>
@@ -80,7 +101,7 @@ function Decision({ item, nav }: { item: Improvement; nav: Navigation }) {
             : <Tag>{t("settings-assistantsettings.improvements_pending")}</Tag>}
         </h4>
         {evidence?.map((r, i) => <RecordLink key={i} record={r} nav={nav} />)}
-      </div>
+      </div>}
     </article>
   );
 }
