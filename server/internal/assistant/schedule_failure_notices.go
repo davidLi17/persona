@@ -175,7 +175,7 @@ func (s *Service) registerFailureNoticeRun(t Task, run ScheduleRun) {
 	origin := failureNoticeOriginFor(t, run)
 	outcomes := b.Outcomes[key]
 	if !slices.ContainsFunc(outcomes, func(o failureNoticeOutcome) bool { return o.Run.ID == run.ID }) {
-		of := run.of
+		of := run.Of
 		if of.IsZero() {
 			of = run.At
 		}
@@ -238,7 +238,7 @@ func (s *Service) settleFailureNoticeOutcome(ctx context.Context, t Task, run Sc
 		outcomes := b.Outcomes[key]
 		i := slices.IndexFunc(outcomes, func(o failureNoticeOutcome) bool { return o.Run.ID == run.ID })
 		if i < 0 {
-			of := run.of
+			of := run.Of
 			if of.IsZero() {
 				of = run.At
 			}

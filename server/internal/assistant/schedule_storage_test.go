@@ -274,7 +274,7 @@ func TestScheduleRuntimeWriteFailureRetainsOutcomes(t *testing.T) {
 			now := time.Now().UTC()
 			st.failWrites(key)
 			s.adoptConversation("daily", "server", "new-session", "claude")
-			r := ScheduleRun{RefID: "daily", Kind: "routine", SessionID: "new-session", Status: runOK, At: now, of: now}
+			r := ScheduleRun{RefID: "daily", Kind: "routine", SessionID: "new-session", Status: runOK, At: now, Of: now}
 			r.ID = s.recordRun(r)
 			if r.ID == "" {
 				t.Fatal("an executed run lost its ID, so its watcher cannot update it")
@@ -422,7 +422,7 @@ func TestScheduleLateOutcomesPreserveOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.failWrites(tasksKey)
-	r := ScheduleRun{RefID: "daily", SessionID: "old", Status: runFailed, of: now.Add(-time.Hour)}
+	r := ScheduleRun{RefID: "daily", SessionID: "old", Status: runFailed, Of: now.Add(-time.Hour)}
 	r.ID = s.recordRun(r)
 	s.updateRun(r, runFailed, "Old run failed")
 	cur, _ := taskByID(s, "daily")

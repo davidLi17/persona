@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initI18n } from "../i18n";
+import { initI18n, t } from "../i18n";
 import {
   taskConversations,
   blankTask, clockLabel, dayLabel, everyLabel, fromLocalInput, fromTemplate, lastRunText, momentLabel, nextHour, nextText, normalizeDays,
@@ -102,7 +102,7 @@ describe("words", () => {
     expect(nextText(task({ repeat: "interval", at: iso(at(2, 10, 12)) }), now)).toBe("下次 今天 10:12 · 12 分钟后");
     expect(lastRunText(task({}), now)).toBeNull();
     expect(lastRunText(task({ last_run: "0001-01-01T00:00:00Z" }), now)).toBeNull(); // Go's zero time
-    expect(lastRunText(task({ last_run: iso(at(2, 9, 3)), last_status: "ok" }), now)).toEqual({ text: "上次 今天 09:03 · 已运行", failed: false });
+    expect(lastRunText(task({ last_run: iso(at(2, 9, 3)), last_status: "ok" }), now)).toEqual({ text: "上次 今天 09:03 · 未知", failed: false });
     expect(lastRunText(task({ last_run: iso(at(30, 17)), last_status: "failed" }), at(31, 12))).toEqual({ text: "上次 昨天 17:00 · 失败", failed: true });
   });
 
@@ -367,4 +367,19 @@ it("writes a selected reference only to the rich prompt field while plain and qu
   // Owner typed identical markup before pickers existed (or a tool authored the plain task).
   expect(taskBody({ ...saved, prompt_selections: false }, saved)).toHaveProperty("prompt", text);
   expect(sameTask(saved, { ...saved, prompt_selections: false })).toBe(false);
+});
+
+describe("scheduled execution evidence", () => {
+  it("reads the same phase in the task summary and its history", () => {
+    const now = new Date("2026-12-01T09:00:00Z");
+    const at = now.toISOString();
+    for (const [phase, key] of [["accepted", "status_accepted"], ["running", "status_running"], ["unconfirmed", "status_unconfirmed"], ["future", "status_unconfirmed"]] as const) {
+      const row: Run = { id: "r", kind: "routine", ref_id: "t", title: "Example", at, due: at, status: "failed", error: "Timeout", phase };
+      const word = t(`lib-routines.${key}`);
+      expect(runDetail(row)).toBe(word);
+      const summary = lastRunText({ ...blankTask(), last_phase_at: at, last_phase: phase }, now);
+      expect(summary?.text).toContain(word);
+      expect(summary?.failed).toBe(false);
+    }
+  });
 });

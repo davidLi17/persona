@@ -445,7 +445,7 @@ func TestConcurrentScheduleSameTaskFieldMergeAndFallbackReceiptIdempotency(t *te
 		t.Fatalf("writer 1 edit failed: %d %s", w1.Code, w1.Body.String())
 	}
 	now := time.Now().UTC()
-	s2.recordRun(ScheduleRun{ID: "run-same", Kind: "routine", RefID: "task-a", Title: "Alpha v1", At: now, Status: runOK, SessionID: "sess-1", of: now})
+	s2.recordRun(ScheduleRun{ID: "run-same", Kind: "routine", RefID: "task-a", Title: "Alpha v1", At: now, Status: runOK, SessionID: "sess-1", Of: now})
 
 	var stored []Task
 	if ok, err := st.Setting(t.Context(), tasksKey, &stored); err != nil || !ok || len(stored) != 1 {

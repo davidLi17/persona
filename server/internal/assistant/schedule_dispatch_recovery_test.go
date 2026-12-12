@@ -534,7 +534,7 @@ func TestRunDueClaimedDispatchAlreadyRecordedRebuildsWatcher(t *testing.T) {
 		t.Fatalf("claim = %v, %v", ok, err)
 	}
 	runID := first.recordRun(ScheduleRun{Kind: "routine", RefID: task.ID, Title: task.Title, Due: due, At: now,
-		Status: runOK, MachineID: "server", SessionID: "s1", of: now})
+		Status: runOK, MachineID: "server", SessionID: "s1", Of: now})
 
 	errText := "API Error: 400 invalid_request_error: context exceeded"
 	n.setItems(proto.Item{ID: "err-1", Role: "assistant", Kind: proto.KindText, Text: errText})

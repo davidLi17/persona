@@ -680,8 +680,8 @@ class ProactiveTextTest {
     }
 
     @Test fun runsAndRoutinesSayWhatHappened() {
-        assertEquals("准时", Run(status = "ok", due = "2026-11-02T01:00:00Z", at = "2026-11-02T01:00:02Z").detail(say))
-        assertEquals("手动运行", Run(status = "ok", manual = true).detail(say))
+        assertEquals("准时", Run(status = "ok", phase = "succeeded", due = "2026-11-02T01:00:00Z", at = "2026-11-02T01:00:02Z").detail(say))
+        assertEquals("手动运行", Run(status = "ok", phase = "succeeded", manual = true).detail(say))
         assertEquals("没跑起来：助手所在的机器离线（手动运行）", Run(status = "failed", error = "assistant machine is offline", manual = true).detail(say))
         assertEquals("跳过了：Persona 停机，错过了时间", Run(status = "skipped", error = "Persona 停机，错过了时间").detail(say))
         assertEquals("已跳过", Run(status = "skipped").detail(say))
@@ -690,7 +690,7 @@ class ProactiveTextTest {
         assertEquals("跟进", Run(kind = "followup").displayTitle(say))
         val noHistory = ProactiveState(assistantMachine = "server")
         assertEquals("上次 周五 17:00 没跑起来：助手所在的机器离线", noHistory.lastRunOf(byPersona)!!.line(say, now, zone))
-        assertEquals("上次 今天 09:00 已运行", noHistory.lastRunOf(morning)!!.line(say, now, zone))
+        assertEquals("上次 今天 09:00 未知", noHistory.lastRunOf(morning)!!.line(say, now, zone))
         assertEquals(SessionKey("server", "conversation-2"), noHistory.lastRunOf(morning)!!.conversation)
         assertNull(noHistory.lastRunOf(ScheduledTask()))
         // "Run now" does not move the hub's last_run: the history knows better.
@@ -700,7 +700,7 @@ class ProactiveTextTest {
         assertEquals("上次 今天 09:30 没跑起来：助手所在的机器离线", withHistory.lastRunOf(morning)!!.line(say, now, zone))
         assertTrue(withHistory.lastRunOf(morning)!!.failed)
         assertNull(withHistory.lastRunOf(morning)!!.conversation)
-        val ran = ProactiveState(runs = Loadable(listOf(manual.copy(status = "ok", sessionId = "s1"))))
+        val ran = ProactiveState(runs = Loadable(listOf(manual.copy(status = "ok", phase = "succeeded", sessionId = "s1"))))
         assertEquals("上次 今天 09:30 手动运行", ran.lastRunOf(morning)!!.line(say, now, zone))
         assertEquals(SessionKey("laptop", "s1"), ran.lastRunOf(morning)!!.conversation)
         assertEquals("下次 明天 09:00，23 小时后", morning.nextLine(say, now, zone))

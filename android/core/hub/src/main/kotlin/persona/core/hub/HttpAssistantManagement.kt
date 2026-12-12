@@ -364,7 +364,9 @@ class HttpAssistantManagement private constructor(
         request("POST", listOf("api", "v1", "assistant", "tasks", taskId(id), "run"), buildJsonObject { }, runHttp).session()
     override suspend fun freshTask(id: String): ScheduledTask =
         assistant("POST", "tasks", taskId(id), "fresh", body = buildJsonObject { }).task()
-    override suspend fun runs(): List<Run> = assistant("GET", "runs").list("runs")
+    override suspend fun runs(): List<Run> = assistant("GET", "runs").let { reply ->
+        reply.list<Run>(if (reply["run_states"] is JsonArray) "run_states" else "runs")
+    }
     override suspend fun notes(): AssistantNotes = JsonCodec.decodeFromJsonElement(assistant())
     override suspend fun setNotes(text: String) { assistant("PUT", body = buildJsonObject { put("notes", text) }) }
     override suspend fun memory(): List<MemoryFile> = assistant("GET", "memory").list("files")

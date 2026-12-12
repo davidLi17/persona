@@ -140,10 +140,13 @@
     </plurals>
 
     <!-- Runs and failures -->
-    <string name="assistant_proactive_outcome_ran">已运行</string>
+    <string name="assistant_proactive_outcome_accepted">已接收</string>
+    <string name="assistant_proactive_outcome_running">执行中</string>
+    <string name="assistant_proactive_outcome_unconfirmed">结果未确认</string>
+    <string name="assistant_proactive_outcome_ran">已完成</string>
     <string name="assistant_proactive_outcome_failed">没跑起来</string>
     <string name="assistant_proactive_outcome_skipped">已跳过</string>
-    <string name="assistant_proactive_outcome_unknown">没有结果记录</string>
+    <string name="assistant_proactive_outcome_unknown">未知</string>
     <string name="assistant_proactive_run_manually">手动运行</string>
     <string name="assistant_proactive_failed_because">没跑起来：%1$s</string>
     <string name="assistant_proactive_run_manually_suffix">%1$s（手动运行）</string>

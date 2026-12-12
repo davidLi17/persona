@@ -1598,6 +1598,7 @@ func (s *Service) turnEnded(ctx context.Context, r SessionRef, meeting bool) {
 		s.afterSettle(context.WithoutCancel(ctx), func(ctx context.Context, machine, sid string) {
 			s.assistantTurnSettledFor(ctx, machine, sid, turn)
 		}, r.MachineID, r.SessionID)
+		s.afterSettle(context.WithoutCancel(ctx), s.reconcileRun, r.MachineID, r.SessionID)
 		s.afterSettle(context.WithoutCancel(ctx), s.conversationTopicsTurnSettled, r.MachineID, r.SessionID)
 		s.turnSettledHooks(context.WithoutCancel(ctx), r) // the modules' (the Inbox's Agents; seam_slots.go)
 		// What the turn said is tagged with its information categories (info_tag.go).

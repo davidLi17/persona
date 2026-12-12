@@ -95,16 +95,22 @@ func appShown(t *testing.T, h *Service, view string) (lastRunShown, map[string]a
 	}
 	for _, raw := range list.Tasks {
 		var v struct {
-			ID         string    `json:"id"`
-			LastRun    time.Time `json:"last_run"`
-			LastStatus string    `json:"last_status"`
-			LastError  string    `json:"last_error"`
+			ID          string    `json:"id"`
+			LastRun     time.Time `json:"last_run"`
+			LastStatus  string    `json:"last_status"`
+			LastPhase   string    `json:"last_phase"`
+			LastPhaseAt time.Time `json:"last_phase_at"`
+			LastError   string    `json:"last_error"`
 		}
 		var fields map[string]any
 		if err := json.Unmarshal(raw, &v); err != nil || json.Unmarshal(raw, &fields) != nil {
 			t.Fatalf("%s: %v (%s)", view, err, raw)
 		}
 		if v.ID == "brief" {
+			if !v.LastPhaseAt.IsZero() {
+				v.LastRun = v.LastPhaseAt
+				v.LastStatus = v.LastPhase
+			}
 			return lastRunShown{view: view, at: v.LastRun, status: v.LastStatus, reason: v.LastError}, fields
 		}
 	}
@@ -288,25 +294,26 @@ func TestAnOutcomeKeepsItsOwnRunsTime(t *testing.T) {
 
 	// The LastRun == of boundary: the run of the current LastRun records its outcome, and the next start keeps it.
 	start(at(14, 8, 45))
-	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runOK, SessionID: "s1", of: at(14, 8, 45)})
+	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runOK, SessionID: "s1", Of: at(14, 8, 45)})
 	start(at(15, 8, 45))
 	shown("the next run starting", at(14, 8, 45), runOK)
 
-	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runFailed, Error: "launcher failed", of: at(15, 8, 45)})
+	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runFailed, Error: "launcher failed", Of: at(15, 8, 45)})
 	shown("the daily run failed", at(15, 8, 45), runFailed)
 	// A Run now that never started its conversation: no session, so it does not cancel the daily run's retry.
 	start(at(15, 10, 0))
-	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runFailed, Error: "no machine", Manual: true, of: at(15, 10, 0)})
+	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runFailed, Error: "no machine", Manual: true, Of: at(15, 10, 0)})
 	shown("the Run now failed to start", at(15, 10, 0), runFailed)
 	// The daily run's automatic retry succeeds: its outcome goes with its own time, not the Run now's.
-	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runOK, SessionID: "s3", Retried: true, of: at(15, 10, 5)})
+	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runOK, SessionID: "s3", Retried: true, Of: at(15, 10, 5)})
 	shown("the retry succeeded", at(15, 10, 5), runOK)
 	start(at(16, 8, 45))
 	shown("the next day's run starting", at(15, 10, 5), runOK)
 }
 
-// Hold polling back so only the turn-end callback can finish these runs.
 func TestScheduledTurnOutcome(t *testing.T) {
+	t.Run("late completion", testRunHistoryPhases)
+	// Hold polling back so only the turn-end callback can finish the remaining cases.
 	ctx := t.Context()
 	loc := mustZone(t, "Asia/Shanghai")
 	start := time.Date(2026, 11, 16, 10, 0, 5, 0, loc)
@@ -341,8 +348,15 @@ func TestScheduledTurnOutcome(t *testing.T) {
 				snap, text := snapshotShown(t, h, loc, at)
 				app, _ := appShown(t, h, "tasks")
 				when := at.Format("01-02 15:04")
-				if !strings.Contains(list, "last run "+when+" "+status) || !strings.Contains(text, "上次"+when+" "+label) ||
-					snap.status != status || app.status != status || snap.reason != why || app.reason != why ||
+				phase, appStatus := status, status
+				if status == runRunning {
+					phase, appStatus = "accepted", "accepted"
+				}
+				if status == runOK {
+					phase = "succeeded"
+				}
+				if !strings.Contains(list, "last run "+when+" "+phase) || !strings.Contains(text, "上次"+when+" "+label) ||
+					snap.status != status || app.status != appStatus || snap.reason != why || app.reason != why ||
 					!strings.Contains(list, why) || !strings.Contains(text, why) {
 					t.Fatalf("want %s %q, got %+v %+v\n%s\n%s", status, why, snap, app, list, text)
 				}
@@ -354,7 +368,8 @@ func TestScheduledTurnOutcome(t *testing.T) {
 					Status: proto.StatusDone, State: proto.StateIdle, UpdatedAt: time.Now(), TurnErrorCode: code, TurnError: message}
 				if message == "" {
 					row.LastText = "Report complete"
-					f.setItems(proto.Item{ID: "reply", Role: "assistant", Kind: proto.KindText, Text: row.LastText})
+					f.setItems(proto.Item{ID: "ask", Role: "user", Kind: proto.KindText, Text: task.Prompt, Source: &proto.MessageSource{Kind: proto.SourcePatrol, ScheduleRunID: run.ID}},
+						proto.Item{ID: "reply", Role: "assistant", Kind: proto.KindText, Text: row.LastText}, proto.Item{ID: "end", Kind: "turn_duration", Role: "assistant"})
 				}
 				f.setSessions(run.MachineID, row)
 				h.assistantTurnSettled(ctx, run.MachineID, run.SessionID)

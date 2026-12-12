@@ -10,8 +10,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// scheduledLimitRetry is everything watchScheduledRun's post-limit tail needs. RunOf is the unexported ScheduleRun.of
-// field, kept separately so JSON recovery does not turn it into a different zero value.
+// scheduledLimitRetry is everything watchScheduledRun's post-limit tail needs. RunOf preserves the start time
+// for waits written before ScheduleRun included it.
 type scheduledLimitRetry struct {
 	Run         ScheduleRun `json:"run"`
 	RunOf       time.Time   `json:"run_of"`
@@ -173,7 +173,9 @@ func (s *Service) recoverScheduledLimitRetry(ctx context.Context, w delayedWait)
 		return true
 	}
 	run := retry.Run
-	run.of = retry.RunOf
+	run.Of = retry.RunOf
+	run.DeliveryUnknown = true
+	run.Phase = assistantwire.ScheduleUnconfirmed
 	body := i18n.T(s.lang(ctx), "assistant-schedule.retry_unknown")
 	streak, err := s.updateRunResultMissing(run, runFailed, body, true)
 	if err != nil {
@@ -196,7 +198,7 @@ func (s *Service) recoverScheduledLimitRetry(ctx context.Context, w delayedWait)
 		if s.exitPolicy(ctx, text, run.SessionID, space).Redact {
 			name, _ = s.redactedNotice(ctx, s.lang(ctx), space)
 		}
-		retryTitle := i18n.T(s.lang(ctx), "assistant-schedule.run_failed", i18n.Args{"name": name})
+		retryTitle := i18n.T(s.lang(ctx), "assistant-schedule.run_unconfirmed", i18n.Args{"name": name})
 		notifID := "ntf_" + randomHex(8)
 		res, err := s.pushResult(withCard(ctx, cardScheduleLimitRetry), Notification{ID: notifID, Subtitle: retry.MachineName, DeviceID: run.MachineID, SessionID: run.SessionID,
 			Title: retryTitle, Body: body})
@@ -212,7 +214,6 @@ func (s *Service) recoverScheduledLimitRetry(ctx context.Context, w delayedWait)
 				taskID:     run.RefID,
 				taskTitle:  name,
 				runID:      run.ID,
-				runStatus:  assistantwire.NotificationRunStatusFailed,
 				space:      space,
 				spaceKnown: spaceKnown,
 				held:       res.Held,

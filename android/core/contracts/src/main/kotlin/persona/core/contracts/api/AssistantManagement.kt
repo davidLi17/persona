@@ -337,6 +337,8 @@ data class ScheduledTask(
     val cron: String? = null,
     /** Read-only hub wording for [cron] in the reader's language; never written back in [editable]. */
     @SerialName("cron_text") val cronText: String? = null,
+    @SerialName("last_phase") val lastPhase: String? = null,
+    @SerialName("last_phase_at") val lastPhaseAt: String? = null,
 ) {
     val pushesOnlyAsked: Boolean get() = push == PUSH_ASKED
 
@@ -395,6 +397,10 @@ data class Run(
     @SerialName("ref_id") val refId: String = "",
     /** When it was meant to run; [at] after this is how late it ran. */
     val due: String? = null,
+    val phase: String? = null,
+    @SerialName("delivery_unknown") val deliveryUnknown: Boolean = false,
+    @SerialName("origin_machine_id") val originMachineId: String? = null,
+    @SerialName("origin_session_id") val originSessionId: String? = null,
 )
 
 @Serializable

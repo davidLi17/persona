@@ -121,7 +121,7 @@ func TestScheduledProviderFailureRetriesAtAdvertisedRecoveryTime(t *testing.T) {
 				s.putWork(context.Background(), db.SessionWork{MachineID: "server", SessionID: "s1", TurnAt: now,
 					Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, TurnAt: now, At: now}})
 
-				run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: now, At: now, of: now}
+				run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: now, At: now, Of: now}
 				run.ID = s.recordRun(run)
 
 				done := make(chan struct{})
@@ -274,7 +274,7 @@ func testScheduledProviderRecoveryRetrySurvivesRestart(t *testing.T, st Store) {
 	first.putWork(context.Background(), db.SessionWork{MachineID: "server", SessionID: "s1", TurnAt: turnAt,
 		Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, TurnAt: turnAt, At: turnAt}})
 
-	run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: due, At: turnAt, of: turnAt}
+	run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: due, At: turnAt, Of: turnAt}
 	run.ID = first.recordRun(run)
 
 	go first.watchScheduledRun(run, task, Device{ID: "server", Name: "Example computer"})
@@ -372,7 +372,7 @@ func TestScheduledProviderRecoveryPendingTransientWakeNeverReplays(t *testing.T)
 		f.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, State: proto.StateUnread,
 			Assistant: true, TurnError: errText, TurnErrorKind: proto.TurnErrorTransient, UpdatedAt: now})
 
-		run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: now, At: now, of: now}
+		run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: now, At: now, Of: now}
 		run.ID = s.recordRun(run)
 
 		done := make(chan struct{})
@@ -502,7 +502,7 @@ func TestScheduledProviderFailureFallbackOnMissingMalformedOrPastMetadata(t *tes
 				s.putWork(context.Background(), db.SessionWork{MachineID: "server", SessionID: "s1", TurnAt: now,
 					Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, TurnAt: now, At: now}})
 
-				run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: now, At: now, of: now}
+				run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: now, At: now, Of: now}
 				run.ID = s.recordRun(run)
 
 				done := make(chan struct{})
@@ -610,7 +610,7 @@ func TestScheduledProviderRecoveryRetainsTaskRevalidationOnMissingSession(t *tes
 
 		s.putWork(context.Background(), db.SessionWork{MachineID: "server", SessionID: "s1", TurnAt: now,
 			Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, TurnAt: now, At: now}})
-		run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: now, At: now, of: now}
+		run := ScheduleRun{RefID: task.ID, Status: runOK, MachineID: "server", SessionID: "s1", Due: now, At: now, Of: now}
 		run.ID = s.recordRun(run)
 
 		done := make(chan struct{})

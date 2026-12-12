@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -32,6 +33,7 @@ type scheduledRunDispatch struct {
 	Report    bool      `json:"report,omitempty"`
 	PageID    string    `json:"page_id,omitempty"`
 
+	RunManual       bool      `json:"run_manual,omitempty"`
 	RunID           string    `json:"run_id,omitempty"`
 	RunAt           time.Time `json:"run_at,omitzero"`
 	RunOf           time.Time `json:"run_of,omitzero"`
@@ -47,8 +49,9 @@ type scheduledRunDispatch struct {
 
 func (d *scheduledRunDispatch) setWatching(run ScheduleRun, machineName, promptRunID string, quietOK bool, stateRunKey string, stateRevision uint64) {
 	d.RunID = run.ID
+	d.RunManual = run.Manual
 	d.RunAt = run.At.UTC()
-	d.RunOf = run.of.UTC()
+	d.RunOf = run.Of.UTC()
 	d.RunMachineID = run.MachineID
 	d.RunMachineName = machineName
 	d.RunSessionID = run.SessionID
@@ -404,7 +407,7 @@ func (s *Service) recordScheduledDispatchSkip(ctx context.Context, cur Task, w d
 		Status: runSkipped,
 		Error:  reason,
 		Ended:  ended,
-		of:     d.StartedAt,
+		Of:     d.StartedAt,
 	}
 	_, err := s.recordRecoveredDispatchRun(ctx, run, ended)
 	return err
@@ -418,6 +421,7 @@ func (s *Service) recordRecoveredDispatchRun(ctx context.Context, r ScheduleRun,
 		return false, err
 	}
 	i := slices.IndexFunc(sc.runs, func(x ScheduleRun) bool { return x.ID == r.ID })
+	r.Phase = recordedPhase(r, r.Status)
 	wasOK := false
 	if i < 0 {
 		sc.runs = append(sc.runs, r)
@@ -426,6 +430,8 @@ func (s *Service) recordRecoveredDispatchRun(ctx context.Context, r ScheduleRun,
 	} else {
 		wasOK = sc.runs[i].Status == runOK
 		sc.runs[i].Status, sc.runs[i].Error = r.Status, r.Error
+		sc.runs[i].Phase = r.Phase
+		sc.runs[i].OriginMachineID, sc.runs[i].OriginSessionID = r.OriginMachineID, r.OriginSessionID
 		if r.DeliveryUnknown {
 			sc.runs[i].DeliveryUnknown = true
 		}
@@ -438,7 +444,8 @@ func (s *Service) recordRecoveredDispatchRun(ctx context.Context, r ScheduleRun,
 			sc.tasks[j].Enabled = false
 			sc.tasks[j].DisabledAt = r.At.UTC()
 		}
-		sc.tasks[j].ended(r.Status, r.Error, r.of)
+		sc.tasks[j].ended(r.Status, r.Error, r.Of)
+		sc.tasks[j].LastPhase = r.Phase
 	}
 	streakTask, streakN, streak := streakToldLocked(sc, i, wasOK)
 	streakRun := sc.runs[i]
@@ -481,7 +488,7 @@ func (s *Service) recoverClaimedScheduledDispatch(ctx context.Context, w delayed
 
 	if foundRun {
 		if (existing.Status == runRunning || existing.Status == runOK) && existing.MachineID != "" && existing.SessionID != "" {
-			existing.of = d.StartedAt
+			existing.Of = d.StartedAt
 			machineName := ""
 			if m, ok := s.device(ctx, existing.MachineID); ok {
 				machineName = m.Name
@@ -551,7 +558,10 @@ func (s *Service) recoverUnknownScheduledDispatch(ctx context.Context, w delayed
 		Status:          runFailed,
 		Error:           body,
 		DeliveryUnknown: true,
-		of:              d.StartedAt,
+		Phase:           assistantwire.ScheduleUnconfirmed,
+		OriginMachineID: d.MachineID,
+		OriginSessionID: d.SessionID,
+		Of:              d.StartedAt,
 	}
 	streak, err := s.recordRecoveredDispatchRun(ctx, run, false)
 	if err != nil {
@@ -605,7 +615,7 @@ func (s *Service) recoverScheduledDispatchWatch(ctx context.Context, w delayedWa
 	sc.mu.Unlock()
 
 	// Older hubs stored ok while the turn was still in flight.
-	if runFound && run.Status != runRunning && run.Status != runOK {
+	if runFound && (run.Status != runRunning && run.Status != runOK || run.Phase != "" && run.Phase != assistantwire.ScheduleAccepted && run.Phase != assistantwire.ScheduleRunning) {
 		if err := s.completeScheduledDispatchWatch(context.Background(), w.ID, w.Claim, d.RunID); err != nil {
 			s.logf("clear completed scheduled watcher %s: %v", w.ID, err)
 			return false
@@ -615,6 +625,8 @@ func (s *Service) recoverScheduledDispatchWatch(ctx context.Context, w delayedWa
 	if !runFound {
 		run = ScheduleRun{
 			ID:           d.RunID,
+			Manual:       d.RunManual,
+			Phase:        assistantwire.ScheduleAccepted,
 			Kind:         d.Kind,
 			RefID:        d.TaskID,
 			Title:        task.label(),
@@ -624,10 +636,15 @@ func (s *Service) recoverScheduledDispatchWatch(ctx context.Context, w delayedWa
 			MachineID:    d.RunMachineID,
 			SessionID:    d.RunSessionID,
 			Conversation: d.RunConversation,
-			of:           d.RunOf,
+			Of:           d.RunOf,
 		}
 	} else {
-		run.of = d.RunOf
+		if !d.RunOf.IsZero() {
+			run.Of = d.RunOf
+		}
+		if run.Phase == "" {
+			run.Phase = assistantwire.ScheduleAccepted
+		}
 	}
 	run.noticeOrigin = failureNoticeOrigin{MachineID: d.MachineID, SessionID: d.SessionID}
 	run.noticeOriginSet = true
@@ -640,6 +657,7 @@ func (s *Service) recoverScheduledDispatchWatch(ctx context.Context, w delayedWa
 	}
 	if remaining <= 0 || run.MachineID == "" || run.SessionID == "" {
 		s.updateRun(run, runUnknown, "")
+		s.reconcileRun(ctx, run.MachineID, run.SessionID)
 		s.abandonFailureNoticeRun(task, run)
 		if err := s.completeScheduledDispatchWatch(context.Background(), w.ID, w.Claim, run.ID); err != nil {
 			s.logf("clear expired scheduled watcher %s: %v", w.ID, err)

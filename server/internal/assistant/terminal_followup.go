@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -13,6 +14,7 @@ const terminalFollowupTool = "terminal_followup"
 func (s *Service) runTerminalFollowup(ctx context.Context, t Task, run ScheduleRun, due, now time.Time, manual bool) (proto.Session, error) {
 	run.MachineID, run.SessionID, run.Conversation = t.MachineID, t.SessionID, "source"
 	run.ID = "run_" + randomHex(12)
+	t.promptRunID = run.ID
 	text := s.directionTaskPrompt(ctx, t, due, now, s.location(ctx), manual, s.kbReady(ctx))
 	id := fmt.Sprintf("terminal-followup:%s:%d", t.ID, due.UnixNano())
 	row, known := s.nodeSession(t.MachineID, t.SessionID)
@@ -27,7 +29,7 @@ func (s *Service) runTerminalFollowup(ctx context.Context, t Task, run ScheduleR
 		if s.queueRelay(t.SessionID, msg) == 0 {
 			return s.failTaskRun(ctx, t, run, localTerminalRefusal(), false)
 		}
-		run.Status = runOK // this follow-up only enqueues a relay, with no scheduled turn to watch
+		run.Status, run.Phase = runUnknown, assistantwire.ScheduleUnconfirmed // the queued relay has no scheduled turn to watch
 		run.ConversationReason = "source_busy_queued"
 		s.recordRun(run)
 		s.publish(ctx)

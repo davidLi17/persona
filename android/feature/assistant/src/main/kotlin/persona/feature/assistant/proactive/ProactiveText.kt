@@ -204,20 +204,26 @@ internal fun rememberProactiveText(): ProactiveText {
 }
 
 internal enum class RunOutcome(@StringRes val word: Int) {
+    Accepted(R.string.assistant_proactive_outcome_accepted),
+    Running(R.string.assistant_proactive_outcome_running),
+    Unconfirmed(R.string.assistant_proactive_outcome_unconfirmed),
     Ran(R.string.assistant_proactive_outcome_ran),
     Failed(R.string.assistant_proactive_outcome_failed),
     Skipped(R.string.assistant_proactive_outcome_skipped),
     Unknown(R.string.assistant_proactive_outcome_unknown),
 }
 
-internal fun outcomeOf(status: String?) = when (status) {
-    "ok" -> RunOutcome.Ran
+internal fun outcomeOf(status: String?, phase: String?) = when (phase ?: status) {
+    "accepted" -> RunOutcome.Accepted
+    "running" -> RunOutcome.Running
+    "unconfirmed" -> RunOutcome.Unconfirmed
+    "succeeded" -> RunOutcome.Ran
     "failed" -> RunOutcome.Failed
     "skipped" -> RunOutcome.Skipped
     else -> RunOutcome.Unknown
 }
 
-internal val Run.outcome: RunOutcome get() = outcomeOf(status)
+internal val Run.outcome: RunOutcome get() = if (deliveryUnknown) RunOutcome.Unconfirmed else outcomeOf(status, phase)
 
 /** What happened, in a few words: "On time", "Run by hand", or why it did not run. */
 internal fun Run.detail(say: ProactiveText): String = when (outcome) {
@@ -226,12 +232,15 @@ internal fun Run.detail(say: ProactiveText): String = when (outcome) {
     RunOutcome.Failed -> (hubErrorText(say, error)?.let { say.string(R.string.assistant_proactive_failed_because, it) } ?: say.string(outcome.word))
         .let { if (manual) say.string(R.string.assistant_proactive_run_manually_suffix, it) else it }
     RunOutcome.Skipped -> hubErrorText(say, error)?.let { say.string(R.string.assistant_proactive_skipped_because, it) } ?: say.string(outcome.word)
-    RunOutcome.Unknown -> say.string(outcome.word)
+    RunOutcome.Accepted, RunOutcome.Running, RunOutcome.Unconfirmed, RunOutcome.Unknown -> say.string(outcome.word)
 }
 
 /** The conversation a run started, when it started one. */
 internal fun Run.conversation(fallbackMachine: String?): SessionKey? {
-    val session = sessionId?.takeIf { it.isNotBlank() } ?: return null
+    val session = sessionId?.takeIf { it.isNotBlank() } ?: run {
+        val source = originSessionId?.takeIf { it.isNotBlank() } ?: return null
+        return originMachineId?.takeIf { it.isNotBlank() }?.let { SessionKey(it, source) }
+    }
     val machine = machineId?.takeIf { it.isNotBlank() } ?: fallbackMachine?.takeIf { it.isNotBlank() } ?: return null
     return SessionKey(machine, session)
 }
@@ -280,7 +289,6 @@ internal fun failureReason(say: ProactiveText, error: Throwable): String {
 internal fun LastRun.line(say: ProactiveText, now: Instant, zone: ZoneId): String {
     val word = when {
         outcome == RunOutcome.Ran && manual -> say.string(R.string.assistant_proactive_run_manually)
-        outcome == RunOutcome.Unknown -> say.string(RunOutcome.Ran.word)
         else -> say.string(outcome.word)
     }
     val what = hubErrorText(say, error)?.takeIf { outcome != RunOutcome.Ran }

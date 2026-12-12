@@ -48,7 +48,7 @@ func TestUntilExpiresAnIntervalThatIsAlreadyDue(t *testing.T) {
 	runs := scheduleRuns(h)
 	if len(runs) != 1 || runs[0].Status != runSkipped || runs[0].Error != reason || runs[0].RefID != "p" ||
 		runs[0].Kind != got.kind() || runs[0].Title != "巡检" || !runs[0].Due.Equal(end.UTC()) ||
-		!runs[0].At.Equal(now.UTC()) || !runs[0].of.Equal(now.UTC()) || !runs[0].Ended {
+		!runs[0].At.Equal(now.UTC()) || !runs[0].Of.Equal(now.UTC()) || !runs[0].Ended {
 		t.Fatalf("skipped run: %+v", runs)
 	}
 }

@@ -19,11 +19,11 @@ func failureNoticeTask() Task {
 }
 
 func failureNoticeRun(at time.Time, text string) ScheduleRun {
-	return ScheduleRun{ID: "run_" + randomHex(6), RefID: "p", Title: "Patrol", Status: runFailed, Error: text, At: at, of: at}
+	return ScheduleRun{ID: "run_" + randomHex(6), RefID: "p", Title: "Patrol", Status: runFailed, Error: text, At: at, Of: at}
 }
 
 func successNoticeRun(at time.Time) ScheduleRun {
-	return ScheduleRun{ID: "run_" + randomHex(6), RefID: "p", Title: "Patrol", Status: runOK, At: at, of: at}
+	return ScheduleRun{ID: "run_" + randomHex(6), RefID: "p", Title: "Patrol", Status: runOK, At: at, Of: at}
 }
 
 func newFailureNoticeService(t *testing.T) (*Service, *fakeHub) {
@@ -589,7 +589,7 @@ func TestFailureNoticeNeedsYouAndBusySkipsDoNotRecover(t *testing.T) {
 	if p := f.pushed(); len(p) != 1 {
 		t.Fatalf("failure alert: %+v", p)
 	}
-	s.settleFailureNoticeNeutral(failureNoticeTask(), ScheduleRun{ID: "run_needs", RefID: "p", Status: runOK, At: now.Add(time.Minute), of: now.Add(time.Minute)})
+	s.settleFailureNoticeNeutral(failureNoticeTask(), ScheduleRun{ID: "run_needs", RefID: "p", Status: runOK, At: now.Add(time.Minute), Of: now.Add(time.Minute)})
 	s.recordRun(ScheduleRun{Kind: "routine", RefID: "p", Title: "Patrol", Status: runSkipped, Error: "busy", At: now.Add(2 * time.Minute)})
 	if p := f.pushed(); len(p) != 1 {
 		t.Fatalf("NeedsYou or a busy skip fabricated a recovery: %+v", p)

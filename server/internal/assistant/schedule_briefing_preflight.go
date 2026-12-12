@@ -172,8 +172,8 @@ func (s *Service) recordQuietBriefingSkip(ctx context.Context, run ScheduleRun, 
 		return false
 	}
 	tasks := slices.Clone(sc.tasks)
-	if !tasks[i].LastRun.After(run.of) {
-		tasks[i].ended(run.Status, run.Error, run.of)
+	if !tasks[i].LastRun.After(run.Of) {
+		tasks[i].ended(run.Status, run.Error, run.Of)
 	}
 	err = s.saveScheduleLocked(sc, tasks, []ScheduleRun{run})
 	sc.mu.Unlock()

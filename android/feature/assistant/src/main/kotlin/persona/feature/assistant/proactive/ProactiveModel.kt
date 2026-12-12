@@ -316,9 +316,9 @@ internal data class ProactiveState(
         runsOf(task.id)?.firstOrNull()?.let { run ->
             return LastRun(parseTime(run.at), run.outcome, run.error, run.conversation(assistantMachine), run.manual)
         }
-        val at = parseTime(task.lastRun) ?: return null
+        val at = parseTime(task.lastPhaseAt ?: task.lastRun) ?: return null
         val session = task.lastSessionId?.takeIf { it.isNotBlank() }
-        return LastRun(at, outcomeOf(task.lastStatus), task.lastError,
+        return LastRun(at, outcomeOf(task.lastStatus, task.lastPhase), task.lastError,
             session?.let { id -> assistantMachine?.let { SessionKey(it, id) } })
     }
 }
