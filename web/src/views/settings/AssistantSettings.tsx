@@ -34,6 +34,7 @@ import { SkillsGroup } from "./Skills";
 import { lazyPage } from "../../lib/lazy-page";
 import { textareaClass } from "../assistant/parts";
 import { MemoryDialog, MemoryRow } from "./AssistantMemory";
+import { MemoryImprovements } from "./MemoryImprovements";
 import { PersonaAvatar, usePersona } from "../assistant/Persona";
 import { TaskTrust } from "./TaskTrust";
 import { DirectionNotes, directionNotesDeps } from "./DirectionNotes";
@@ -252,7 +253,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
   const [outboundRevision, setOutboundRevision] = useState(0);
   const outboundChanged = useCallback(() => setOutboundRevision(n => n + 1), []);
   const [notesSaves] = useState(() => aboutMeSaves(manager, owner));
-  const scopedApi: typeof api = (path, init) => api(path, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), [MANAGER_HEADER]: manager } });
+  const scopedApi = useCallback<typeof api>((path, init) => api(path, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), [MANAGER_HEADER]: manager } }), [manager]);
   const [directionNotes] = useState(() => directionNotesDeps(scopedApi));
   const persona = usePersona();
   const defaultId = useKnownDefault();
@@ -1313,6 +1314,8 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
           <span className="flex-1 text-[13px] font-medium text-ink">{t("settings-assistantsettings.memory")}</span>
           {files && entries.length > 0 && <span className="text-[11.5px] text-ink-3 tabular-nums">{t("settings-assistantsettings.memory_count", { count: entries.length })}</span>}
         </div>
+        <MemoryImprovements scopedApi={scopedApi} manager={manager} entries={entries} onOpen={setOpen}
+          reveal={revealAnchor === "memory-improvements" || settingsHash === "memory-improvements"} />
         {files === null ? (
           <div className="px-4 py-4">
             <Loading />
