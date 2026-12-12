@@ -24,24 +24,30 @@ type improvementRef struct {
 }
 
 type improvement struct {
-	ID          string           `json:"id"`
-	Scope       string           `json:"scope"`
-	Quote       string           `json:"quote"`
-	Previous    string           `json:"previous,omitempty"`
-	Change      string           `json:"change"`
-	At          time.Time        `json:"at"`
-	Source      *improvementRef  `json:"source,omitempty"`
-	Conflicts   []improvementRef `json:"conflicts"`
-	Status      string           `json:"status"`
-	Evidence    []improvementRef `json:"evidence"`
-	Usage       string           `json:"usage,omitempty"`
-	Condition   string           `json:"condition,omitempty"`
-	Alternative string           `json:"alternative,omitempty"`
-	Reason      string           `json:"reason,omitempty"`
-	ReviewWhen  string           `json:"review_when,omitempty"`
-	Score       *int             `json:"score,omitempty"`
-	ScoreReason string           `json:"score_reason,omitempty"`
-	WikiStatus  string           `json:"wiki_status,omitempty"`
+	Topic                  string           `json:"topic"`
+	Choice                 string           `json:"choice"`
+	Correction             string           `json:"correction,omitempty"`
+	CorrectionConversation string           `json:"correction_conversation,omitempty"`
+	CorrectionMessageID    string           `json:"correction_message_id,omitempty"`
+	ScorePending           bool             `json:"score_pending,omitempty"`
+	ID                     string           `json:"id"`
+	Scope                  string           `json:"scope"`
+	Quote                  string           `json:"quote"`
+	Previous               string           `json:"previous,omitempty"`
+	Change                 string           `json:"change"`
+	At                     time.Time        `json:"at"`
+	Source                 *improvementRef  `json:"source,omitempty"`
+	Conflicts              []improvementRef `json:"conflicts"`
+	Status                 string           `json:"status"`
+	Evidence               []improvementRef `json:"evidence"`
+	Usage                  string           `json:"usage,omitempty"`
+	Condition              string           `json:"condition,omitempty"`
+	Alternative            string           `json:"alternative,omitempty"`
+	Reason                 string           `json:"reason,omitempty"`
+	ReviewWhen             string           `json:"review_when,omitempty"`
+	Score                  *int             `json:"score,omitempty"`
+	ScoreReason            string           `json:"score_reason,omitempty"`
+	WikiStatus             string           `json:"wiki_status,omitempty"`
 }
 
 var retryOwnerWiki func(context.Context, *Service, []OwnerDecision)
@@ -99,6 +105,8 @@ func (s *Service) reviewImprovements(ctx context.Context) {
 func (s *Service) improvementFor(ctx context.Context, d OwnerDecision, scan bool) improvement {
 	row := improvement{
 		ID: d.ID, Quote: d.Quote, Previous: d.Replaces, At: d.At,
+		Topic: d.Topic, Choice: d.Choice, Correction: d.Correction, CorrectionConversation: d.CorrectionConversation,
+		CorrectionMessageID: d.CorrectionMessageID, ScorePending: d.Correction != "",
 		Scope: "未指定项目", Change: d.Choice, Usage: "decision",
 		Condition: d.Condition, Alternative: d.Alternative, Reason: d.Reason, ReviewWhen: d.ReviewWhen,
 		Status: "pending", Conflicts: []improvementRef{}, Evidence: []improvementRef{},

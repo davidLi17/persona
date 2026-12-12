@@ -106,6 +106,19 @@ func (w localWiki) write(ctx context.Context, d OwnerDecision, previous wikiRece
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
+	// A direct edit inherits the original model's target, which can still
+	// say "new" or name the pre-sync revision. Only advance that target to
+	// this topic's last verified write. The bridge checks the actual file
+	// against this receipt under the engine lock, never against a fresh read.
+	if d.Correction != "" && previous.Anchor != "" && previous.Revision != "" {
+		if d.WikiAnchor == "new" && previous.Anchor == "memory.persona."+wikiKey(d) {
+			d.WikiAnchor = previous.Anchor
+		}
+		if d.WikiAnchor != previous.Anchor {
+			return wikiReceipt{State: "conflict"}
+		}
+		d.WikiRevision = "full-" + previous.Revision
+	}
 	var result wikiReceipt
 	request := map[string]string{
 		"key": wikiKey(d), "scope": d.Scope, "project": d.Project,

@@ -53,7 +53,12 @@ func ownerEvidence(d OwnerDecision, current []OwnerDecision) ownerSemanticInput 
 		if v.Project != d.Project && v.Scope != "personal" {
 			continue
 		}
-		in.Current = append(in.Current, ownerPrior{v.ID, v.Topic, v.scopeName(), v.Kind, v.Choice, clip(v.Quote, 400), v.Condition, v.Alternative, v.Reason, v.ReviewWhen})
+		quote := clip(v.Quote, 400)
+		if v.Correction != "" {
+			// Only the effective fields are current. The original utterance may contain a transcription error.
+			quote = ""
+		}
+		in.Current = append(in.Current, ownerPrior{v.ID, v.Topic, v.scopeName(), v.Kind, v.Choice, quote, v.Condition, v.Alternative, v.Reason, v.ReviewWhen})
 		if len(in.Current) >= 48 {
 			break
 		}
