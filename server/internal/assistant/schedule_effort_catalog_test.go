@@ -85,7 +85,7 @@ func TestScheduledAssistantUsesExecutionCatalog(t *testing.T) {
 					s.runDue(t.Context(), time.Now().Add(time.Second))
 				}
 				runs := waitRuns(t, s, 1)
-				if len(runs) != 1 || runs[0].RefID != task.ID || runs[0].Status != runOK || f.sent() != 1 {
+				if len(runs) != 1 || runs[0].RefID != task.ID || runs[0].Status != runRunning || f.sent() != 1 {
 					t.Fatalf("scheduled dispatch: runs=%+v sends=%d", runs, f.sent())
 				}
 				got := f.lastSend(t)
@@ -177,8 +177,8 @@ func TestScheduledConfigurationFailureIsNotRetried(t *testing.T) {
 						t.Fatalf("briefing fallback notices=%d, want one", got)
 					}
 				} else {
-					if got := len(f.pushed()); got != 0 {
-						t.Fatalf("non-briefing schedule_failed pushed=%d, want 0", got)
+					if got := f.pushed(); len(got) != 1 || got[0].Level != assistantwire.LevelP0 {
+						t.Fatalf("want one urgent configuration failure notice, got %+v", got)
 					}
 					if !hasRelayFrom(s, "main", cardScheduleFailed, "") {
 						t.Fatalf("non-briefing schedule_failed did not route to main: %+v", laterFor(s, "main"))

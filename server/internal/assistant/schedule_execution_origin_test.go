@@ -104,7 +104,7 @@ func TestTaskExecutionFreshRecurringTaskKeepsOriginAndUsesOverrides(t *testing.T
 			s.sched.inflight.Wait()
 		}
 		got := waitRuns(t, s, i)[i-1]
-		if got.Status != runOK || got.SessionID == "" || got.SessionID == "origin" || got.SessionID == last ||
+		if got.Status != runRunning || got.SessionID == "" || got.SessionID == "origin" || got.SessionID == last ||
 			got.MachineID != "remote" || got.Conversation != "new" || got.Manual != (i == 3) {
 			t.Fatalf("run %d did not make a fresh task conversation: %+v", i, got)
 		}

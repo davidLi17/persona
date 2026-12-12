@@ -245,7 +245,7 @@ func TestTaskExecutionCompatibilityWaitDispatchesOnce(t *testing.T) {
 					}
 				}
 				runs := taskExecutionRuns(fx.s)
-				if len(runs) != 1 || runs[0].Status != runOK || runs[0].DeliveryUnknown || runs[0].SessionID != result.session.SessionID {
+				if len(runs) != 1 || runs[0].Status != runRunning || runs[0].DeliveryUnknown || runs[0].SessionID != result.session.SessionID {
 					t.Fatalf("compatible dispatch history: %+v", runs)
 				}
 

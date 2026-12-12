@@ -104,7 +104,7 @@ func TestBriefingPreflightFourthWeekdayRunsAfterRestart(t *testing.T) {
 	}
 	restartedHub := readyHub()
 	s = newServiceOn(t, restartedHub, st)
-	if got := runDueBriefing(t, s, "morning", thursday.AddDate(0, 0, 5)); got.Status != runOK || got.Quiet || got.SessionID == "" || restartedHub.sent() != 1 {
+	if got := runDueBriefing(t, s, "morning", thursday.AddDate(0, 0, 5)); got.Status != runRunning || got.Quiet || got.SessionID == "" || restartedHub.sent() != 1 {
 		t.Fatalf("fourth weekday after restart: %+v, %d sends", got, restartedHub.sent())
 	}
 	if got := runDueBriefing(t, s, "morning", thursday.AddDate(0, 0, 6)); !got.quietBriefingSkip() || restartedHub.sent() != 1 {
@@ -169,7 +169,7 @@ func TestBriefingPreflightLetsSignalsAndUnknownsRun(t *testing.T) {
 				}
 				return
 			}
-			if got.Status != runOK || got.Quiet || got.SessionID == "" || f.sent() != 1 {
+			if got.Status != runRunning || got.Quiet || got.SessionID == "" || f.sent() != 1 {
 				t.Fatalf("dispatch: %+v, sends=%d", got, f.sent())
 			}
 		})
@@ -201,7 +201,7 @@ func TestBriefingPreflightPreservesShellCheck(t *testing.T) {
 			return proto.RoutineCheckResult{ExitCode: result, Reason: "Owner's condition"}, nil
 		})
 		got := runDueBriefing(t, s, "morning", now)
-		if got.Quiet || result == 0 && (got.Status != runOK || f.sent() != 1) ||
+		if got.Quiet || result == 0 && (got.Status != runRunning || f.sent() != 1) ||
 			result == 1 && (!got.ConditionSkipped || got.Error != "Owner's condition" || f.sent() != 0) {
 			t.Fatalf("shell exit %d: %+v, sends=%d", result, got, f.sent())
 		}
@@ -231,7 +231,7 @@ func TestBriefingPreflightFloorRequiresConsecutiveWeekdays(t *testing.T) {
 
 func TestBriefingPreflightUnavailableModulePreservesDispatch(t *testing.T) {
 	s, f, _, now := briefingPreflightFixture(t, "morning", Options{ModulesOff: withOptIn("briefing")}, nil)
-	if got := runDueBriefing(t, s, "morning", now); got.Status != runOK || got.Quiet || got.SessionID == "" || f.sent() != 1 {
+	if got := runDueBriefing(t, s, "morning", now); got.Status != runRunning || got.Quiet || got.SessionID == "" || f.sent() != 1 {
 		t.Fatalf("dispatch without a briefing runner: %+v, sends=%d", got, f.sent())
 	}
 }
@@ -256,7 +256,7 @@ func TestBriefingPreflightRunsIfQuietReceiptCannotBeSaved(t *testing.T) {
 	_, _, st, now := briefingPreflightFixture(t, "morning", Options{}, nil)
 	f := readyHub()
 	s := newServiceOn(t, f, quietBriefingWriteFailure{st})
-	if got := runDueBriefing(t, s, "morning", now); got.Status != runOK || got.Quiet || f.sent() != 1 {
+	if got := runDueBriefing(t, s, "morning", now); got.Status != runRunning || got.Quiet || f.sent() != 1 {
 		t.Fatalf("dispatch after rejected receipt: %+v, sends=%d", got, f.sent())
 	}
 }

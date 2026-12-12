@@ -117,7 +117,7 @@ func TestSchedulerRunsCronTasks(t *testing.T) {
 			cronRun = &runs[i]
 		}
 	}
-	if cronRun == nil || !cronRun.Due.Equal(at(11, 9, 0)) || cronRun.Status != runOK || cronRun.Kind != "routine" {
+	if cronRun == nil || !cronRun.Due.Equal(at(11, 9, 0)) || cronRun.Status != runRunning || cronRun.Kind != "routine" {
 		t.Fatalf("the cron task ran at 09:00: %+v", runs)
 	}
 	sentPrompt := false

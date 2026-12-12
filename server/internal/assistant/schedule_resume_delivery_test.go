@@ -130,7 +130,7 @@ func TestTaskResumeConfirmedUnsentRetriesOnce(t *testing.T) {
 						t.Fatalf("after retry delay: attempts=%d effects=%d runs=%+v", attempts.Load(), effects.Load(), runs)
 					}
 					if retry {
-						status, session := runOK, "prior"
+						status, session := runRunning, "prior"
 						if persistent {
 							status, session = runFailed, ""
 							if len(f.pushed()) != 2 {
@@ -199,7 +199,7 @@ func TestTaskResumeModelPreparationRetriesBeforeSend(t *testing.T) {
 		time.Sleep(runRetryDelay) // sleep-ok: advance the synctest clock past the production retry boundary, no wall time
 		synctest.Wait()
 		_, runs = scheduleState(s)
-		if sends.Load() != 1 || len(runs) != 2 || !runs[1].Retried || runs[1].Status != runOK || runs[1].SessionID != "prior" {
+		if sends.Load() != 1 || len(runs) != 2 || !runs[1].Retried || runs[1].Status != runRunning || runs[1].SessionID != "prior" {
 			t.Fatalf("preparation failure did not retain one retry: sends=%d runs=%+v", sends.Load(), runs)
 		}
 		time.Sleep(2 * runRetryDelay) // sleep-ok: advance the synctest clock past the production retry boundary, no wall time

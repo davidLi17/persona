@@ -322,7 +322,7 @@ func TestScheduleSentRunSurvivesOutcomeWriteFailure(t *testing.T) {
 			task, _ := taskByID(s, "once")
 			_, runs := scheduleState(s)
 			r := runs[len(runs)-1]
-			if task.Enabled || task.RunSessionID == "" || task.RunSessionID != r.SessionID || r.Status != runOK {
+			if task.Enabled || task.RunSessionID == "" || task.RunSessionID != r.SessionID || r.Status != runRunning {
 				t.Fatalf("executed work or its conversation was rolled back: %+v, %+v", task, r)
 			}
 			st.failWrites("")

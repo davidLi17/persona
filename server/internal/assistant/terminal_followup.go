@@ -27,6 +27,7 @@ func (s *Service) runTerminalFollowup(ctx context.Context, t Task, run ScheduleR
 		if s.queueRelay(t.SessionID, msg) == 0 {
 			return s.failTaskRun(ctx, t, run, localTerminalRefusal(), false)
 		}
+		run.Status = runOK // this follow-up only enqueues a relay, with no scheduled turn to watch
 		run.ConversationReason = "source_busy_queued"
 		s.recordRun(run)
 		s.publish(ctx)

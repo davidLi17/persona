@@ -83,7 +83,7 @@ export function TaskExecutionFields({ draft, saved, disabled, onChange }: { draf
   // Source-chat tasks can keep historical metadata during unrelated edits (taskExecutionNeedsOwnChat).
   useCanonicalLauncherBinding(draft.session_id && !taskStartsFresh(draft) ? undefined : binding.legacy, onChange);
   const defaultLabel = t(inheritsAssistant ? "assistant-taskeditor.follow_assistant" : "assistant-taskeditor.follow_launcher");
-  const summary = taskExecutionSummary({ launcher, agent, model: binding.effectiveModel, effort: binding.value || binding.defaultEffort }, known, defaultLabel);
+  const summary = taskExecutionSummary({ launcher, agent, model: binding.effectiveModel, effort: binding.value || binding.defaultEffort, speed: draft.speed }, known, defaultLabel);
   const incompatibleOrigin = taskExecutionNeedsOwnChat(draft, saved);
   return <details onToggle={(e) => setExpanded(e.currentTarget.open)} className="rounded-card bg-inset p-3 shadow-hairline">
     <summary className="flex cursor-pointer list-none items-center gap-2 text-meta font-medium text-ink [&::-webkit-details-marker]:hidden">
@@ -104,7 +104,10 @@ export function TaskExecutionFields({ draft, saved, disabled, onChange }: { draf
       <div role="group" aria-label={t("assistant-taskeditor.execution_agent")}>
         <span className="mb-1 block text-label font-medium text-ink-2">{t("assistant-taskeditor.execution_agent")}</span>
         <RouteAxisFields sources={axisSources} value={draft.launcher ?? ""} disabled={disabled} autoLabel={t("assistant-taskeditor.agent_default", { name: launcherTitle(inheritedLauncher, known) || "…" })}
-          onChange={(name) => onChange({ launcher: name, model: "", effort: "" })} />
+          onChange={(name) => {
+            const next = axisSources.find((l) => l.id === (name || inheritedLauncher));
+            onChange({ launcher: name, model: "", effort: "", speed: next?.engine === "codex" ? draft.speed : "" });
+          }} />
         {draft.launcher && !known.some((l) => l.name === draft.launcher) && <p className="mt-1 text-submeta text-ink-3">{draft.launcher} · {t("assistant-taskeditor.execution_unavailable")}</p>}
       </div>
       <div>
@@ -115,6 +118,12 @@ export function TaskExecutionFields({ draft, saved, disabled, onChange }: { draf
       </div>
       <LauncherEffortSelect {...binding} className={inputClass} defaultLabel={defaultLabel} disabled={disabled || modelsPending}
         onChange={(effort) => onChange(binding.pickEffort(effort))} />
+      {((draft.repeat !== "once" && agent === "codex") || draft.speed) && <Field label={t("ui-modelpanel.speed")}>
+        <select className={inputClass} value={draft.speed ?? ""} disabled={disabled} onChange={(e) => onChange({ speed: e.target.value })}>
+          <option value="">{t("assistant-taskeditor.follow_launcher")}</option>
+          <option value="standard">{t("ui-modelpanel.speed_standard")}</option>
+        </select>
+      </Field>}
       <Field label={t("assistant-taskeditor.execution_directory")} note={t("assistant-taskeditor.directory_hint")}>
         <input className={inputClass} value={draft.cwd ?? ""} disabled={disabled} placeholder={t("assistant-taskeditor.directory_follow")} spellCheck={false} autoComplete="off" onChange={(e) => onChange({ cwd: e.target.value })} />
       </Field>

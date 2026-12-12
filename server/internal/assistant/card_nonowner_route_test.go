@@ -682,15 +682,13 @@ func TestExtensionApprovalNonOwnerRoutedAndSixClassesStillPush(t *testing.T) {
 	answerOf(t, mailDone)
 }
 
-// Source 5 (schedule_failed): failed non-briefing scheduled runs go to their originating supervisor
-// or the main conversation instead of pushing to the owner, while a briefing fallback (a six-class
-// owner-subscribed briefing) still pushes to the owner.
+// Automatic failures alert the owner once while retaining their original supervisor relay.
 func TestScheduleFailedGoesToSupervisorOrMainAndBriefFallbackStillPushes(t *testing.T) {
 	s, f := newQuietService(t)
 	setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead1"} })
 	ctx := context.Background()
 
-	// Unowned one-off follow-up fails -> main conversation (conv1), no owner push.
+	// Unowned one-off follow-up goes to the main conversation.
 	s.oneOffFailed(ctx,
 		Task{ID: "fu_main", Title: "Check batch", Repeat: repeatOnce},
 		ScheduleRun{ID: "run_1", Error: "machine offline"},
@@ -699,7 +697,7 @@ func TestScheduleFailedGoesToSupervisorOrMainAndBriefFallbackStillPushes(t *test
 		t.Fatalf("unowned schedule_failed did not go to main conv1: %+v", laterFor(s, "conv1"))
 	}
 
-	// Leader-owned one-off follow-up fails -> leader (lead1), no owner push.
+	// Leader-owned one-off follow-up goes to the leader.
 	s.oneOffFailed(ctx,
 		Task{ID: "fu_lead", Title: "Leader patrol", Repeat: repeatOnce, SessionID: "lead1"},
 		ScheduleRun{ID: "run_2", Error: "upstream 503"},
@@ -708,12 +706,12 @@ func TestScheduleFailedGoesToSupervisorOrMainAndBriefFallbackStillPushes(t *test
 		t.Fatalf("leader schedule_failed did not go to lead1: %+v", laterFor(s, "lead1"))
 	}
 
-	// Verify no owner push and card_ledger has 0 schedule_failed.
-	if p := f.pushed(); len(p) != 0 {
-		t.Fatalf("schedule_failed still pushed to the owner: %+v", p)
+	if p := f.pushed(); len(p) != 2 || p[0].Level != assistantwire.LevelP0 || p[1].Level != assistantwire.LevelP0 ||
+		!strings.Contains(p[0].Title, "Check batch") || p[0].Body != "machine offline" || p[0].ID == p[1].ID {
+		t.Fatalf("want one urgent push per failed follow-up: %+v", p)
 	}
-	if c := cardsToday(t, s)[cardScheduleFailed]; c.N != 0 {
-		t.Fatalf("schedule_failed ledger = %+v, want 0", c)
+	if c := cardsToday(t, s)[cardScheduleFailed]; c.N != 2 {
+		t.Fatalf("schedule_failed ledger = %+v, want 2", c)
 	}
 
 	// Six-class briefing fallback (owner-subscribed briefing failed to start) still pushes.
@@ -725,7 +723,7 @@ func TestScheduleFailedGoesToSupervisorOrMainAndBriefFallbackStillPushes(t *test
 		false,
 	)
 	if !s.modules.Loaded("briefing") {
-		if c := cardsToday(t, s)[cardBriefFallback]; c.N != 0 || len(f.pushed()) != 0 || s.briefTaskRunCount() != 0 {
+		if c := cardsToday(t, s)[cardBriefFallback]; c.N != 0 || len(f.pushed()) != 2 || s.briefTaskRunCount() != 0 {
 			t.Fatalf("briefing hooks without their module produced a fallback: ledger=%+v pushes=%d runs=%d", c, len(f.pushed()), s.briefTaskRunCount())
 		}
 		return
