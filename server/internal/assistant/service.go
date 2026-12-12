@@ -112,6 +112,8 @@ type Options struct {
 
 // Service is the assistant. It implements Handler.
 type Service struct {
+	ownerMemory ownerMemoryQueue
+
 	parkWatchSweep        sync.Mutex
 	parkWatchAsking       sync.Mutex // one watch approval card per computer and command (approveParkWatch)
 	criterionObservations criterionObservationBook
