@@ -42,7 +42,8 @@ func TestAsideInheritsToolsAndCaller(t *testing.T) {
 		return out
 	}
 	side, main := names("side1"), names("main1")
-	if !slices.Equal(side, main) || !slices.Contains(side, "agent_start") || !slices.Contains(side, "interaction_answer") {
+	if !slices.Equal(side, main) || !slices.Contains(side, "agent_start") || !slices.Contains(side, "interaction_answer") ||
+		!slices.Contains(side, "ask_user") || !slices.Contains(side, "task_plan") || !slices.Contains(side, "task_review") {
 		t.Fatalf("side tools differ from source: side=%v source=%v", side, main)
 	}
 	if parent, aside, err := s.asideAuthority(ctx, "server", "side1", OriginAside); err != nil || !aside || parent != "main1" {
@@ -82,7 +83,7 @@ func TestAsideUnknownSourceRefused(t *testing.T) {
 	}
 }
 
-// Each send to a side chat attests its origin again (a node reload keeps it read-only); it never supervises.
+// Each send to a side chat attests its origin again and it can supervise its own work.
 func TestAsideOriginAndSupervision(t *testing.T) {
 	s, _ := asideService(t)
 	ctx := t.Context()
@@ -92,8 +93,8 @@ func TestAsideOriginAndSupervision(t *testing.T) {
 	if origin, known := s.managerOriginDecision(ctx, "other", "side1", "", false); origin != "" || known {
 		t.Fatalf("side chat on another machine = %q, %v: want unknown", origin, known)
 	}
-	if s.liveSideSupervisor(ctx, "side1") {
-		t.Fatal("a side chat can supervise")
+	if !s.liveSideSupervisor(ctx, "side1") {
+		t.Fatal("live side chat cannot supervise")
 	}
 	if parent, aside, known := s.asideParent(ctx, "server", "side1"); parent != "main1" || !aside || !known {
 		t.Fatalf("side chat parent = %q, %v, %v", parent, aside, known)
@@ -195,7 +196,7 @@ func TestOpenAside(t *testing.T) {
 	}
 }
 
-// A relay keeps side identity while source authority and task supervision remain inherited.
+// A relay keeps side identity when the owner requests a handover.
 func TestAsideCanWakeSource(t *testing.T) {
 	for _, entry := range []string{"Tool", "MCP"} {
 		t.Run(entry, func(t *testing.T) {

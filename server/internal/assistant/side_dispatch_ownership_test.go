@@ -16,6 +16,55 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func TestAsidePlanReportsAndReviewStayHere(t *testing.T) {
+	s, f := newQuietService(t)
+	listSide(f, proto.StatusIdle)
+	f.mu.Lock()
+	f.known["side1"] = true
+	f.mu.Unlock()
+	ctx := t.Context()
+	s.originSet(ctx, "server", "side1", OriginAside, "conv1", "")
+	if res := s.mcpCallWithOrigin(ctx, "server", "side1", "task_plan", planArgs(true), true, OriginAside); res.IsError {
+		t.Fatalf("plan: %+v", res)
+	}
+	waitFor(t, "worker link", func() bool { return len(onlyTodo(s).Agents) == 1 })
+	task := onlyTodo(s)
+	if task.Origin != "side1" || task.Supervision == nil || task.Supervision.Supervisor != "side1" || !task.Supervision.assigned() {
+		t.Fatalf("plan owner: %+v", task)
+	}
+	worker := task.Agents[0].SessionID
+	f.setSessions("box", proto.Session{SessionID: worker, MachineID: "box", Cwd: "/code/app", Agent: "codex", Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now()})
+	if policy, err := s.supervisionInstructions(ctx, "server", "side1"); err != nil || policy == "" {
+		t.Fatalf("missing side supervision policy: %v", err)
+	}
+	for _, kind := range []string{"question", "progress", "done"} {
+		text := "worker-" + kind
+		args, _ := json.Marshal(map[string]string{"kind": kind, "text": text})
+		if res := s.mcpCall(ctx, "box", worker, "report_to_supervisor", args, false); res.IsError {
+			t.Fatalf("%s: %+v", kind, res)
+		}
+		if kind == "progress" {
+			if p := todoNow(s, task.ID).Supervision.Progress; p == nil || p.Text != text {
+				t.Fatalf("progress on side task: %+v", p)
+			}
+			continue
+		}
+		waitFor(t, text+" in side chat", func() bool {
+			return strings.Contains(strings.Join(f.noticesTo("side1"), "\n"), text)
+		})
+	}
+	if feedKinds(s, "conv1") != "" || strings.Contains(strings.Join(f.noticesTo("conv1"), "\n"), task.ID) {
+		t.Fatalf("also delivered to main: %v, %v", feedKinds(s, "conv1"), f.noticesTo("conv1"))
+	}
+	review, _ := json.Marshal(map[string]string{"todo_id": task.ID, "verdict": "accepted", "note": "Verified the worker result"})
+	if res := s.mcpCall(ctx, "server", "conv1", "task_review", review, true); !res.IsError {
+		t.Fatalf("main took over review: %+v", res)
+	}
+	if res := s.mcpCall(ctx, "server", "side1", "task_review", review, true); res.IsError || todoNow(s, task.ID).DoneAt == nil {
+		t.Fatalf("side review: %+v", res)
+	}
+}
+
 // TestSideConversationAgentStartOwnedAndSignalledThere verifies that an agent_start from a live side conversation
 // creates a task supervised by that side conversation and routes its signals back there, falling back to main only
 // when the side conversation is gone, archived, or not an assistant conversation. It also verifies agent_supervise

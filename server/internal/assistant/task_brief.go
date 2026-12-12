@@ -1290,11 +1290,6 @@ func (s *Service) callerOrigin(ctx context.Context, conversation string) briefRe
 	if !ok || c.conversation != conversation {
 		return briefRecord{StartedBy: briefByHub, Conversation: conversation}
 	}
-	if aside, ok := ctx.Value(asideCallerKey{}).(asideCallerRef); ok && aside.source == conversation {
-		rec := s.briefOrigin(ctx, c.machine, aside.session)
-		rec.Conversation = conversation
-		return rec
-	}
 	return s.briefOrigin(ctx, c.machine, conversation)
 }
 

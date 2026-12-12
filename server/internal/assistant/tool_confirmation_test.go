@@ -73,7 +73,7 @@ func TestToolConfirmationRequiresLocalOwnerProvenance(t *testing.T) {
 			t.Fatal("attested local owner was not auto approved")
 		}
 	})
-	for _, origin := range []string{OriginUser, OriginTask, OriginInbox, OriginChannel, OriginSpawned} {
+	for _, origin := range []string{OriginUser, OriginTask, OriginInbox, OriginChannel, OriginSpawned, OriginAside} {
 		t.Run(origin, func(t *testing.T) {
 			s, _ := toolConfirmationFixture(t)
 			s.originSet(t.Context(), "server", "c1", origin, "", "")

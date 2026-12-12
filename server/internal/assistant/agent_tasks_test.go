@@ -187,9 +187,7 @@ func TestAgentStartIsATaskFromAnyConversation(t *testing.T) {
 	}
 }
 
-// agent_start names the to-do it made before the start in the node's model_source: the Agent's gateway requests
-// carry it from their first one, whether main or a task leader started it (the link comes only after the start).
-func TestAsideDispatchBelongsToSource(t *testing.T) {
+func TestAsideDispatchStaysWithCaller(t *testing.T) {
 	for _, entry := range []string{"Tool", "MCP"} {
 		t.Run(entry, func(t *testing.T) {
 			s, f := newQuietService(t)
@@ -220,14 +218,14 @@ func TestAsideDispatchBelongsToSource(t *testing.T) {
 				t.Fatalf("side dispatch: %+v", res)
 			}
 			todo := onlyTodo(s)
-			if todo.Origin != "conv1" || todo.Supervision == nil || todo.Supervision.Supervisor != "conv1" {
-				t.Fatalf("side created independent supervision: %+v", todo)
+			if todo.Origin != "aside-test" || todo.Supervision == nil || todo.Supervision.Supervisor != "aside-test" {
+				t.Fatalf("wrong side supervision: %+v", todo)
 			}
-			if feedKinds(s, "aside-test") != "" || feedKinds(s, "conv1") != "task" {
+			if feedKinds(s, "aside-test") != "task" || feedKinds(s, "conv1") != "" {
 				t.Fatalf("task feed: side=%q source=%q", feedKinds(s, "aside-test"), feedKinds(s, "conv1"))
 			}
 			brief, ok := s.briefOfTodo(todo.ID)
-			if !ok || brief.Conversation != "conv1" || brief.Request == nil || brief.Request.Conversation != "aside-test" || brief.Request.MessageID != "side-request" || brief.Request.Text != "Please run the check requested in the side" {
+			if !ok || brief.Conversation != "aside-test" || brief.Request == nil || brief.Request.Conversation != "aside-test" || brief.Request.MessageID != "side-request" || brief.Request.Text != "Please run the check requested in the side" {
 				t.Fatalf("side dispatch lost its actual owner request: %+v", brief)
 			}
 		})

@@ -2,22 +2,11 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-
-	"github.com/nwverse/persona/server/internal/devicewire"
 )
 
-// Side chats keep their own history and use their source conversation's authority for Persona tools. Task origins,
-// supervision, Agent answers and owner approvals therefore belong to one conversation. The default read-only
-// behavior is an instruction to the model, with the source's ordinary permission checks.
-
-// asideOrigin reads whether conversation id on machine is a side chat from the origin book, and its parent's public
-// id. known is false only while the book cannot be read.
-func (s *Service) asideOrigin(ctx context.Context, machine, id string) (aside, known bool) {
-	_, aside, known = s.asideParent(ctx, machine, id)
-	return aside, known
-}
+// A side's recorded source limits the tools it can use. Calls, permission proofs,
+// approval cards and task supervision always keep the side's own identity.
 
 // asideParent is the conversation side chat id was opened from (its origin_ref), when id is one.
 func (s *Service) asideParent(ctx context.Context, machine, id string) (parent string, aside, known bool) {
@@ -35,7 +24,7 @@ func (s *Service) asideParent(ctx context.Context, machine, id string) (parent s
 		return "", false, true
 	}
 	if machine != "" && o.MachineID != "" && !s.sameMachine(machine, o.MachineID) {
-		return "", false, true
+		return "", false, false
 	}
 	return o.Ref, true, true
 }
@@ -66,21 +55,12 @@ func (s *Service) asideAuthority(ctx context.Context, machine, session, originHi
 	if err := s.conversationAvailable(ctx, machine, parent); err != nil {
 		return "", false, err
 	}
-	return parent, true, nil
-}
-
-type asideCallerKey struct{}
-
-type asideCallerRef struct{ session, source string }
-
-// asideSourceContext preserves the exact live permission proof and the side where the owner actually requested work.
-func asideSourceContext(ctx context.Context, side, parent, name string, args json.RawMessage) context.Context {
-	proof := devicewire.SourcePermissionFrom(ctx)
-	if proof.Matches(side, name, args) {
-		proof.Session = parent
-	} else {
-		proof.Session = ""
+	// A recorded relationship is not a substitute for a live assistant identity.
+	side, ok := s.callerSpaceSession(ctx, machine, session)
+	source, found := s.session(ctx, machine, parent)
+	if !ok || !found || !side.Assistant || !source.Assistant || side.PaneID != "" || source.PaneID != "" ||
+		side.IsDeleted() || side.Archived || source.IsDeleted() || runSpace(side) != runSpace(source) {
+		return "", false, errors.New("the side chat and its source could not be verified in the same space")
 	}
-	ctx = devicewire.WithSourcePermission(context.WithValue(ctx, toolSetKey{}, ""), proof)
-	return context.WithValue(ctx, asideCallerKey{}, asideCallerRef{session: side, source: parent})
+	return parent, true, nil
 }

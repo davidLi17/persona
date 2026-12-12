@@ -134,6 +134,7 @@ var (
 // Visibility is an additional restriction on the caller's existing tool authorization.
 // Session-less discovery is a registration catalog and confers no call authority.
 func (s *Service) toolVisibilityDecision(ctx context.Context, machine, session string, discovery bool) (decision assistantwire.ToolVisibilityDecision) {
+	caller := session
 	if parent, aside, err := s.asideAuthority(ctx, machine, session, ""); err != nil {
 		return visibilityFailClosed
 	} else if aside {
@@ -179,7 +180,7 @@ func (s *Service) toolVisibilityDecision(ctx context.Context, machine, session s
 	}
 	machine = s.canonical(machine)
 	for _, rule := range policy.Sessions {
-		if rule.Session.String() == session && s.canonical(rule.Machine.String()) == machine {
+		if (rule.Session.String() == session || rule.Session.String() == caller) && s.canonical(rule.Machine.String()) == machine {
 			applyVisibilityRule(&decision, rule.ToolVisibilityRule, now)
 		}
 	}

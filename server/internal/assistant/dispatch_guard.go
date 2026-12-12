@@ -166,9 +166,13 @@ func (s *Service) guardDenied(ctx context.Context, machine, session string) map[
 		s.logf("assistant: invalid enabled dispatch guard; dispatch tools fail closed")
 		return allDispatchGuardTools()
 	}
+	parent, _, known := s.asideParent(ctx, machine, session)
+	if !known {
+		return allDispatchGuardTools()
+	}
 	denied := map[string]bool{}
 	for _, target := range g.Targets {
-		if target.MachineID != machine || target.SessionID != session {
+		if target.MachineID != machine || (target.SessionID != session && target.SessionID != parent) {
 			continue
 		}
 		for _, name := range target.Deny {
