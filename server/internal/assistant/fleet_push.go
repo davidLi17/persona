@@ -313,7 +313,8 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	// has nobody waiting for it; a quick one was never pushed and the user had to go and look (#3438). The mark is
 	// used up by this turn whether it is pushed or dropped (notify_user, seen, muted): left over, the user's own next
 	// turn took it.
-	report := s.reportTurn(id, start)
+	mark := s.reportTurn(id, start)
+	report := mark.report
 	// A turn woken by internal idle-direction autopull during quiet hours suppresses every non-P0
 	// turn-end push and chat copy (normal finish, unconfirmed relay hold, or failed/cut-off turn).
 	s.clearAutopullReplenishTurn(machine, id)
@@ -364,6 +365,13 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	}
 	if s.finishedDuplicate(machine, sess) {
 		return
+	}
+	// Only this scheduled turn's watcher owns its failure. Either callback can finish first.
+	// A session-wide cooldown would also silence the owner's next message.
+	if mark.watchedFailure {
+		if failed, _ := doneAlertState(sess); failed || sess.TurnErrorCode == proto.TurnErrorNotLoggedIn || apiErrorText(sess.LastText) {
+			return
+		}
 	}
 	// An Agent's turn on a supervised task (#8270): its supervisor follows the stop up (the done judge, supervision
 	// signals) and tells the owner what is theirs (notify_user, ask_user and the decision push, the conclusion card), so
@@ -488,24 +496,33 @@ func (s *Service) quietBackgroundReply(machine string, sess proto.Session) bool 
 // turn after the send is answered, a resumed conversation a little later).
 const reportSlack = 2 * time.Minute
 
-// noteReportTurn: a scheduled run or a task notice was just sent into conversation session; the turn it starts is
-// pushed whatever its length (the device's "Finished" push off still means no push).
+type turnPush struct {
+	time.Time
+	report         bool // push even a short answer
+	watchedFailure bool // the scheduled-run watcher sends the failure instead of NotifyDone
+}
+
 func (s *Service) noteReportTurn(session string) {
-	if session == "" {
+	s.noteTurnPush(session, turnPush{report: true})
+}
+
+func (s *Service) noteTurnPush(session string, mark turnPush) {
+	if session == "" || !mark.report && !mark.watchedFailure {
 		return
 	}
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
 	if s.fleet.reportSent == nil {
-		s.fleet.reportSent = map[string]time.Time{}
+		s.fleet.reportSent = map[string]turnPush{}
 	}
 	now := time.Now()
 	for k, at := range s.fleet.reportSent {
-		if now.Sub(at) > time.Hour {
+		if now.Sub(at.Time) > time.Hour {
 			delete(s.fleet.reportSent, k)
 		}
 	}
-	s.fleet.reportSent[session] = now
+	mark.Time = now
+	s.fleet.reportSent[session] = mark
 }
 
 // reportLead is how long after the turn started its send may still be noted (a new conversation is working before
@@ -515,21 +532,18 @@ const reportLead = 30 * time.Second
 // reportTurn: the turn of session that started at start is one noteReportTurn marked; the mark is used up. A mark
 // made after the turn started is for the next turn (the message waits behind this one, a turn of the user's) and is
 // kept; a later turn the user starts goes by the device's setting again.
-func (s *Service) reportTurn(session string, start time.Time) bool {
+func (s *Service) reportTurn(session string, start time.Time) turnPush {
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
-	at, ok := s.fleet.reportSent[session]
-	switch {
-	case !ok || start.IsZero():
-		return false
-	case at.After(start.Add(reportLead)):
-		return false // sent during this turn: it starts the next one
-	case at.Before(start.Add(-reportSlack)):
-		delete(s.fleet.reportSent, session) // its turn went by unseen
-		return false
+	mark, ok := s.fleet.reportSent[session]
+	if !ok || start.IsZero() || mark.After(start.Add(reportLead)) {
+		return turnPush{} // a report sent later starts the next turn
 	}
 	delete(s.fleet.reportSent, session)
-	return true
+	if mark.Before(start.Add(-reportSlack)) {
+		return turnPush{} // its turn went by unseen
+	}
+	return mark
 }
 
 // pushPlace is a push's subtitle for sess on machine: "机器 · 空间 › 标签" without the parts it lacks (a tab named by

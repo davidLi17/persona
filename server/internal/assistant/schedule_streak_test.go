@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -71,9 +72,7 @@ func outcome(h *Service, ref, status, why string) {
 	h.recordRun(ScheduleRun{Kind: "routine", RefID: ref, Title: ref, Status: status, Error: why})
 }
 
-// Ordinary streak notices follow the scheduled failure route: the originating supervisor, leader, or main
-// conversation hears them without an owner push or card-ledger entry. The run history still tells one streak once,
-// ends it on success, and lets a later streak report again.
+// The owner and supervisor each hear a failure streak once, including after recovery.
 func TestScheduleStreakRoutesToSupervisorLeaderOrMain(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
 	tasks := []struct {
@@ -125,11 +124,11 @@ func TestScheduleStreakRoutesToSupervisorLeaderOrMain(t *testing.T) {
 	if r := lastRunOf(t, e.s, "rt_supervised"); !r.StreakTold {
 		t.Fatalf("the new streak did not retain StreakTold: %+v", r)
 	}
-	if p := e.f.pushed(); len(p) != 0 {
-		t.Fatalf("ordinary schedule streaks still pushed to the owner: %+v", p)
+	if p := e.f.pushed(); len(p) != 4 || p[3].Level != assistantwire.LevelP0 || !strings.Contains(p[3].Body, "renewed failure") {
+		t.Fatalf("want one owner alert per failure streak: %+v", p)
 	}
-	if c := cardsToday(t, e.s)[cardScheduleStreak]; c.N != 0 {
-		t.Fatalf("schedule_streak ledger = %+v, want 0", c)
+	if c := cardsToday(t, e.s)[cardScheduleStreak]; c.N != 4 {
+		t.Fatalf("schedule_streak ledger = %+v, want 4", c)
 	}
 }
 

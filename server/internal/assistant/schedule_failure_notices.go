@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
@@ -27,7 +28,7 @@ import (
 //   - The fingerprint normalizes volatile text (timestamps, request IDs, long numeric and hexadecimal IDs, durations,
 //     case and whitespace) but keeps model IDs and meaningful status codes. The raw error is what history and the
 //     alert carry.
-//   - The first failure of a sequence alerts once its relay is durably kept or the hub accepts the push. Further
+//   - The first failure of a sequence alerts once the hub accepts the push. Further
 //     failures with the same fingerprint are recorded without another push while that alert was actually covered.
 //   - A changed fingerprint alerts again, naming the previous fingerprint's run count and the total run count.
 //   - A genuinely completed success after an alerted failure sequence owes one recovery notice with the total.
@@ -356,6 +357,20 @@ func (s *Service) failureNoticeText(ctx context.Context, p failureNoticePending)
 			i18n.Args{"previous": p.PrevCount, "total": p.Total}) + "\n" + raw
 	}
 	return i18n.T(l, "assistant-schedule.run_failed", i18n.Args{"name": name}), raw, cardScheduleFailed
+}
+
+// A streak and a single failure for the same run share the hub's handover and device collapse ID.
+// Keep the normal assistant push route, including device preferences and session mutes.
+func scheduledFailurePush(n *Notification, run ScheduleRun) {
+	n.Level = assistantwire.LevelP0
+	if n.DeviceID == "" {
+		n.DeviceID = run.MachineID
+	}
+	if run.ID != "" {
+		n.ID = "ntf_schedule_failed_" + run.ID
+	} else {
+		n.ID = "ntf_" + randomHex(8)
+	}
 }
 
 // failureNoticeLoop retries owed notices even when no later run happens.
