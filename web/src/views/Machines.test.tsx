@@ -66,6 +66,8 @@ beforeEach(() => {
   posts = [];
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   vi.stubGlobal("fetch", vi.fn(hub));
+  // the load overview's chart measures its width (#29570)
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   history.replaceState(null, "", "/machines");
   host = document.createElement("div");
   document.body.append(host);
@@ -232,7 +234,25 @@ describe("Machines", () => {
 
   it("shows a single actionable card and keeps a missing direct target unavailable", async () => {
     fake.machines = [{ id: "a", name: "Computer A", online: true }];
+    const now = Math.floor(Date.now() / 60000) * 60;
+    metricsReplies["/api/v1/metrics"] = [{
+      machine_id: "a", online: true,
+      points: [{ t: now - 3660, cpu: 99 }, { t: now - 120, cpu: 10 }, { t: now - 60, cpu: 32 }, { t: now, cpu: 21 }],
+    }];
+    vi.mocked(fetch).mockImplementation(async (input, init) => String(input).endsWith("/assistant/machine-resources") ? json({
+      machines: [{ ...fake.machines[0], cores: 8, cpu_busy_percent: 21, memory_total_bytes: 100, memory_available_bytes: 60, load_1m: null, working_agents: 3 }],
+      recommendations: [{ machine_id: "a", name: "Computer A", eligible: true, rank: 1, summary: "3 active" }],
+    }) : hub(input, init));
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(480);
     await show();
+    width.mockRestore();
+    const row = host.querySelector("[data-fleet-row=a]")!;
+    expect(row.querySelector(".fl-cpu .fl-value")?.textContent).toBe("21%");
+    expect(row.querySelector(".fl-mem .fl-value")?.textContent).toBe("40%");
+    expect(row.querySelector(".fl-agents .fl-value")?.textContent).toBe("3");
+    expect(host.querySelector("[data-fleet-first=a]")?.textContent).toContain("3 active");
+    expect(host.querySelector(".fl-chart h3")?.textContent).toBe(t("machines.fleet_cpu_hour"));
+    expect(host.querySelector(".fl-chart path[stroke]")?.getAttribute("d")?.match(/C/g)).toHaveLength(2);
     expect(link("/machines/a")).toBeTruthy();
     expect(buttons(t("machines.view_capabilities"))).toHaveLength(0);
     const actions = buttons(t("space-page.new_agent"))[0]!.parentElement!;

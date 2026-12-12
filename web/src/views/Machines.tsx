@@ -26,7 +26,7 @@ import { classifyConnection } from "../lib/node-health";
 import { href, navigate, onLinkClick, useRoute, type Route } from "../lib/router";
 import { hostedManagerAttention, hostedManagersForMachine, offlineManagerOf, useRoster, type Manager } from "../lib/managers";
 import { useMachineMetrics } from "../lib/machine-metrics";
-import { BUILTIN_MANAGER, chooseManager } from "../lib/manager-choice";
+import { BUILTIN_MANAGER, chooseManager, useShownManager } from "../lib/manager-choice";
 import { offlineHandoffAgents } from "../lib/machine-handoff";
 import { onHubEvent, useStore } from "../lib/store";
 import { useFullAgentSessions } from "../lib/sessions";
@@ -53,6 +53,7 @@ const MachineDetail = lazyPage(() => import("./machines/MachineDetail").then(m =
 const ResourcesPanel = lazyPage(() => import("./machines/ResourcesPanel").then((m) => m.ResourcesPanel));
 // the page's sections under the cards: in chunks of their own, read when the page opens
 const TokenSection = lazy(() => import("./machines/TokenSection"));
+const FleetOverview = lazy(() => import("./machines/FleetOverview").then((m) => ({ default: m.FleetOverview })));
 const UsagePanel = lazy(() => import("./UsagePopover").then((m) => ({ default: m.UsagePanel })));
 
 /** Brings a section of the page into view (a card's title, or a link from elsewhere with `resourcesSection`). */
@@ -79,6 +80,7 @@ const MachineDeploy = lazyOverlay<MachineDeployProps & { onClose: () => void }>(
 export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   // with several assistants, the current one's computers (docs/assistant/managers.md "Clients"); one: as before
   const machines = useScopedMachines();
+  const manager = useShownManager();
   const roster = useRoster();
   const loaded = useStore((s) => s.loaded);
   const canAdd = useStore((s) => canAddComputer(s.features));
@@ -250,6 +252,9 @@ export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
             ]} />
           </div>
         </div>
+        {view === "cards" && machines.length > 0 && (
+          <Suspense fallback={null}><FleetOverview key={manager} machines={machines} metrics={metrics} onMachine={openMachine} /></Suspense>
+        )}
         {/* two columns, three on a wide screen: the cards used to stop at 1000px and leave half a wide window empty; a full-row item takes col-span-full, since md:col-span-2 alone leaves a third of the row to the next card */}
         <div className={cx("grid grid-cols-1 gap-3", machines.length === 1 ? fleetWidth : "md:grid-cols-2 2xl:grid-cols-3")}>
           {view === "resources" && <div className="col-span-full"><Suspense fallback={<Loading />}><ResourcesPanel /></Suspense></div>}

@@ -124,6 +124,9 @@ func TestMachineResourcesSummaryFieldsAndPrivacy(t *testing.T) {
 	}
 
 	extBody, extOut := get(roleExtension)
+	if _, ok := extOut["recommendations"]; ok {
+		t.Fatal("extension received full-fleet placement information")
+	}
 	for _, leak := range []string{"secret-internal-detail", "secret oauth error token", "rate limited", "Private health", "priv-space", "priv-dir", "pub-work"} {
 		if strings.Contains(extBody, leak) {
 			t.Fatalf("machine-resources leaked %q: %s", leak, extBody)
@@ -187,6 +190,17 @@ func TestMachineResourcesSummaryFieldsAndPrivacy(t *testing.T) {
 
 	// Full role keeps ordinary machines_list counting (counts non-hidden-by-dir working agents including SpaceHealth on a regular cwd).
 	_, fullOut := get(roleFull)
+	recs := fullOut["recommendations"].([]any)
+	first := recs[0].(map[string]any)
+	if len(recs) != len(f.devices) || first["machine_id"] != "worker-a" || first["rank"] != float64(1) || first["eligible"] != true || !strings.Contains(first["summary"].(string), "GiB") {
+		t.Fatalf("unexpected recommendations: %v", recs)
+	}
+	for _, item := range recs[2:] {
+		rec := item.(map[string]any)
+		if rec["eligible"] != false || rec["summary"] == "" || len(rec["exclusions"].([]any)) == 0 {
+			t.Fatalf("missing exclusion for %v", rec)
+		}
+	}
 	for _, item := range fullOut["machines"].([]any) {
 		m := item.(map[string]any)
 		if m["id"] == "hub-box" && m["working_agents"] != float64(2) {

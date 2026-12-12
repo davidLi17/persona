@@ -5,6 +5,7 @@
 // A pointer move changes only that moment: the grid and the lines are memoized layers drawn again only when the data,
 // the size or the axis change, so a move redraws the crosshair, the read-out and the time labels it hides.
 import { memo, useMemo } from "react";
+import { curvePath } from "../../lib/extension-chart-shape";
 import { hm, isEmpty, nearest, runs, scale, timeAt, timeTicks, yAxis, type DetailPoint, type Reader } from "../../lib/machine-detail";
 import { cx } from "../../ui/atoms";
 import { t } from "../../i18n";
@@ -31,6 +32,7 @@ export function MetricChart({
   t0,
   t1,
   step,
+  smooth,
   percent,
   binary,
   format,
@@ -46,6 +48,7 @@ export function MetricChart({
   t0: number;
   t1: number;
   step: number;
+  smooth?: boolean;
   percent?: boolean;
   binary?: boolean;
   format: (v: number | undefined) => string;
@@ -148,7 +151,7 @@ export function MetricChart({
                 </g>
               );
             })}
-            <Lines lines={lines} series={series} t0={t0} t1={t1} W={W} top={axis.top} clip={clip} refValue={reference?.value} refLabel={reference?.label} />
+            <Lines lines={lines} series={series} smooth={smooth} t0={t0} t1={t1} W={W} top={axis.top} clip={clip} refValue={reference?.value} refLabel={reference?.label} />
             {hoverX !== null && (
               <g pointerEvents="none">
                 <line x1={hoverX} x2={hoverX} y1={TOP} y2={H} stroke="var(--ink-3)" strokeWidth={1} strokeDasharray={picked ? undefined : "3 3"} shapeRendering="crispEdges" />
@@ -197,9 +200,10 @@ const YGrid = memo(function YGrid({ ticks, top, W, axisFormat }: { ticks: number
 
 /** The reference's dashed line, the lines (each run its own, an area under a lone series) and the reference's label.
  * Two toFixed a point and about 360 points a range: memoized, so a hover never builds the points strings again. */
-const Lines = memo(function Lines({ lines, series, t0, t1, W, top, clip, refValue, refLabel }: {
+const Lines = memo(function Lines({ lines, series, smooth, t0, t1, W, top, clip, refValue, refLabel }: {
   lines: { t: number; v: number }[][][];
   series: ChartSeries[];
+  smooth?: boolean;
   t0: number;
   t1: number;
   W: number;
@@ -219,6 +223,16 @@ const Lines = memo(function Lines({ lines, series, t0, t1, W, top, clip, refValu
           rs.map((r, j) => {
             const s = series[i];
             if (r.length === 1) return <circle key={`${i}-${j}`} cx={x(r[0].t)} cy={y(r[0].v)} r={1.5} fill={s.color} />;
+            if (smooth) {
+              const xs = r.map((p) => x(p.t));
+              const d = curvePath(xs, r.map((p) => y(p.v)));
+              return (
+                <g key={`${i}-${j}`}>
+                  {series.length === 1 && <path d={`${d} L${xs.at(-1)},${H} L${xs[0]},${H}Z`} fill={s.color} fillOpacity={0.1} />}
+                  <path d={d} fill="none" stroke={s.color} strokeWidth={series.length > 1 ? 1.6 : 2} strokeLinecap="round" />
+                </g>
+              );
+            }
             const pts = r.map((p) => `${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join(" ");
             return (
               <g key={`${i}-${j}`}>
