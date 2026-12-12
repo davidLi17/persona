@@ -4139,17 +4139,15 @@ func silentRun(items []proto.Item, t Task, ran bool) bool {
 		return false
 	}
 	_, body := t.promptParts()
-	src := prompts.ItemSource(items[0])
-	if t.promptRunID != "" && (body == "" || src != nil && src.ScheduleRunID != "") {
+	source := prompts.ItemSource(items[0])
+	if t.promptRunID != "" && (body == "" || source != nil && source.ScheduleRunID != "") {
 		// splitLastTurn starts at the latest unqueued prompt when one is present.
 		item := items[0]
-		source := prompts.ItemSource(item)
 		if item.Role != "user" || item.Kind != proto.KindText || item.Queued || item.ClientMsgID != "" || item.From != "" ||
 			source == nil || source.ScheduleRunID != t.promptRunID || (source.Kind != proto.SourcePatrol && source.Kind != proto.SourceFollowup) {
 			return false
 		}
 	} else {
-		_, body := t.promptParts()
 		if ask, _ := turnExchange(items); !runAsk(ask, body) {
 			return false
 		}

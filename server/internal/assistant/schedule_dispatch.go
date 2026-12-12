@@ -559,8 +559,9 @@ func (s *Service) recoverUnknownScheduledDispatch(ctx context.Context, w delayed
 		Error:           body,
 		DeliveryUnknown: true,
 		Phase:           assistantwire.ScheduleUnconfirmed,
-		OriginMachineID: d.MachineID, OriginSessionID: d.SessionID,
-		Of: d.StartedAt,
+		OriginMachineID: d.MachineID,
+		OriginSessionID: d.SessionID,
+		Of:              d.StartedAt,
 	}
 	streak, err := s.recordRecoveredDispatchRun(ctx, run, false)
 	if err != nil {
@@ -623,8 +624,9 @@ func (s *Service) recoverScheduledDispatchWatch(ctx context.Context, w delayedWa
 	}
 	if !runFound {
 		run = ScheduleRun{
-			ID:     d.RunID,
-			Manual: d.RunManual, Phase: assistantwire.ScheduleAccepted,
+			ID:           d.RunID,
+			Manual:       d.RunManual,
+			Phase:        assistantwire.ScheduleAccepted,
 			Kind:         d.Kind,
 			RefID:        d.TaskID,
 			Title:        task.label(),

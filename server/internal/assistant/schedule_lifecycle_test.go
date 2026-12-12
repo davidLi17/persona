@@ -2,10 +2,11 @@ package assistant
 
 import (
 	"encoding/json"
-	"github.com/nwverse/persona/server/internal/proto"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestRunHistoryMixedVersions(t *testing.T) {
@@ -48,7 +49,7 @@ func TestConfirmedRunWinsOverStaleProgress(t *testing.T) {
 	}
 }
 
-func TestRunHistoryPhases(t *testing.T) {
+func testRunHistoryPhases(t *testing.T) {
 	ctx := t.Context()
 	f := readyHub()
 	s := newStorelessService(t, f)
@@ -67,7 +68,7 @@ func TestRunHistoryPhases(t *testing.T) {
 		if len(rows) != 1 || rows[0]["phase"] != want || rows[0]["session_id"] != row.SessionID || rows[0]["id"] != run.ID {
 			t.Fatal(rows)
 		}
-		if list := s.describeSchedule(ctx, ""); !strings.Contains(list, "run-1 "+want+" session=chat-1") {
+		if list, failed := spaceTool(t, s, row.SessionID, "list_followups", "{}"); failed || !strings.Contains(list, "run-1 "+want+" session=chat-1") {
 			t.Fatal(list)
 		}
 	}

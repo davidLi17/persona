@@ -51,7 +51,7 @@ func TestRoundRefusedForItsPreviousRoundsTaskIsRecordedSkipped(t *testing.T) {
 		t.Fatalf("the next round's same task while the first runs: %v", err)
 	}
 	run := newestRun(t, g.s, "deps", session2)
-	if run.Status != runSkipped || !strings.Contains(run.Error, "Update dependencies") {
+	if run.Status != runSkipped || run.Phase != "skipped" || !strings.Contains(run.Error, "Update dependencies") {
 		t.Fatalf("the refused round's run = %+v, want skipped with the previous round's task named", run)
 	}
 	if first := newestRun(t, g.s, "deps", session); first.Status != runRunning {

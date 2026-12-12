@@ -311,8 +311,9 @@ func TestAnOutcomeKeepsItsOwnRunsTime(t *testing.T) {
 	shown("the next day's run starting", at(15, 10, 5), runOK)
 }
 
-// Hold polling back so only the turn-end callback can finish these runs.
 func TestScheduledTurnOutcome(t *testing.T) {
+	t.Run("late completion", testRunHistoryPhases)
+	// Hold polling back so only the turn-end callback can finish the remaining cases.
 	ctx := t.Context()
 	loc := mustZone(t, "Asia/Shanghai")
 	start := time.Date(2026, 11, 16, 10, 0, 5, 0, loc)
