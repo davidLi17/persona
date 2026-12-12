@@ -40,6 +40,7 @@ var builtinTools = map[string]toolrisk.Class{
 	"agent_interrupt":        localWrite,
 	"agent_modes":            identityOnly, // changes an Agent's permission mode: an owner action card (agent_modes.go)
 	"agent_read":             readOnly,
+	"agent_search":           readOnly,
 	"agent_send":             localWrite,
 	"agent_start":            identityOnly, // secret_env hands the owner's secrets over on the secret handoff card, as secret_run
 	"agent_supervise":        localWrite,

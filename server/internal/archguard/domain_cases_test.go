@@ -498,7 +498,7 @@ func TestDomainListsGiveNoNewRoom(t *testing.T) {
 	}
 	lists := domainrules.ParseLists("", "", edges, lines)
 	if len(lists.Problems) != 2 || !strings.Contains(lists.Problems[0], "line 3 counts core-exported-field for internal/zzcore: "+
-		"core-*, seam-* and out-* counts hold only the cores that predate the rules (internal/assistant/chatsearch, "+
+		"core-*, seam-* and out-* counts hold only the cores that predate the rules (internal/chatsearch, "+
 		"internal/assistant/todo/timeline, internal/conversationlog, internal/sessionhistory, internal/tokenuse)") {
 		t.Errorf("a new core's count lines: %q", lists.Problems)
 	}

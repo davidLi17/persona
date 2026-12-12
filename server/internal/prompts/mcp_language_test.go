@@ -31,7 +31,7 @@ func TestMCPLegacyBytes(t *testing.T) {
 	newTools = append(newTools, workspaceConfigTools...)
 	newTools = append(newTools, workspaceOrchestrationTools...)
 	newTools = append(newTools, workspaceGovernanceTools...)
-	newTools = append(newTools, "inbox_draft_agent", "expand_event", "owner_decisions_query", "owner_decision_edit")
+	newTools = append(newTools, "inbox_draft_agent", "agent_search", "expand_event", "owner_decisions_query", "owner_decision_edit")
 	for _, name := range newTools {
 		if _, exists := expected[name]; exists {
 			t.Fatalf("%s is not a legacy tool", name)
