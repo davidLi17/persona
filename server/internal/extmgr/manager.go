@@ -465,7 +465,7 @@ func (h *Manager) approveCard(ctx context.Context, by asker, tool, summary strin
 func (h *Manager) approveCardWithClass(ctx context.Context, by asker, tool, summary string, input json.RawMessage, class proto.DecisionClass, private bool) (proto.Resolution, string) {
 	ix := proto.Interaction{
 		ID: "ix_" + randomHex(6), MachineID: by.machine, SessionID: by.session, Kind: proto.IxPermission, ToolName: tool, Summary: summary,
-		ToolInput: input, SessionTitle: "Persona", Cwd: h.askerCwd(by), DecisionClass: class, OutwardWrite: class == proto.DecisionOutward, Private: private,
+		MessagePreview: mailApprovalPreview(tool, input), ToolInput: input, SessionTitle: "Persona", Cwd: h.askerCwd(by), DecisionClass: class, OutwardWrite: class == proto.DecisionOutward, Private: private,
 		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(15 * time.Minute).UTC(),
 	}
 	var (

@@ -79,7 +79,8 @@ func TestApprovalMirrorDisplayKeepsOneAuthoritativeRequest(t *testing.T) {
 	if original.MirrorOf != "" || !original.MirrorMain || mirror.MirrorMain || mirror.MirrorOf != ix.ID || mirror.ID == ix.ID {
 		t.Fatalf("authoritative/copy identity: original=%+v mirror=%+v", original, mirror)
 	}
-	if mirror.MachineID != "mac" || mirror.SessionID != "main" || mirror.SessionTitle != ix.SessionTitle {
+	if mirror.MachineID != "mac" || mirror.SessionID != "main" || mirror.SessionTitle != ix.SessionTitle ||
+		mirror.SourceMachineID != ix.MachineID || mirror.SourceSessionID != ix.SessionID {
 		t.Fatalf("mirror destination or originating title: %+v", mirror)
 	}
 	if got := ft.s.pendingInteractions(); len(got) != 1 || got[0].ID != ix.ID {

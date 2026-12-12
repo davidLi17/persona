@@ -278,9 +278,9 @@ fun ChatDestination(
                         navigator.navigate(ChatRoute(it.machineId, it.sessionId))
                     },
                     decisionSource = route.decisionSource,
-                    onOpenDecisionSource = if (historyReadOnly) null else ({ chat, toolUseId ->
+                    onOpenDecisionSource = if (historyReadOnly) null else ({ chat, source ->
                         navigator.navigate(ChatRoute(chat.machineId, chat.sessionId, persona.core.navigation.ConversationKind.Agent,
-                            subagentDetail = true, decisionSource = persona.core.navigation.DecisionSource(toolUseId)))
+                            subagentDetail = true, decisionSource = source))
                     }),
                     onOpenSide = if (historyReadOnly) null else ({ navigator.navigate(ChatRoute(it.machineId, it.sessionId,
                         persona.core.navigation.ConversationKind.Agent, side = true)) }),

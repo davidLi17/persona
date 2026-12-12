@@ -433,6 +433,19 @@ function DelegatingBanner({ ix }: { ix: Interaction }) {
   );
 }
 
+export function DecisionEvidence({ ix }: { ix: Interaction }) {
+  const view = ix.context_view;
+  if (!view) return null;
+  return (
+    <div className="mb-2 whitespace-pre-wrap break-words rounded-control bg-inset px-2.5 py-2 text-label text-ink-2">
+      {view.fallback}
+      {view.preview_url && /^https?:\/\//i.test(view.preview_url) && (
+        <a className="block underline" href={view.preview_url} target="_blank" rel="noreferrer">{view.preview_url}</a>
+      )}
+    </div>
+  );
+}
+
 export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; canApprove: boolean; onAnswer?: (answers: Record<string, string>) => Promise<boolean> }) {
   const ime = useComposition();
   const qs = ix.questions ?? [];
@@ -639,6 +652,8 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
         </>
       }
     >
+      {q.body && <div className="mb-2 whitespace-pre-wrap break-words text-meta text-ink">{q.body}</div>}
+      <DecisionEvidence ix={ix} />
       {fallbackSourceRoute && fallbackSourceHref && (
         <div className="mb-2 flex items-center gap-3 text-label text-ink-2" data-conversation-reply-source>
           <a href={fallbackSourceHref} onClick={(e) => onLinkClick(e, fallbackSourceRoute)} className="touch-hit hover:text-ink">

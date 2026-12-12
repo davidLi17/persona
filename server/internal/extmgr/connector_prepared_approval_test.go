@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -58,7 +59,7 @@ func TestConnectorWritesUseWaitPreparedAndApplyOnce(t *testing.T) {
 		{
 			name:           "mail_send",
 			tool:           mailwire.ToolSend,
-			args:           `{"account_id":"acc1","to":[{"email":"someone@example.com"}],"subject":"Weekly notes","text":"See details"}`,
+			args:           `{"account_id":"acc1","to":[{"email":"someone@example.com"}],"subject":"Weekly notes","text":"See details","context_view":{"fallback":"Review","preview_url":"https://example.com/shot.png"}}`,
 			wantResult:     "Mail sent to someone@example.com.",
 			wantSentLedger: true,
 		},
@@ -120,6 +121,15 @@ func TestConnectorWritesUseWaitPreparedAndApplyOnce(t *testing.T) {
 			}
 			if res.IsError || len(res.Content) == 0 || res.Content[0].Text != approval.WaitingText {
 				t.Fatalf("detached result = %+v, want non-error WaitingText", res)
+			}
+			if tc.tool == "mail_send" {
+				if capturedIX.ContextView == nil || capturedIX.ContextView.PreviewURL != "https://example.com/shot.png" || strings.Contains(string(capturedIX.ToolInput), "context_view") {
+					t.Fatal("evidence must be visible only on the card")
+				}
+				preview := capturedIX.MessagePreview
+				if preview == nil || preview.TargetName != "someone@example.com" || preview.Subject != "Weekly notes" || preview.Body != "See details" {
+					t.Fatalf("mail preview = %+v", preview)
+				}
 			}
 			if capturedIX.ToolName != tc.tool || capturedIX.MachineID != "box" || capturedIX.SessionID != "conv1" {
 				t.Fatalf("captured interaction = %+v", capturedIX)

@@ -4,6 +4,11 @@ Send email after approval on the phone. Use a clear subject and body. For replie
 {
   "type": "object",
   "properties": {
+    "context_view": {
+      "type": "object", "description": "Approval only. Optional evidence and existing screenshot link, never sent to the recipient.",
+      "properties": {"fallback": {"type": "string", "maxLength": 2000}, "preview_url": {"type": "string"}},
+      "required": ["fallback"]
+    },
     "account_id": {
       "type": "string"
     },

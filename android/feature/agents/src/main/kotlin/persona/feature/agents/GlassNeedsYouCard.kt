@@ -190,6 +190,8 @@ internal fun GlassNeedsYouCardRow(
             )
         }
 
+        if (request.kind == "permission") persona.feature.chat.ApprovalPreview(request)
+        if (request.kind == "question") QuestionPreviews(request)
         if (!askLine.isNullOrBlank()) {
             Text(
                 askLine,

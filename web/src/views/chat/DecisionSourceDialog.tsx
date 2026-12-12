@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { t } from "../../i18n";
+import { permissionContext } from "../../lib/permission-context";
 import { decisionSource } from "../../lib/decision-details";
 import { useDirectionName } from "../../lib/direction-names";
 import { displayInteractionTitle, resolveInteractionFallbackTitle } from "../../lib/interaction-title";
@@ -9,7 +10,8 @@ import { Dialog, IconButton } from "../../ui/atoms";
 import { ChatView } from "./ChatView";
 
 export function DecisionSourceDialog({ open, card, onClose }: { open: boolean; card: Interaction; onClose: () => void }) {
-  const findSource = useCallback((items: readonly Item[]) => decisionSource(card, items, true), [card]);
+  const findSource = useCallback((items: readonly Item[]) =>
+    card.kind === "permission" ? permissionContext(card, items).sourceItemId : decisionSource(card, items, true), [card]);
   const directionName = useDirectionName(card.session_id);
   const fallbackTitle = useStore((s) => resolveInteractionFallbackTitle(card, {
     sessions: s.sessions, sessionSummaries: s.sessionSummaries, assistant: s.assistant, todos: s.todos, directionName,

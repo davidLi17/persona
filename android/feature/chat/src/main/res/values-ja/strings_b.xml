@@ -540,4 +540,6 @@
     <string name="chat_empty_response_no_response">応答がありませんでした</string>
     <string name="chat_empty_response_recover_failed">元のメッセージを復元できませんでした</string>
     <string name="chat_empty_response_retry">再試行</string>
+    <string name="chat_preview_to">送信先 %1$s</string>
+    <string name="chat_preview_cut">プレビューは一部です。全文は詳細で確認してください。</string>
 </resources>

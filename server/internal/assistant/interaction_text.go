@@ -12,9 +12,12 @@ import (
 // interactionText is what a card of ix says, for tagging it on its way out: what it asks first, its titles and the
 // terminal last.
 func interactionText(ix proto.Interaction) string {
-	parts := []string{ix.Summary}
+	parts := []string{ix.Summary, ix.ContextText}
+	if ix.ContextView != nil {
+		parts = append(parts, ix.ContextView.Fallback, ix.ContextView.PreviewURL)
+	}
 	for _, q := range ix.Questions {
-		parts = append(parts, q.Header, q.Question)
+		parts = append(parts, q.Header, q.Question, q.Body)
 		for _, o := range q.Options {
 			parts = append(parts, o.Label, o.Description)
 		}

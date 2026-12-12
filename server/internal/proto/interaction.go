@@ -3,6 +3,7 @@ package proto
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
@@ -66,10 +67,26 @@ func (ix Interaction) AskedWithoutWaiting() bool { return ix.ToolName == "ask_us
 // checks it beside this. False otherwise.
 func (ix Interaction) OneTapQuestion() (Question, bool) {
 	if ix.Kind != IxQuestion || ix.ToolName == "persona_session_review" || len(ix.Questions) != 1 || len(ix.Fields) > 0 || len(ix.Questions[0].Options) == 0 ||
-		ix.Private || ix.cannotUndo() {
+		ix.ContextView != nil || ix.HasQuestionBody() || ix.Private || ix.cannotUndo() {
 		return Question{}, false
 	}
 	return ix.Questions[0], true
+}
+
+// HasQuestionBody reports whether the card carries a non-blank preview to read before answering.
+func (ix Interaction) HasQuestionBody() bool {
+	return slices.ContainsFunc(ix.Questions, func(q Question) bool { return strings.TrimSpace(q.Body) != "" })
+}
+
+// WithoutQuestionBodies removes manager-owned previews at an untrusted interaction ingress.
+func (ix Interaction) WithoutQuestionBodies() Interaction {
+	if slices.ContainsFunc(ix.Questions, func(q Question) bool { return q.Body != "" || q.BodyFormat != "" }) {
+		ix.Questions = slices.Clone(ix.Questions)
+		for i := range ix.Questions {
+			ix.Questions[i].Body, ix.Questions[i].BodyFormat = "", ""
+		}
+	}
+	return ix
 }
 
 // cannotUndo: ix's asker said going ahead cannot be undone (an ask_user's reversible false), the card's twin of a
@@ -91,9 +108,30 @@ type Question struct {
 	Header      string           `json:"header,omitempty"`
 	MultiSelect bool             `json:"multi_select"`
 	Options     []QuestionOption `json:"options"`
+	// Body is optional manager-owned context displayed before the options. Question alone keys Resolution.Answers.
+	Body string `json:"body,omitempty"`
+	// BodyFormat opts Body into "markdown"; absent or unrecognized means literal text.
+	BodyFormat string `json:"body_format,omitempty"`
 	// Recommend is the label of the option the asker recommends (the assistant's ask_user recommend, always one of
 	// Options' labels); absent when it recommended none.
 	Recommend string `json:"recommend,omitempty"`
+}
+
+// QuestionBodyMaxBytes bounds a decoded ask_user body in UTF-8 bytes.
+const QuestionBodyMaxBytes = 16 * 1024
+
+// NormalizeQuestionBodyFormat retains the Markdown opt-in and defaults every other format to plain text.
+func NormalizeQuestionBodyFormat(format string) string {
+	if strings.TrimSpace(format) == "markdown" {
+		return "markdown"
+	}
+	return ""
+}
+
+// QuestionContext contains only read-only text and a validated link to supporting evidence.
+type QuestionContext struct {
+	Fallback   string `json:"fallback"`
+	PreviewURL string `json:"preview_url,omitempty"`
 }
 
 const (
@@ -111,6 +149,19 @@ const (
 	GatedCommandWrite   GatedCommandRisk = "write"
 	GatedCommandUnknown GatedCommandRisk = "unknown"
 )
+
+// ApprovalMessagePreview is the human-readable content of one outward message a permission card asks to send.
+// Every field is optional; a nil preview means the call could not be parsed unambiguously and the card keeps its
+// ordinary detail rendering. It never carries or changes a gate decision.
+type ApprovalMessagePreview struct {
+	Subject    string   `json:"subject,omitempty"`
+	TargetName string   `json:"target_name,omitempty"` // resolved chat/group/DM name when available
+	TargetID   string   `json:"target_id,omitempty"`   // conversation_id / receive_id
+	TargetKind string   `json:"target_kind,omitempty"` // "group" | "dm" | "topic" | ""
+	Mentions   []string `json:"mentions,omitempty"`    // extracted @mentions when present
+	Body       string   `json:"body,omitempty"`        // message body preserving newlines
+	Truncated  bool     `json:"truncated,omitempty"`   // true only if body exceeded the transport cap
+}
 
 // GatedCommandSummary describes the command text examined by a node's command gate. References are clues from
 // that text, including mentions in code the gate cannot follow. These fields grant no permission to execute.
@@ -141,6 +192,9 @@ type Interaction struct {
 	// MirrorOf identifies the authoritative interaction for a display-only copy in another assistant conversation.
 	// The hub normalizes its actions to that interaction; it is never a second pending operation or aggregate request.
 	MirrorOf string `json:"mirror_of,omitempty"`
+	// The display copy lives in the main chat, but its source belongs to the original conversation.
+	SourceMachineID string `json:"source_machine_id,omitempty"`
+	SourceSessionID string `json:"source_session_id,omitempty"`
 	// MirrorMain is manager-owned intent on the authoritative card: it has a main-conversation display copy.
 	// It lets reconnects preserve that copy after the preference changes. Nodes cannot declare either mirror field.
 	MirrorMain   bool      `json:"mirror_main,omitempty"`
@@ -155,17 +209,20 @@ type Interaction struct {
 	// SeenAt is when the user first viewed an owner-only timed card in an app; nil while unseen.
 	SeenAt *time.Time `json:"seen_at,omitempty"`
 	// SeenTTLSeconds is the countdown length (in seconds) that starts once SeenAt is recorded.
-	SeenTTLSeconds int        `json:"seen_ttl_seconds,omitempty"`
-	ToolName       string     `json:"tool_name,omitempty"`
-	ToolUseID      string     `json:"tool_use_id,omitempty"`
-	Questions      []Question `json:"questions,omitempty"`
-	Plan           string     `json:"plan,omitempty"`
+	SeenTTLSeconds int              `json:"seen_ttl_seconds,omitempty"`
+	ToolName       string           `json:"tool_name,omitempty"`
+	ToolUseID      string           `json:"tool_use_id,omitempty"`
+	ContextView    *QuestionContext `json:"context_view,omitempty"`
+	Questions      []Question       `json:"questions,omitempty"`
+	Plan           string           `json:"plan,omitempty"`
 	// An explicit independent session review (tool persona_session_review) keeps the report beside its ordinary
 	// question-card fallback. Older clients ignore these additive fields and retain every other card's decoding.
-	ReviewReport      string          `json:"review_report,omitempty"`
-	ReviewCount       *int            `json:"review_count,omitempty"`
-	ReviewerSessionID string          `json:"reviewer_session_id,omitempty"`
-	ToolInput         json.RawMessage `json:"tool_input,omitempty"`
+	ReviewReport      string                  `json:"review_report,omitempty"`
+	ReviewCount       *int                    `json:"review_count,omitempty"`
+	ReviewerSessionID string                  `json:"reviewer_session_id,omitempty"`
+	ToolInput         json.RawMessage         `json:"tool_input,omitempty"`
+	ContextText       string                  `json:"context_text,omitempty"`
+	MessagePreview    *ApprovalMessagePreview `json:"message_preview,omitempty"`
 	// GatedCommand is set by the node gate from the submitted command. Runtime-supplied values are discarded.
 	GatedCommand *GatedCommandSummary `json:"gated_command,omitempty"`
 	// PlanThen is the permission mode recorded at a plan-mode start to use after approval; empty on legacy cards.

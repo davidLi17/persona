@@ -102,6 +102,20 @@ const subscriptionKickWait = 10 * time.Second
 // connector's thread); a write the gate leaves to the user is asked on the phone like mail_send, in that conversation.
 func (h *Manager) callConnector(ctx context.Context, by asker, name string, args json.RawMessage) proto.ToolResult {
 	h.requestLarkCLIRecovery(ctx)
+	var evidence *proto.QuestionContext
+	if name == mailwire.ToolSend {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(args, &fields) == nil && fields["context_view"] != nil {
+			if err := json.Unmarshal(fields["context_view"], &evidence); err != nil {
+				return proto.TextResult("invalid context_view", true)
+			}
+			if err := approval.ValidateContext(evidence); err != nil {
+				return proto.TextResult(err.Error(), true)
+			}
+			delete(fields, "context_view")
+			args, _ = json.Marshal(fields)
+		}
+	}
 	if by.machine == "" || by.session == "" {
 		ctx = connector.WithoutOwnerCaller(ctx)
 		if cc, ok := connector.CallContextOf(ctx); ok && cc.ConversationID != "" {
@@ -157,7 +171,9 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 		ID: "ix_" + randomHex(6), MachineID: by.machine, SessionID: by.session,
 		Kind: proto.IxPermission, ToolName: name, Summary: summary, ToolInput: prep.Input(),
 		SessionTitle: "Persona", Cwd: h.askerCwd(by),
-		DecisionClass: class, OutwardWrite: class == proto.DecisionOutward, Private: privacyReview,
+		ContextView:    evidence,
+		MessagePreview: mailApprovalPreview(name, prep.Input()),
+		DecisionClass:  class, OutwardWrite: class == proto.DecisionOutward, Private: privacyReview,
 		CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute),
 	}
 	var (
@@ -850,4 +866,42 @@ func (h *Manager) ghToken(machine string) githubwire.TokenSource {
 		}
 		return out.Token, nil
 	}
+}
+
+// Build the preview from the same prepared arguments the owner will authorize.
+// Keep HTML literal so displaying a mail draft cannot load external resources.
+func mailApprovalPreview(tool string, args json.RawMessage) *proto.ApprovalMessagePreview {
+	if tool != mailwire.ToolSend {
+		return nil
+	}
+	var req mailwire.SendRequest
+	if json.Unmarshal(args, &req) != nil {
+		return nil
+	}
+	var targets []string
+	add := func(label string, addresses []mailwire.Address) {
+		if len(addresses) == 0 {
+			return
+		}
+		var names []string
+		for _, a := range addresses {
+			name := a.Email
+			if a.Name != "" {
+				name = a.Name + " <" + a.Email + ">"
+			}
+			names = append(names, name)
+		}
+		targets = append(targets, label+strings.Join(names, ", "))
+	}
+	add("", req.To)
+	add("Cc: ", req.Cc)
+	add("Bcc: ", req.Bcc)
+	body := req.Text
+	if req.HTML != "" {
+		if body != "" {
+			body += "\n\nHTML\n"
+		}
+		body += req.HTML
+	}
+	return &proto.ApprovalMessagePreview{TargetKind: "mail", TargetName: strings.Join(targets, "\n"), Subject: req.Subject, Body: body}
 }

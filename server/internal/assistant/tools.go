@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
+	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -1733,24 +1735,42 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 		return "", errors.New("cannot route an internal ask_user during a private (Just me) turn: decide execution details yourself or supply why_owner/owner_action for an owner decision")
 	}
 	expires := now.Add(askUserWait)
-	if !deadline.At.IsZero() {
-		// The deadline is kept as a time in the question's arguments (askDeadlineOf reads it back when it expires), and
-		// the card waits no longer than it.
-		var m map[string]any
+	if a.ContextView != nil || a.hasPreview || !deadline.At.IsZero() {
+		var m map[string]json.RawMessage
 		if err := json.Unmarshal(args, &m); err != nil {
 			return "", fmt.Errorf("arguments: %v", err)
 		}
-		m["deadline"] = deadline.At.Format(time.RFC3339Nano)
+		maps.DeleteFunc(m, func(key string, _ json.RawMessage) bool {
+			return strings.EqualFold(key, "context_view") || a.hasPreview && strings.EqualFold(key, "questions")
+		})
+		if a.hasPreview {
+			// The display preview lives in ix.Questions. Keep the rest of the arguments, including recommendations.
+			var raw struct {
+				Questions []map[string]json.RawMessage `json:"questions"`
+			}
+			if err := json.Unmarshal(args, &raw); err != nil {
+				return "", fmt.Errorf("arguments: %w", err)
+			}
+			for _, q := range raw.Questions {
+				maps.DeleteFunc(q, func(key string, _ json.RawMessage) bool {
+					return strings.EqualFold(key, "body") || strings.EqualFold(key, "body_format")
+				})
+			}
+			m["questions"], _ = json.Marshal(raw.Questions)
+		}
+		if !deadline.At.IsZero() { // askDeadlineOf recovers the absolute deadline at expiry.
+			m["deadline"], _ = json.Marshal(deadline.At.Format(time.RFC3339Nano))
+			if deadline.At.Before(expires) {
+				expires = deadline.At
+			}
+		}
 		if args, err = json.Marshal(m); err != nil {
 			return "", err
-		}
-		if deadline.At.Before(expires) {
-			expires = deadline.At
 		}
 	}
 	ix := proto.Interaction{
 		ID: "ix_" + randomHex(6), MachineID: machine, SessionID: sessionID, SessionTitle: "Persona", Kind: proto.IxQuestion, CanCancel: true,
-		ToolName: "ask_user", ToolInput: args, DecisionClass: askUserDecisionClass(a.WhyOwner, a.OwnerAction),
+		ToolName: "ask_user", ToolInput: args, ContextView: a.ContextView, DecisionClass: askUserDecisionClass(a.WhyOwner, a.OwnerAction),
 		CreatedAt: now.UTC(), ExpiresAt: expires.UTC(),
 	}
 	var sessionRow proto.Session
@@ -1763,7 +1783,7 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 	ix = s.resolveAskUserSessionTitle(ctx, ix, sessionRow, hasSessionRow)
 	for i, q := range a.Questions {
 		ix.Questions = append(ix.Questions, proto.Question{Question: q.Question, Header: q.Header, MultiSelect: q.MultiSelect, Options: q.Options,
-			Recommend: askRecommend(da, i, q.Options)})
+			Body: q.Body, BodyFormat: q.BodyFormat, Recommend: askRecommend(da, i, q.Options)})
 	}
 	keepAskDecision(&ix, da, deadline)
 	markRecommended(s.lang(ctx), s.location(ctx), ix.Questions, deadline)
@@ -2738,8 +2758,12 @@ func (s *Service) healthTools(ctx context.Context, machine, session string) []pr
 
 // askUserCall is what ask_user is called with.
 type askUserCall struct {
-	Questions []struct {
+	ContextView *proto.QuestionContext `json:"context_view,omitempty"`
+	hasPreview  bool
+	Questions   []struct {
 		Question    string                 `json:"question"`
+		Body        string                 `json:"body,omitempty"`
+		BodyFormat  string                 `json:"body_format,omitempty"`
 		Header      string                 `json:"header"`
 		MultiSelect bool                   `json:"multiSelect"`
 		Options     []proto.QuestionOption `json:"options"`
@@ -2788,7 +2812,15 @@ func parseAskUserArgs(args json.RawMessage, now time.Time) (a askUserCall, da as
 	// Answers come back keyed by question text: two questions with the same text would lose one answer.
 	asked := make([]proto.Question, len(a.Questions))
 	for i, q := range a.Questions {
+		if len(q.Body) > proto.QuestionBodyMaxBytes {
+			return a, da, deadline, fmt.Errorf("questions[%d].body: at most %d UTF-8 bytes", i, proto.QuestionBodyMaxBytes)
+		}
+		a.hasPreview = a.hasPreview || q.Body != "" || q.BodyFormat != ""
+		a.Questions[i].BodyFormat = proto.NormalizeQuestionBodyFormat(q.BodyFormat)
 		asked[i].Question = q.Question
+	}
+	if err := approvalops.ValidateContext(a.ContextView); err != nil {
+		return a, da, deadline, err
 	}
 	if proto.HasDuplicateQuestionText(asked) {
 		return a, da, deadline, i18n.Err("hub-hub.duplicate_question")

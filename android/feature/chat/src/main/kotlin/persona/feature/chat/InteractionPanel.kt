@@ -77,6 +77,7 @@ internal fun InteractionPanel(
     /** Drawn under a card that is not folded: the rule a question a supervisor passed up suggests (#4929); null: nothing. */
     suggestion: (@Composable (Interaction) -> Unit)? = null,
     commandInputErrors: Map<String, String> = emptyMap(),
+    permissionSource: (Interaction) -> (() -> Unit)? = { null },
 ) {
     // The card open on its full page, by its id: cards come and go around it (answered on another device, expired).
     var full by rememberSaveable { mutableStateOf<String?>(null) }
@@ -92,6 +93,14 @@ internal fun InteractionPanel(
     fun blockFor(request: Interaction): String? =
         blockedReason.takeUnless { answerSession?.canAnswerInteraction(request) == true }
     val closeCard: @Composable (Interaction) -> Unit = { request ->
+        if (request.kind == "permission") permissionSource(request)?.let { jump ->
+            JTextButton(stringResource(R.string.chat_to_decide_view_source), {
+                full = null
+                folds.set(request.id, true)
+                onFold(request, true)
+                jump()
+            })
+        }
         val requestBlock = resolveRequestApprovalBlockedReason(request, blockFor(request))
         val stoppedWork = requestBlock != null && request.isManagerWorkCard
         val localOnly = request.isLocalDiscard(requestBlock)
@@ -461,7 +470,7 @@ internal fun InteractionForm(
                 interaction.reason?.takeIf { interaction.fromOtherAgent && it.isNotBlank() }?.let {
                     ChatLinkText(it, style = PersonaTheme.type.callout.copy(color = PersonaTheme.palette.ink2))
                 }
-                PermissionRequestSummary(interaction)
+                PermissionRequestSummary(interaction, editedText = draft.editedText)
                 PermissionSenderPicker(interaction, draft, update, editable)
                 if (!interaction.hasFieldsForm) PermissionEditableTextSection(interaction, draft, update, editable)
                 interaction.toolInput?.let { input ->
@@ -486,22 +495,29 @@ internal fun InteractionForm(
                     modifier = Modifier.fillMaxWidth(), enabled = editable)
                 if (draft.feedback.isNotEmpty()) Text(stringResource(R.string.chat_plan_clear_feedback), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
             }
-            "question" -> if (readOnly) {
-                questions.forEach { past ->
-                    ChatLinkText(past.question, style = PersonaTheme.type.body)
-                    past.options.forEach { option ->
-                        Text(AnswerBuilder.display(option.label).text, style = PersonaTheme.type.callout)
-                        option.description?.let { Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    }
+            "question" -> {
+                interaction.contextView?.let { evidence ->
+                    Text(evidence.fallback, style = PersonaTheme.type.body, color = PersonaTheme.palette.ink2)
+                    evidence.previewUrl?.let { ChatLinkText(it) }
                 }
-            } else {
-                CompactQuestionFields(
-                    questions, draft, update, { act(AnswerAction.Submit, it) },
-                    inputHint = stringResource(R.string.chat_question_other), enabled = editable,
-                    inputEnabled = editable && !stoppedWork,
-                    optionEnabled = { question, option -> !stoppedWork || question.isDeferChoice(option.label) },
-                    recommendations = recommendations,
-                )
+                if (readOnly) {
+                    questions.forEach { past ->
+                        ChatLinkText(past.question, style = PersonaTheme.type.body)
+                        past.body?.let { Text(it, style = PersonaTheme.type.body) }
+                        past.options.forEach { option ->
+                            Text(AnswerBuilder.display(option.label).text, style = PersonaTheme.type.callout)
+                            option.description?.let { Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        }
+                    }
+                } else {
+                    CompactQuestionFields(
+                        questions, draft, update, { act(AnswerAction.Submit, it) },
+                        inputHint = stringResource(R.string.chat_question_other), enabled = editable,
+                        inputEnabled = editable && !stoppedWork,
+                        optionEnabled = { question, option -> !stoppedWork || question.isDeferChoice(option.label) },
+                        recommendations = recommendations,
+                    )
+                }
             }
             "elicitation" -> ElicitationFields(interaction, draft, update, editable)
             "screen" -> if (secret) {

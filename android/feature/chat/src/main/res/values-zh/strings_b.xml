@@ -540,4 +540,6 @@
     <string name="chat_empty_response_no_response">未返回正文</string>
     <string name="chat_empty_response_recover_failed">无法找回原消息</string>
     <string name="chat_empty_response_retry">重试</string>
+    <string name="chat_preview_to">发送给 %1$s</string>
+    <string name="chat_preview_cut">预览已截断，请在详情里查看全文。</string>
 </resources>

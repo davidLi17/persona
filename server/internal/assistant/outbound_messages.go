@@ -1079,15 +1079,22 @@ func (s *Service) sendPreparedOutbound(ctx context.Context, chosen *assistantwir
 }
 
 func (s *Service) toolMessageSend(ctx context.Context, machine, session string, raw json.RawMessage) (string, error) {
-	var in messageSendInput
+	var args struct {
+		messageSendInput
+		ContextView *proto.QuestionContext `json:"context_view,omitempty"`
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&in); err != nil {
+	if err := decoder.Decode(&args); err != nil {
 		return "", err
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		return "", errors.New("message_send arguments must contain a single JSON object")
 	}
+	if err := approvalops.ValidateContext(args.ContextView); err != nil {
+		return "", err
+	}
+	in := args.messageSendInput
 	if !validOutboundChannel(in.Channel) || !validOutboundTarget(in.Target) ||
 		!utf8.ValidString(in.Text) || strings.TrimSpace(in.Text) == "" ||
 		len(in.Text) > maxOutboundMessageBytes || strings.TrimSpace(in.Key) == "" || len(in.Key) > 200 {
@@ -1546,22 +1553,24 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 	}
 
 	ix := proto.Interaction{
-		ID:            a.ID,
-		MachineID:     machine,
-		SessionID:     session,
-		Kind:          proto.IxPermission,
-		ToolName:      "message_send",
-		SessionTitle:  "Persona",
-		OutwardWrite:  true,
-		Private:       needsPrivacyReview,
-		DecisionClass: proto.DecisionOutward,
-		Summary:       summary,
-		EditableText:  prepared.editableText,
-		SenderOptions: toProtoSenderOptions(prepOptions),
-		DefaultSender: defaultSender,
-		Suggestion:    suggestion,
-		CreatedAt:     now,
-		ExpiresAt:     now.Add(settingCardWait),
+		ID:             a.ID,
+		MachineID:      machine,
+		SessionID:      session,
+		Kind:           proto.IxPermission,
+		ToolName:       "message_send",
+		SessionTitle:   "Persona",
+		OutwardWrite:   true,
+		Private:        needsPrivacyReview,
+		DecisionClass:  proto.DecisionOutward,
+		Summary:        summary,
+		EditableText:   prepared.editableText,
+		ContextView:    args.ContextView,
+		MessagePreview: &proto.ApprovalMessagePreview{TargetName: chatTitle, TargetID: in.Target, Body: prepared.editableText, Mentions: mergeUniqueMentionLabels(boundMentions, plainMentions)},
+		SenderOptions:  toProtoSenderOptions(prepOptions),
+		DefaultSender:  defaultSender,
+		Suggestion:     suggestion,
+		CreatedAt:      now,
+		ExpiresAt:      now.Add(settingCardWait),
 	}
 	replacement := messageSendReplacementScope(machine, session, in)
 	deniedText := "the owner did not approve: nothing was sent."

@@ -22,7 +22,7 @@ import (
 // Visual HITP Acceptance Evidence Gate: structured visual verification artifacts
 // (screenshots, before/after metric comparison tables, and preview/recording direct links)
 // attached to needs_user decisions so UI, dashboard, chart, and data-verification deliverables
-// can be verified visually inside a collapsed bordered panel without pushing decision buttons
+// can be verified visually in the card without pushing decision buttons
 // off the mobile first screen or ever blocking card delivery on upload/file failures.
 
 const (
@@ -1055,6 +1055,75 @@ func visualMetricsBulletMarkdown(l i18n.Lang, rows []visualMetricRow) string {
 	return strings.Join(lines, "\n")
 }
 
+// visualScreenshotElements renders the labeled screenshots and their fail-open text fallbacks.
+func visualScreenshotElements(l i18n.Lang, ve *visualEvidence, withHeading bool) []map[string]any {
+	if ve == nil || len(ve.Screenshots) == 0 {
+		return nil
+	}
+	var els []map[string]any
+	limit := min(len(ve.Screenshots), visualEvidenceMaxScreenshots)
+	var pendingLines []string
+	headingAdded := false
+	ensureHeading := func() {
+		if withHeading && !headingAdded {
+			pendingLines = append(pendingLines, i18n.T(l, "assistant-reports.decision_visual_screenshots_heading"))
+			headingAdded = true
+		}
+	}
+	flushLines := func() {
+		if len(pendingLines) > 0 {
+			els = append(els, botcard.MarkdownBlock(strings.Join(pendingLines, "\n")))
+			pendingLines = nil
+		}
+	}
+	for i := 0; i < limit; i++ {
+		ss := ve.Screenshots[i]
+		label := clipWordSafe(oneLine(ss.Label), visualEvidenceLabelMaxRunes)
+		if label == "" {
+			label = i18n.T(l, "assistant-reports.decision_visual_screenshot_default", i18n.Args{"n": i + 1})
+		}
+		caption := clipWordSafe(oneLine(ss.Caption), visualEvidenceCaptionMaxRunes)
+		safePreview, hasPreview := botcard.NormalizeVisualURL(strings.TrimSpace(ss.PreviewURL))
+		imgKey := strings.TrimSpace(ss.ImgKey)
+
+		ensureHeading()
+		if botcard.ValidImageKey(imgKey) {
+			line := "**" + botcard.EscapeMarkdownSafe(label) + "**"
+			if caption != "" {
+				line += " — " + botcard.EscapeMarkdownSafe(caption)
+			}
+			if hasPreview {
+				line += " · [" + botcard.EscapeMarkdownSafe(i18n.T(l, "assistant-reports.decision_visual_link_kind_preview")) + "](" + safePreview + ")"
+			}
+			pendingLines = append(pendingLines, line)
+			flushLines()
+			alt := label
+			if caption != "" {
+				alt = label + ": " + caption
+			}
+			if img := botcard.ImageBlock(imgKey, alt); img != nil {
+				els = append(els, img)
+			}
+			continue
+		}
+
+		// Graceful degradation: never expose local filesystem paths, to-do image ids or raw OS errors.
+		line := "- **" + botcard.EscapeMarkdownSafe(label) + "**"
+		if caption != "" {
+			line += " — " + botcard.EscapeMarkdownSafe(caption)
+		}
+		if hasPreview {
+			linkMD := "[" + botcard.EscapeMarkdownSafe(label) + "](" + safePreview + ")"
+			line += " · " + i18n.T(l, "assistant-reports.decision_visual_screenshot_fallback_link", i18n.Args{"link": linkMD})
+		} else {
+			line += " · " + botcard.EscapeMarkdownSafe(i18n.T(l, "assistant-reports.decision_visual_screenshot_unavailable"))
+		}
+		pendingLines = append(pendingLines, line)
+	}
+	flushLines()
+	return els
+}
+
 // visualEvidencePanelElements builds the Card JSON 2.0 elements placed inside the decision card's
 // bordered collapsible panel: compact before/after metric comparison rows (weighted column_set
 // rows legal inside collapsible_panel, degrading to bullet markdown when component/byte budget is
@@ -1077,68 +1146,7 @@ func visualEvidencePanelElements(l i18n.Lang, ve *visualEvidence, useColumns boo
 	}
 
 	// 2. Visual captures (screenshots with img_key or graceful fallback).
-	if len(ve.Screenshots) > 0 {
-		limit := min(len(ve.Screenshots), visualEvidenceMaxScreenshots)
-		var pendingLines []string
-		headingAdded := false
-		ensureHeading := func() {
-			if !headingAdded {
-				pendingLines = append(pendingLines, i18n.T(l, "assistant-reports.decision_visual_screenshots_heading"))
-				headingAdded = true
-			}
-		}
-		flushLines := func() {
-			if len(pendingLines) > 0 {
-				els = append(els, botcard.MarkdownBlock(strings.Join(pendingLines, "\n")))
-				pendingLines = nil
-			}
-		}
-		for i := 0; i < limit; i++ {
-			ss := ve.Screenshots[i]
-			label := clipWordSafe(oneLine(ss.Label), visualEvidenceLabelMaxRunes)
-			if label == "" {
-				label = i18n.T(l, "assistant-reports.decision_visual_screenshot_default", i18n.Args{"n": i + 1})
-			}
-			caption := clipWordSafe(oneLine(ss.Caption), visualEvidenceCaptionMaxRunes)
-			safePreview, hasPreview := botcard.NormalizeVisualURL(strings.TrimSpace(ss.PreviewURL))
-			imgKey := strings.TrimSpace(ss.ImgKey)
-
-			ensureHeading()
-			if botcard.ValidImageKey(imgKey) {
-				line := "**" + botcard.EscapeMarkdownSafe(label) + "**"
-				if caption != "" {
-					line += " — " + botcard.EscapeMarkdownSafe(caption)
-				}
-				if hasPreview {
-					line += " · [" + botcard.EscapeMarkdownSafe(i18n.T(l, "assistant-reports.decision_visual_link_kind_preview")) + "](" + safePreview + ")"
-				}
-				pendingLines = append(pendingLines, line)
-				flushLines()
-				alt := label
-				if caption != "" {
-					alt = label + ": " + caption
-				}
-				if img := botcard.ImageBlock(imgKey, alt); img != nil {
-					els = append(els, img)
-				}
-				continue
-			}
-
-			// Graceful degradation: never expose local filesystem paths or raw OS errors.
-			line := "- **" + botcard.EscapeMarkdownSafe(label) + "**"
-			if caption != "" {
-				line += " — " + botcard.EscapeMarkdownSafe(caption)
-			}
-			if hasPreview {
-				linkMD := "[" + botcard.EscapeMarkdownSafe(label) + "](" + safePreview + ")"
-				line += " · " + i18n.T(l, "assistant-reports.decision_visual_screenshot_fallback_link", i18n.Args{"link": linkMD})
-			} else {
-				line += " · " + botcard.EscapeMarkdownSafe(i18n.T(l, "assistant-reports.decision_visual_screenshot_unavailable"))
-			}
-			pendingLines = append(pendingLines, line)
-		}
-		flushLines()
-	}
+	els = append(els, visualScreenshotElements(l, ve, true)...)
 
 	// 3. Preview / recording / report direct links (http/https only).
 	if len(ve.Links) > 0 {
@@ -1178,12 +1186,6 @@ func visualEvidencePanelElements(l i18n.Lang, ve *visualEvidence, useColumns boo
 // workbench stamp headroom) stays strictly within botcard.MaxFeishuCardComponents (200) and
 // botcard.MaxBytes (24000).
 func appendBoundedDecisionPanel(c *botcard.Card, l i18n.Lang, title string, ve *visualEvidence, detailSections []string, buildTail func(*botcard.Card)) {
-	if !ve.HasAny() {
-		if len(detailSections) > 0 {
-			c.Panel(title, false, strings.Join(detailSections, "\n\n"))
-		}
-		return
-	}
 	var tailComps, tailBytes int
 	if buildTail != nil {
 		tailProbe := botcard.NewCard("", "", "")
@@ -1198,6 +1200,35 @@ func appendBoundedDecisionPanel(c *botcard.Card, l i18n.Lang, title string, ve *
 	)
 	reserveComponents := tailComps + stampReserveComponents
 	reserveBytes := tailBytes + stampReserveBytes
+	if ve != nil && len(ve.Screenshots) > 0 {
+		// Screenshots are the evidence the owner must actually look at: give them their own
+		// expanded group below the action row. Metrics, links and long text stay in the collapsed
+		// details panel. The byte/component budget decides whether the group fits; otherwise the
+		// bounded details path keeps the labels and safe links.
+		shots := &visualEvidence{Screenshots: ve.Screenshots}
+		shotElems := visualScreenshotElements(l, shots, false)
+		shotTitle := strings.Trim(i18n.T(l, "assistant-reports.decision_visual_screenshots_heading"), "*")
+		probe := botcard.NewCard("", "", "")
+		probe.PanelElements(shotTitle, true, shotElems...)
+		shotBytes := botcard.ElementBytes(func(tmp *botcard.Card) {
+			tmp.PanelElements(shotTitle, true, shotElems...)
+		})
+		shotComps := botcard.CountComponents(probe.Body.Elements)
+		if len(probe.Body.Elements) > 0 &&
+			botcard.CountComponents(c.Body.Elements)+shotComps+reserveComponents <= botcard.MaxFeishuCardComponents &&
+			len(c.JSON())+shotBytes+reserveBytes <= botcard.MaxBytes {
+			c.PanelElements(shotTitle, true, shotElems...)
+			veWithoutShots := ve.Clone()
+			veWithoutShots.Screenshots = nil
+			ve = veWithoutShots
+		}
+	}
+	if !ve.HasAny() {
+		if len(detailSections) > 0 {
+			c.Panel(title, false, strings.Join(detailSections, "\n\n"))
+		}
+		return
+	}
 	baseComps := botcard.CountComponents(c.Body.Elements)
 	baseBytes := len(c.JSON())
 	fits := func(elems []map[string]any) bool {

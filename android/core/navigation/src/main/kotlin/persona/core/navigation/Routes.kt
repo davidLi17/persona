@@ -13,7 +13,7 @@ import kotlinx.serialization.Serializable
 @Serializable @SerialName("persona.core.navigation.SettingsRoute") data object SettingsRoute : NavKey
 @Serializable @SerialName("persona.core.navigation.ConnectionSettingsRoute") data object ConnectionSettingsRoute : NavKey
 @Serializable enum class ConversationKind { Assistant, Agent }
-@Serializable data class DecisionSource(val toolUseId: String? = null)
+@Serializable data class DecisionSource(val toolUseId: String? = null, val permissionAt: String? = null)
 
 @Serializable
 @SerialName("persona.core.navigation.RouteSource")

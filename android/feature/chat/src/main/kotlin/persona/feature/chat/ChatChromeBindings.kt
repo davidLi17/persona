@@ -43,7 +43,7 @@ data class ChatChromeBindings(
     val onOpenRequest: ((SessionKey, requestId: String) -> Unit)? = null,
     val decisionSource: DecisionSource? = null,
     /** A task's source chat opens over the pager and keeps the Assistant's selection. */
-    val onOpenDecisionSource: ((SessionKey, toolUseId: String?) -> Unit)? = null,
+    val onOpenDecisionSource: ((SessionKey, DecisionSource) -> Unit)? = null,
     /** Opens an assistant conversation (a branch of the Persona conversation, web `forkAt`); null: assistant branches are not offered. */
     val onOpenAssistant: ((SessionKey) -> Unit)? = null,
     val onConnectionDetails: (() -> Unit)? = null,

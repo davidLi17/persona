@@ -4,6 +4,11 @@ Send IM text (not CLI/ask_user). Approval or oc_ bot-group grant; never switches
 {
   "type": "object",
   "properties": {
+    "context_view": {
+      "type": "object", "description": "Approval only. Optional evidence and existing screenshot link, never sent to the recipient.",
+      "properties": {"fallback": {"type": "string", "maxLength": 2000}, "preview_url": {"type": "string"}},
+      "required": ["fallback"]
+    },
     "channel": { "type": "string" },
     "target": { "type": "string", "description": "oc_/ou_/feedId; resolve first." },
     "text": { "type": "string", "minLength": 1 },

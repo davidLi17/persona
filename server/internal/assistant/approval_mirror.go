@@ -190,6 +190,7 @@ func (s *Service) mainApprovalMirror(ctx context.Context, ix proto.Interaction) 
 	mirror := ix
 	mirror.ID = approvalMirrorID(ix)
 	mirror.MirrorOf = ix.ID
+	mirror.SourceMachineID, mirror.SourceSessionID = ix.MachineID, ix.SessionID
 	mirror.MirrorMain = false
 	mirror.MachineID = mainMachine
 	mirror.SessionID = v.Main

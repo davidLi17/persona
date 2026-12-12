@@ -54,6 +54,7 @@ fun CompactQuestionFields(
         questions.forEachIndexed { qi, question ->
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(question.question, style = bodyStyle, color = ink)
+                question.body?.takeIf { it.isNotBlank() }?.let { Text(it, style = bodyStyle, color = ink) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     question.options.forEachIndexed { oi, option ->
                         val shown = AnswerBuilder.display(option.label)

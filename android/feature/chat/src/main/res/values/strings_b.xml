@@ -555,4 +555,6 @@
     <string name="chat_empty_response_no_response">No response returned</string>
     <string name="chat_empty_response_recover_failed">Couldn\'t recover the original message</string>
     <string name="chat_empty_response_retry">Retry</string>
+    <string name="chat_preview_to">To %1$s</string>
+    <string name="chat_preview_cut">Partial preview. See details for the full message.</string>
 </resources>

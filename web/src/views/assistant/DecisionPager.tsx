@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
+import { permissionContext } from "../../lib/permission-context";
 import { blockedDecisionSkip, decisionSource } from "../../lib/decision-details";
 import { decisionCards, decisionDots, type DecisionCard } from "../../lib/decision-pager";
 import type { Interaction, Item } from "../../lib/types";
@@ -19,12 +20,18 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
   const card = pager.card;
   if (!card) return null;
   const task = card.taskTitle !== undefined;
-  const otherConversation = Boolean(conversation && card.interaction.session_id && card.interaction.session_id !== conversation);
-  const target = task || otherConversation ? undefined : decisionSource(card.interaction, items, false);
+  const ix = card.interaction;
+  const origin = ix.mirror_of && ix.source_machine_id && ix.source_session_id
+    ? { ...card, interaction: { ...ix, machine_id: ix.source_machine_id, session_id: ix.source_session_id } }
+    : card;
+  const otherConversation = origin !== card || Boolean(conversation && ix.session_id && ix.session_id !== conversation);
+  const permCtx = card.interaction.kind === "permission" && !task && !otherConversation ? permissionContext(card.interaction, items) : undefined;
+  const target = task || otherConversation ? undefined : permCtx ? permCtx.sourceItemId : decisionSource(card.interaction, items, false);
+  const viewSource = target ? () => openSource(card, target) : undefined;
   const blocked = blockedDecisionSkip(card.interaction);
   const skipHint = blocked && blocked !== "permission" ? t(`chat-interactions.decision_skip_${blocked}`) : undefined;
-  const navigation = (task || target || otherConversation)
-    ? <button type="button" onClick={() => openSource(card, target)} className="touch-hit hover:text-ink">{t("chat-interactions.decision_view_source")}</button>
+  const navigation = (task || (target && !permCtx) || otherConversation)
+    ? <button type="button" onClick={() => openSource(origin, target)} className="touch-hit hover:text-ink">{t("chat-interactions.decision_view_source")}</button>
     : undefined;
   const collapseAction = !inCall ? onCollapse : undefined;
   return (
@@ -62,7 +69,7 @@ export function DecisionPager({ pager, id, openSource, items = [], inCall = fals
       )}
       {card.taskTitle && <p className="shrink-0 truncate px-1 text-label text-ink-3">{card.taskTitle}</p>}
       <div className="min-h-0 shrink overflow-y-auto overscroll-contain p-1" data-scroll-box>
-        <DecisionCardContext.Provider key={pager.key} value={{ interaction: card.interaction, task, drafts: pager.drafts, navigation, onCollapse: collapseAction, skipHint }}>
+        <DecisionCardContext.Provider key={pager.key} value={{ interaction: card.interaction, task, drafts: pager.drafts, navigation, permissionContext: permCtx, viewSource, onCollapse: collapseAction, skipHint }}>
           <InteractionCard ix={card.interaction} />
         </DecisionCardContext.Provider>
       </div>
