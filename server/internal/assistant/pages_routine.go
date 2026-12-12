@@ -395,7 +395,7 @@ func (s *Service) latestPageRoutineRun(runs []ScheduleRun, sending bool, t Task)
 		}
 		at := r.At
 		if at.IsZero() {
-			at = r.of
+			at = r.Of
 		}
 		// While a resumed run is mid-dispatch, t.LastRun has already advanced ahead of the previous run's history entry.
 		if sending && t.LastRun.After(at) && r.SessionID == t.RunSessionID &&

@@ -507,14 +507,14 @@ func (s *Service) pageRefreshStatusFor(p *db.AssistantPageRow, readings []db.Ass
 		if !latestAt.IsZero() && !latestAt.Before(asked) {
 			return ""
 		}
-		if routine != nil && routine.LastStatus == runFailed && !routine.lastShown().Before(asked) {
+		if routine != nil && routine.LastStatus == runFailed && !routine.LastPhase.Unresolved() && !routine.lastShown().Before(asked) {
 			return refreshStateFailed
 		}
 		if now.Sub(asked) < pageRefreshWatchWindow {
 			return refreshStateChecking
 		}
 	}
-	if routine != nil && routine.LastStatus == runFailed && !routine.lastShown().IsZero() {
+	if routine != nil && routine.LastStatus == runFailed && !routine.LastPhase.Unresolved() && !routine.lastShown().IsZero() {
 		if latestAt.IsZero() || routine.lastShown().After(latestAt) {
 			return refreshStateFailed
 		}
@@ -937,7 +937,7 @@ func (s *Service) runPageRefresh(watchCtx context.Context, pageID, routineID str
 			failed = true
 		} else if c, ok := s.session(checkCtx, sess.MachineID, sess.SessionID); ok && c.TurnError != "" {
 			failed = true
-		} else if t, ok := s.taskView(checkCtx, routineID); ok && t.LastStatus == runFailed && !t.lastShown().Before(tapAt.Add(-time.Second)) {
+		} else if t, ok := s.taskView(checkCtx, routineID); ok && t.LastStatus == runFailed && !t.LastPhase.Unresolved() && !t.lastShown().Before(tapAt.Add(-time.Second)) {
 			failed = true
 		}
 		cancelCheck()
