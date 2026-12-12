@@ -1602,11 +1602,13 @@ func (s *Service) describeScheduleScope(ctx context.Context, callerSpace string,
 	if err != nil {
 		return err.Error()
 	}
-	defer sc.mu.Unlock()
+	// Read each visible task's stored model after releasing the schedule lock.
+	tasks := slices.Clone(sc.tasks)
+	sc.mu.Unlock()
 	var b strings.Builder
 	b.WriteString("Scheduled tasks (the user sees and edits them in Persona › 定时任务; permission mode is theirs to set; a launcher / model / effort is the task's own when it has one, Main chat's otherwise):\n")
 	n := 0
-	for _, t := range sc.tasks {
+	for _, t := range tasks {
 		if t.done() || s.crossSpaceDenied(ctx, callerSpace, t.Space) || !listScopeIncludes(scope, t.Space) {
 			continue
 		}
@@ -1630,6 +1632,23 @@ func (s *Service) describeScheduleScope(ctx context.Context, callerSpace string,
 		}
 		if t.pushesOnlyAsked() {
 			b.WriteString(", " + pushText(t))
+		}
+		if t.Tier == "" && !t.continuesSource() {
+			record, err := s.modelRecord(ctx, "task."+t.ID)
+			if err != nil {
+				b.WriteString(", model settings unavailable")
+			} else {
+				pin := record.Binding
+				if launcher, ok := strings.CutPrefix(pin.Provider, "launcher."); ok {
+					b.WriteString(", launcher=" + launcher)
+				}
+				if pin.Model != "" {
+					b.WriteString(", model=" + pin.Model)
+				}
+				if pin.Effort != "" {
+					b.WriteString(", effort=" + pin.Effort)
+				}
+			}
 		}
 		if t.Speed != "" {
 			b.WriteString(", speed=" + t.Speed)
