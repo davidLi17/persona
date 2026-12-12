@@ -1,6 +1,7 @@
 package proto
 
 import (
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -27,7 +28,7 @@ func ValidDirPattern(p string) bool {
 // "/*", which matches the top folder of every path).
 func CleanDirPattern(p string) (string, bool) {
 	p = strings.TrimSpace(p)
-	if blocksEverything(p) || strings.Trim(strings.TrimPrefix(filepath.Clean(p), "/"), "*") == "" {
+	if blocksEverything(p) || strings.Trim(strings.TrimPrefix(path.Clean(p), "/"), "*") == "" {
 		return "", false
 	}
 	return strings.TrimRight(p, "/"), true
@@ -40,18 +41,96 @@ func DirPatternMatchedBy(dir, home string, patterns []string) string {
 	if dir == "" || len(patterns) == 0 {
 		return ""
 	}
-	d := filepath.Clean(ExpandHome(dir, home))
+	dExpanded := ExpandHome(dir, home)
+	if WindowsPath(dExpanded) || WindowsPath(home) {
+		return dirPatternMatchedWindows(dExpanded, home, patterns)
+	}
+	d := path.Clean(dExpanded)
 	for _, raw := range patterns {
-		p := filepath.Clean(ExpandHome(raw, home))
+		p := path.Clean(ExpandHome(raw, home))
 		for c := d; ; {
-			if ok, _ := filepath.Match(p, c); ok {
+			if ok, _ := path.Match(p, c); ok {
 				return raw
 			}
-			if ok, _ := filepath.Match(p, filepath.Base(c)); ok {
+			if ok, _ := path.Match(p, path.Base(c)); ok {
 				return raw
 			}
-			parent := filepath.Dir(c)
+			parent := path.Dir(c)
 			if parent == c || parent == "." || parent == "/" || parent == "~" {
+				break
+			}
+			c = parent
+		}
+	}
+	return ""
+}
+
+func dirGlobMatchSlash(pattern, candidate string) bool {
+	if !strings.Contains(pattern, "**") {
+		ok, _ := path.Match(pattern, candidate)
+		return ok
+	}
+	patSegs := strings.Split(pattern, "/")
+	hasDoublestar := false
+	for _, s := range patSegs {
+		if s == "**" {
+			hasDoublestar = true
+			break
+		}
+	}
+	if !hasDoublestar {
+		ok, _ := path.Match(pattern, candidate)
+		return ok
+	}
+	pathSegs := strings.Split(candidate, "/")
+	dp := make([]bool, len(pathSegs)+1)
+	dp[0] = true
+	for _, ps := range patSegs {
+		next := make([]bool, len(pathSegs)+1)
+		if ps == "**" {
+			next[0] = dp[0]
+			for j := 1; j <= len(pathSegs); j++ {
+				next[j] = dp[j] || next[j-1]
+			}
+		} else {
+			for j := 1; j <= len(pathSegs); j++ {
+				if dp[j-1] {
+					if ok, _ := path.Match(ps, pathSegs[j-1]); ok {
+						next[j] = true
+					}
+				}
+			}
+		}
+		dp = next
+	}
+	return dp[len(pathSegs)]
+}
+
+func dirPatternMatchedWindows(dir, home string, patterns []string) string {
+	// Keep the reporting node's drive or share root. path.Match expects slashes.
+	slashKey := func(p string) string {
+		if WindowsPath(p) {
+			return NodeSlash(NodeKey(p))
+		}
+		return strings.ToUpper(path.Clean(strings.ReplaceAll(p, "\\", "/")))
+	}
+	d := slashKey(dir)
+	root, _, rooted := windowsRoot(d)
+	root = NodeSlash(NodeKey(root))
+	for _, raw := range patterns {
+		p := slashKey(ExpandHome(raw, home))
+		for c := d; ; {
+			if dirGlobMatchSlash(p, c) {
+				return raw
+			}
+			if rooted && c == root {
+				break
+			}
+			if ok, _ := path.Match(p, path.Base(c)); ok {
+				return raw
+			}
+			parent := NodeSlash(NodeDir(c))
+			if parent == c || parent == "." || parent == "/" || parent == "~" || (rooted && parent == root) {
 				break
 			}
 			c = parent
