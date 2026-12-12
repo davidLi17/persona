@@ -1,5 +1,5 @@
 // An extension chart's line shape and its hover read-out's order and place (views/extensions/ExtensionChart.tsx, #27942).
-// Only the chart engine imports this, so it travels in the engine's own lazy chunk.
+// The load overview shares the same curve through the measured points.
 import { labelWidth } from "./extension-ui-presentation";
 
 /**
