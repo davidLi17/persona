@@ -1198,6 +1198,11 @@ private fun ChatPagePendingCards(
             suggestion = footerMeasure.ruleLine,
             resize = resize,
             commandInputErrors = ctx.interactionController.commandInputErrors,
+            permissionSource = { request ->
+                if (request.sessionKey != ctx.key) null else permissionSourceItem(ctx.snapshot.items, request)?.let { message ->
+                    { MessageJumps.request(ctx.key.machineId, ctx.key.sessionId, message) }
+                }
+            },
         )
     }
 }
@@ -1468,13 +1473,20 @@ private fun ChatPageActiveFooter(
                 ctx.canApprove -> null
                 else -> approvalBlockedReason(ctx.res, session)
             }
-            val ownSource = if (card.task) null else remember(request, ctx.snapshot.items) {
+            val sourceKey = if (request.isDisplayMirror) {
+                SessionKey(request.sourceMachineId ?: request.machineId, request.sourceSessionId ?: request.sessionId)
+            } else request.sessionKey
+            val openOther = card.task || sourceKey != ctx.key
+            val ownSource = if (openOther) null else remember(request, ctx.snapshot.items) {
                 val question = request.questions?.firstOrNull()?.question
-                if (request.toolUseId.isNullOrBlank() && question.isNullOrBlank()) null
+                if (request.kind == "permission") permissionSourceItem(ctx.snapshot.items, request)
+                else if (request.toolUseId.isNullOrBlank() && question.isNullOrBlank()) null
                 else decisionSourceItem(ctx.snapshot.items, request.toolUseId, question)
             }
-            val viewSource = if (card.task) chrome.onOpenDecisionSource?.let { open ->
-                { open(request.sessionKey, request.toolUseId) }
+            val viewSource = if (openOther) chrome.onOpenDecisionSource?.let { navigate ->
+                { navigate(sourceKey, persona.core.navigation.DecisionSource(
+                    request.toolUseId, request.createdAt.takeIf { request.kind == "permission" },
+                )) }
             } else ownSource?.let { message ->
                 {
                     decisionState.collapse(decisionIds)

@@ -1438,6 +1438,8 @@ data class Question(
     @SerialName("header") val header: String? = null,
     @SerialName("multi_select") val multiSelect: Boolean = false,
     @SerialName("options") val options: List<QuestionOption> = emptyList(),
+    val body: String? = null,
+    @SerialName("body_format") val bodyFormat: String? = null,
 )
 
 @KeepGeneratedSerializer
@@ -1519,6 +1521,22 @@ data class Delegate(
     @WireTime @SerialName("deadline") val deadline: String? = null,
 )
 
+@Serializable
+data class QuestionContext(
+    val fallback: String = "",
+    @SerialName("preview_url") val previewUrl: String? = null,
+)
+
+@Serializable
+data class ApprovalMessagePreview(
+    @SerialName("target_name") val targetName: String? = null,
+    @SerialName("target_id") val targetId: String? = null,
+    val subject: String? = null,
+    val mentions: List<String> = emptyList(),
+    val body: String = "",
+    val truncated: Boolean = false,
+)
+
 @KeepGeneratedSerializer
 @Serializable(with = InteractionSerializer::class)
 data class Interaction(
@@ -1576,6 +1594,9 @@ data class Interaction(
     val reason: String? = null,
     /** Filled in before approving (adding a mail account's password); the hub refuses allow without the required ones. */
     val fields: List<InteractionField>? = null,
+    @SerialName("context_view") val contextView: QuestionContext? = null,
+    @SerialName("message_preview") val messagePreview: ApprovalMessagePreview? = null,
+    @SerialName("context_text") val contextText: String? = null,
     /** Editable outbound text on a permission card (`proto.Interaction.EditableText`); edited_text is only valid when non-empty. */
     @SerialName("editable_text") val editableText: String? = null,
     /** Selectable outbound sending identities on a permission card; when non-empty, "Always allow" is never offered. */
@@ -1605,6 +1626,8 @@ data class Interaction(
     /** True when the card has no interactive computer terminal or UI to hand back to; absent/false keeps "Leave to computer". */
     @SerialName("no_hand_back") val noHandBack: Boolean = false,
     /** The authoritative interaction whose display-only copy this is; absent on the authoritative card. */
+    @SerialName("source_machine_id") val sourceMachineId: String? = null,
+    @SerialName("source_session_id") val sourceSessionId: String? = null,
     @SerialName("mirror_of") val mirrorOf: String? = null,
     /** The hub sets this for terminal Codex questions whose answers can be queued. */
     @SerialName("can_queue_answer") val canQueueAnswer: Boolean? = null,

@@ -43,6 +43,9 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 	for _, ix := range p.Interactions {
 		// Display-copy, approval-batch, decision-class and outbound-sender fields are manager-owned at every node-controlled ingress.
 		ix.MirrorOf, ix.MirrorMain = "", false
+		ix.SourceMachineID, ix.SourceSessionID = "", ""
+		ix.ContextView = nil
+		ix = ix.WithoutQuestionBodies()
 		ix.AnswerState = proto.AnswerDelivery{}
 		ix.Delegating, ix.Delegate, ix.PushLevel = false, nil, ""
 		ix.ApprovalBatchID, ix.ApprovalItemID = "", ""
@@ -51,7 +54,7 @@ func (s *Service) syncCodexInteractions(machine string, params json.RawMessage) 
 		ix.NoHandBack = false
 		ix.OutwardWrite = ix.OutwardWrite && ix.Kind == proto.IxPermission
 		if ix.Kind != proto.IxPermission {
-			ix.GatedCommand = nil
+			ix.GatedCommand, ix.MessagePreview = nil, nil
 		}
 		ix.DecisionClass = ""
 		ix.SenderOptions, ix.DefaultSender = nil, ""

@@ -724,11 +724,11 @@ func TestOutboundManualMessageNeedsItsOwnPermission(t *testing.T) {
 	_ = st.PutSetting(context.Background(), outboundIdentityKey, "user")
 	done := make(chan error, 1)
 	go func() {
-		_, err := h.runTool(context.Background(), "server", "s1", "message_send", json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Owner-approved example.","idempotency_key":"manual-one"}`))
+		_, err := h.runTool(context.Background(), "server", "s1", "message_send", json.RawMessage(`{"channel":"larkcli","target":"oc_example_group","text":"Owner-approved example.","idempotency_key":"manual-one","context_view":{"fallback":"Owner note"}}`))
 		done <- err
 	}()
 	card, ok := awaitCard(h.Service)
-	if !ok || card.ToolName != "message_send" || !strings.Contains(card.Summary, "oc_example_group") || !strings.Contains(card.Summary, "Owner-approved example.") {
+	if !ok || card.ContextView == nil || card.ContextView.Fallback != "Owner note" || card.MessagePreview == nil || card.MessagePreview.TargetID != "oc_example_group" || card.MessagePreview.Body != "Owner-approved example." || card.ToolName != "message_send" || !strings.Contains(card.Summary, "oc_example_group") || !strings.Contains(card.Summary, "Owner-approved example.") {
 		t.Fatalf("missing precise manual card: %+v", card)
 	}
 	if len(c.got) != 0 {

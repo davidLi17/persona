@@ -60,13 +60,14 @@ internal fun RequestCard(
         modifier = Modifier.padding(bottom = 12.dp.dense), source = source.takeIf { it.isNotBlank() },
         expires = if (readOnly) stringResource(R.string.agents_request_handled) else countdown(request.expiresAt, now),
         summary = markdownPreview(cardSummary).lineSequence().firstOrNull(), onOpen = onOpen,
-        note = blockedNote, expandedByDefault = false,
+        note = blockedNote, expandedByDefault = request.messagePreview != null || request.contextView != null || request.questions.orEmpty().any { !it.body.isNullOrBlank() },
         body = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp.dense)) {
                 when (request.kind) {
                     // A password card (#1137), as in the chat: why, and every command exactly as it will run.
                     "permission" -> if (request.isSecretRun) SecretRunSummary(request)
                     else if (request.isSecretHandoff) SecretHandoffSummary(request) else {
+                        persona.feature.chat.ApprovalPreview(request)
                         val summary = request.permissionSummary()
                         val input = request.toolInput as? JsonObject
                         val command = (input?.get("command") as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -83,6 +84,7 @@ internal fun RequestCard(
                     }
                     "question" -> {
                         Text(markdownPreview(cardSummary), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                        QuestionPreviews(request)
                         question?.options?.forEachIndexed { index, option ->
                             val label = AnswerBuilder.display(option.label)
                             DecisionOption(label.text, { onAnswer(request, AnswerAction.PickOption, AnswerDraft(optionIndex = index), false) },
@@ -247,4 +249,15 @@ internal val Interaction.decisionKind: DecisionKind get() = when (kind) {
     "elicitation" -> DecisionKind.Form
     "screen" -> DecisionKind.Screen
     else -> DecisionKind.Other
+}
+
+@Composable
+internal fun QuestionPreviews(request: Interaction) {
+    request.contextView?.let { evidence ->
+        Text(evidence.fallback, style = PersonaTheme.type.body)
+        evidence.previewUrl?.let { persona.feature.chat.ChatLinkText(it) }
+    }
+    request.questions.orEmpty().forEach { question ->
+        question.body?.let { Text(it, style = PersonaTheme.type.body) }
+    }
 }

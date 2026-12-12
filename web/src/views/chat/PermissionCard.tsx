@@ -1,6 +1,7 @@
 // Tool approval is not part of the chat's first screen: load the complete card with the first permission interaction,
 // as CommandScreenCard does. Its optional question editor is a further chunk loaded only when that action opens.
-import { Suspense, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
+import { DecisionCardContext } from "./decision-card";
+import { Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
 import { formatList, t } from "../../i18n";
 import { useApprovalReview } from "./ApprovalReview";
 import { alwaysScope, offersAlways } from "../../lib/always-scope";
@@ -17,7 +18,7 @@ import { DIFF_TOOLS, DiffBlocks, diffStats, editDiffs, lineDiff } from "./Action
 import { useChatCardTapGuard } from "./card-tap-guard";
 import { CommandInputCard } from "./CommandInputCard";
 import { RowConfirm } from "../settings/SettingsParts";
-import { Card, CODE_BOX, permissionFrom, resolve, useCardKeys } from "./Interactions";
+import { Card, CODE_BOX, DecisionEvidence, permissionFrom, resolve, useCardKeys } from "./Interactions";
 import { useOutboundToneAdapt } from "./outbound-sender";
 import { usePermissionSender } from "./permission-sender";
 import { usePermissionText } from "./permission-text";
@@ -219,7 +220,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
         </>
       }
     >
-      <PermissionBody ix={ix} sourceLabel={sourceLabel} sourceHref={sourceHref} onOpenSource={onOpenSource} />
+      <PermissionBody ix={ix} editedBody={editable.changed ? editable.text : undefined} sourceLabel={sourceLabel} sourceHref={sourceHref} onOpenSource={onOpenSource} />
       {sender.renderPicker(tone)}
       {editable.editor}
       {questionOpen && <Suspense fallback={null}><ApprovalQuestion ix={ix} busy={anyBusy} onClose={() => setQuestionOpen(false)} /></Suspense>}
@@ -262,7 +263,10 @@ function settingsTextChange(ix: Interaction): SettingsTextChange | null {
 }
 
 /** The card's source and details. Gated commands have their own node-derived summary and command disclosure. */
-export function PermissionBody({ ix, sourceLabel, sourceHref, onOpenSource }: { ix: Interaction } & SourceLink) {
+export function PermissionBody({ ix, editedBody, sourceLabel, sourceHref, onOpenSource }: { ix: Interaction; editedBody?: string } & SourceLink) {
+  const decision = useContext(DecisionCardContext);
+  const context = decision?.permissionContext;
+  const background = context?.rationale?.text || ix.context_text || context?.request?.text;
   // a subagent's call (Claude Code sends its parent's session with agent_id and agent_type): say which one asks
   // (#4376); the main session's own cards (agent_type alone, as `claude --agent x` sets it, or "main") say nothing
   const from = sourceLabel ?? permissionFrom(ix);
@@ -289,12 +293,64 @@ export function PermissionBody({ ix, sourceLabel, sourceHref, onOpenSource }: { 
         ) : (
           <p data-permission-from title={from} className="truncate text-[12px] leading-snug text-ink-3">{from}</p>
         ))}
+      <MessagePreviewBlock ix={ix} editedBody={editedBody} />
+      <DecisionEvidence ix={ix} />
+      {background && (
+        <div data-permission-context="" className="min-w-0 rounded-control bg-inset px-2.5 py-2 text-label text-ink-2">
+          <div className="flex items-center justify-between gap-2 text-submeta text-ink-3">
+            {t("chat-interactions.permission_context_label")}
+            {decision?.viewSource && <button type="button" data-permission-context-jump="" onClick={decision.viewSource} className="touch-hit hover:text-ink">
+              {t("chat-interactions.permission_context_jump")}
+            </button>}
+          </div>
+          <p className="whitespace-pre-wrap break-words">{background}</p>
+        </div>
+      )}
       {ix.gated_command ? <GatedPermissionDetails ix={ix} summary={ix.gated_command} /> : <ToolPermissionDetails ix={ix} />}
     </div>
   );
 }
 
 const SHELL_BOILERPLATE = /^(?:set\s+-[a-zA-Z]+|#!|export\s+|cd\s+|#)/;
+
+function MessagePreviewBlock({ ix, editedBody }: { ix: Interaction; editedBody?: string }) {
+  const preview = ix.message_preview;
+  if (!preview) return null;
+  const target = preview.target_name?.trim() || preview.target_id?.trim() || "";
+  const body = editedBody ?? preview.body ?? "";
+  if (!target && !preview.subject && !body.trim()) return null;
+  const mentions = (preview.mentions ?? []).filter((m) => m.trim());
+  return (
+    <div data-message-preview="" className="flex min-w-0 flex-col gap-1.5 rounded-control bg-inset px-2.5 py-2 shadow-hairline">
+      {target && (
+        <p data-message-preview-target={preview.target_kind || ""} className="flex min-w-0 items-baseline gap-1.5 text-label text-ink-2">
+          <span className="shrink-0 text-submeta font-medium text-ink-3">{t("chat-interactions.message_preview_to")}</span>
+          <span className="min-w-0 whitespace-pre-wrap break-words font-medium text-ink">{target}</span>
+        </p>
+      )}
+      {preview.subject && <p className="break-words font-medium text-ink">{preview.subject}</p>}
+      {mentions.length > 0 && (
+        <p data-message-preview-mentions="" className="flex min-w-0 flex-wrap items-center gap-1 text-label text-ink-2">
+          <span className="shrink-0 text-submeta font-medium text-ink-3">{t("chat-interactions.message_preview_mentions")}</span>
+          {mentions.map((m) => (
+            <span key={m} className="rounded-control bg-surface px-1.5 py-0.5 text-submeta text-ink shadow-hairline">@{m}</span>
+          ))}
+        </p>
+      )}
+      {body.trim() && (
+        <div
+          data-message-preview-body=""
+          role="group"
+          aria-label={t("chat-interactions.message_preview_body")}
+          className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words text-meta leading-relaxed text-ink"
+        >
+          {body}
+        </div>
+      )}
+      {preview.truncated === true && <p data-message-preview-truncated="" className="text-submeta text-ink-3">{t("chat-interactions.message_preview_truncated")}</p>}
+    </div>
+  );
+}
 
 function isPrimaryScriptLine(line: string, references?: readonly string[]): boolean {
   const trimmed = line.trim();
@@ -460,7 +516,15 @@ function ToolPermissionDetails({ ix }: { ix: Interaction }) {
   const reason = permissionReason(ix.agent, ix.reason);
   const extra = detail ? summaryExtra(ix.summary, detail.fields) : "";
   const extraShown = extra && extra !== detail?.note && extra !== reason && !detail?.fields.some((f) => f.value === extra);
-  const lead = detail || settingsChange ? undefined : ix.summary?.trim();
+  // The compatibility summary ends with a label and the old body. Show sender, reply and
+  // privacy warnings once, without competing with the current draft after an edit.
+  let summary = ix.summary;
+  const body = ix.message_preview?.body;
+  if (ix.tool_name === "message_send" && body && summary?.endsWith("\n" + body)) {
+    const split = summary.lastIndexOf("\n\n", summary.length - body.length - 2);
+    if (split >= 0) summary = summary.slice(0, split);
+  }
+  const lead = detail || settingsChange ? undefined : summary?.trim();
   const hasPreview = Boolean(detail || settingsChange || lead);
   const [showFull, setShowFull] = useState(false);
   const [showInput, setShowInput] = useState(!hasPreview);

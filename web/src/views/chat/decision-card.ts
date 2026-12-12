@@ -9,6 +9,8 @@ export const DecisionCardContext = createContext<{
   task: boolean;
   drafts: Map<string, QuestionDraft>;
   navigation?: ReactNode;
+  permissionContext?: import("../../lib/permission-context").PermissionContext;
+  viewSource?: () => void;
   onCollapse?: () => void;
   skipHint?: string;
 } | null>(null);

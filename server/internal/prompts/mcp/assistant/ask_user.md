@@ -32,6 +32,15 @@ Ask multiple-choice questions with explicit decision rights. Use decision_scope=
       "type": "boolean",
       "description": "with deadline: whether going ahead with the recommended options can be undone later. false for deleting, sending anything to other people, spending money or changing production: those are never taken by default"
     },
+    "context_view": {
+      "type": "object",
+      "description": "Read-only supporting evidence. Include an optional screenshot link only when the owner can access it.",
+      "required": ["fallback"],
+      "properties": {
+        "fallback": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "preview_url": {"type": "string", "description": "Existing http(s) screenshot or evidence link"}
+      }
+    },
     "questions": {
       "type": "array",
       "minItems": 1,
@@ -43,6 +52,8 @@ Ask multiple-choice questions with explicit decision rights. Use decision_scope=
           "question": {
             "type": "string"
           },
+          "body": {"type": "string", "description": "Full draft or explanation shown above options, up to 16 KiB. Keep question short."},
+          "body_format": {"type": "string", "enum": ["text", "markdown"]},
           "header": {
             "type": "string",
             "description": "short label, ≤12 chars"

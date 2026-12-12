@@ -824,6 +824,7 @@ export interface Botmux {
 }
 
 export interface Item {
+  withdrawn?: boolean;
   id: string;
   seq: number;
   ts?: string;
@@ -1054,6 +1055,8 @@ export interface ItemsPage {
 }
 
 export interface Question {
+  body?: string;
+  body_format?: string;
   question: string;
   header?: string;
   recommend?: string;
@@ -1164,6 +1167,8 @@ export interface Interaction {
   can_interrupt_answer?: boolean;
   /** Authoritative interaction for a display-only copy; aggregates count only cards without this field. */
   mirror_of?: string;
+  source_machine_id?: string;
+  source_session_id?: string;
   /** The manager it belongs to (docs/protocol/protocol.md "Per-manager routing"); none: the default one. */
   manager?: string;
   private?: boolean;
@@ -1188,6 +1193,17 @@ export interface Interaction {
   plan_then?: string;
   tool_input?: Record<string, unknown>;
   gated_command?: GatedCommandSummary;
+  context_view?: { fallback: string; preview_url?: string };
+  context_text?: string;
+  message_preview?: {
+    target_name?: string;
+    target_id?: string;
+    target_kind?: string;
+    subject?: string;
+    mentions?: string[];
+    body?: string;
+    truncated?: boolean;
+  };
   /** A trusted connector gate marked this as an outward write on behalf of the owner. */
   outward_write?: boolean;
   /** The decision class from a trusted server-produced card. Older servers can omit it. */

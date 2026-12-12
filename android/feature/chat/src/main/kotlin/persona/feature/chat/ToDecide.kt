@@ -119,6 +119,35 @@ internal fun toDecideDots(count: Int, selected: Int): IntRange {
     return start until (start + slots)
 }
 
+/** Outgoing connector cards can lack a tool id. Stay within this turn and ignore later messages. */
+internal fun permissionSourceItem(items: List<Item>, request: Interaction): String? =
+    permissionSourceItem(items, request.toolUseId, request.createdAt, request.toolInput)
+
+private fun permissionSourceItem(items: List<Item>, toolUseId: String?, createdAt: String?, input: kotlinx.serialization.json.JsonElement? = null): String? {
+    val range = items.lastIndex downTo (items.size - 400).coerceAtLeast(0)
+    val created = parseTime(createdAt)
+    fun command(input: kotlinx.serialization.json.JsonElement?): String? {
+        val obj = input as? JsonObject ?: return null
+        return when (val value = obj["command"] ?: obj["cmd"]) {
+            is JsonPrimitive -> value.content.trim()
+            is JsonArray -> value.joinToString(" ") { (it as? JsonPrimitive)?.content.orEmpty() }.trim()
+            else -> null
+        }
+    }
+    val cmd = command(input)
+    val call = range.firstOrNull { index ->
+        val item = items[index]
+        item.kind == "tool_use" && if (!toolUseId.isNullOrBlank()) item.toolUseId == toolUseId
+        else !cmd.isNullOrBlank() && command(item.toolInput) == cmd && (created == null || (parseTime(item.ts) ?: Instant.MIN) <= created)
+    }
+    return range.firstNotNullOfOrNull { index ->
+        val item = items[index]
+        val before = if (call != null) index < call else created != null && (parseTime(item.ts) ?: Instant.MIN) <= created
+        item.id.takeIf { before && item.kind == "text" && item.toolUseId.isNullOrBlank() &&
+            !item.text.isNullOrBlank() && (item.role == "user" || item.role == "assistant") }
+    }
+}
+
 /** Find the message before the asking tool. The source chat's newest question is a terminal card's fallback. */
 internal fun decisionSourceItem(items: List<Item>, toolUseId: String?, ownQuestion: String? = null): String? {
     val floor = if (toolUseId.isNullOrBlank()) (items.size - 400).coerceAtLeast(0) else 0
@@ -146,7 +175,7 @@ private const val DECISION_SOURCE_READY_TIMEOUT_MS = 15_000L
 /** Resolve the task's tool call once, then let the existing message-jump machinery scroll and highlight it. */
 @Composable
 internal fun JumpToDecisionSource(key: SessionKey, source: DecisionSource?, repository: ChatRepository, offline: Boolean) {
-    var handled by rememberSaveable(key, source?.toolUseId) { mutableStateOf(false) }
+    var handled by rememberSaveable(key, source?.toolUseId, source?.permissionAt) { mutableStateOf(false) }
     LaunchedEffect(key, source, repository, offline) {
         if (source == null || handled) return@LaunchedEffect
         val snapshots = repository.observe(key)
@@ -155,7 +184,11 @@ internal fun JumpToDecisionSource(key: SessionKey, source: DecisionSource?, repo
         var page = withTimeoutOrNull(DECISION_SOURCE_READY_TIMEOUT_MS) {
             snapshots.first { it.readyForDecisionSource(offline) }
         } ?: return@LaunchedEffect
-        var item = decisionSourceItem(page.items, source.toolUseId)
+        fun locate(items: List<Item>): String? {
+            if (source.permissionAt == null) return decisionSourceItem(items, source.toolUseId)
+            return permissionSourceItem(items, source.toolUseId, source.permissionAt)
+        }
+        var item = locate(page.items)
         var pages = 0
         while (item == null && !offline && !source.toolUseId.isNullOrBlank() && page.hasOlder && pages < MESSAGE_JUMP_PAGE_LIMIT) {
             val first = page.items.firstOrNull()?.id
@@ -164,7 +197,7 @@ internal fun JumpToDecisionSource(key: SessionKey, source: DecisionSource?, repo
             page = withTimeoutOrNull(5_000) {
                 snapshots.first { !it.loadingOlder && (!it.hasOlder || it.items.firstOrNull()?.id != first) }
             } ?: break
-            item = decisionSourceItem(page.items, source.toolUseId)
+            item = locate(page.items)
             pages++
         }
         handled = true

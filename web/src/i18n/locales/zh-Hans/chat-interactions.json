@@ -1,4 +1,10 @@
 {
+  "permission_context_label": "触发背景",
+  "permission_context_jump": "查看来源消息",
+  "message_preview_to": "发送给",
+  "message_preview_mentions": "@ 提及",
+  "message_preview_body": "消息内容",
+  "message_preview_truncated": "消息较长，这里只显示前半部分，完整内容见详情。",
   "bash_source": "来自 {origin} · {session}",
   "decision_view_source": "在对话中查看",
   "decision_skip_label": "跳过",

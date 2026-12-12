@@ -163,9 +163,9 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
                         if (target.card != null) onOpenCard(target) else navigator.navigate(target.key)
                     },
                     decisionSource = route.decisionSource,
-                    onOpenDecisionSource = { chat, toolUseId ->
+                    onOpenDecisionSource = { chat, source ->
                         navigator.navigate(ChatRoute(chat.machineId, chat.sessionId, ConversationKind.Agent, subagentDetail = true,
-                            decisionSource = DecisionSource(toolUseId)))
+                            decisionSource = source))
                     },
                     onOpenAssistant = { navigator.navigate(persona.feature.chat.conversationRoute(it, assistant = true)) },
                     onConnectionDetails = { navigator.navigate(SettingsPageRoute(SettingsPage.Diagnostics)) },

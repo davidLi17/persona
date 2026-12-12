@@ -516,14 +516,17 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 	// Display-copy and exact-proposal identity are manager-owned. A runtime
 	// cannot redirect its waiter, forge an owner-action proposal or waive expiry.
 	ix.MirrorOf, ix.MirrorMain = "", false
+	ix.SourceMachineID, ix.SourceSessionID = "", ""
 	ix.Delegating, ix.Delegate, ix.PushLevel = false, nil, ""
 	ix.ApprovalBatchID, ix.ApprovalItemID = "", ""
 	ix.OwnerProposal, ix.NoExpiry = false, false
 	ix.OwnerApprovalPhrases = nil
 	ix.NoHandBack = false
+	ix.ContextView = nil
+	ix = ix.WithoutQuestionBodies()
 	ix.OutwardWrite = ix.OutwardWrite && ix.Kind == proto.IxPermission
 	if ix.Kind != proto.IxPermission {
-		ix.GatedCommand = nil
+		ix.GatedCommand, ix.MessagePreview = nil, nil
 	}
 	ix.DecisionClass = ""
 	ix.SenderOptions, ix.DefaultSender = nil, ""
