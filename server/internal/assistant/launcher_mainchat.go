@@ -580,6 +580,10 @@ type unavailableLauncher struct {
 // own sign-in. Hidden launchers stay out, and so does a provider that would run here but is not listed for another
 // reason (a failed health check, a list that has not come yet): nothing here refuses it.
 func (s *Service) mainChatUnavailable(ctx context.Context, machine string, picker, fits []ConfiguredLauncher, lang i18n.Lang) []unavailableLauncher {
+	return s.purposeUnavailable(ctx, machine, "assistant", picker, fits, lang)
+}
+
+func (s *Service) purposeUnavailable(ctx context.Context, machine, purpose string, picker, fits []ConfiguredLauncher, lang i18n.Lang) []unavailableLauncher {
 	ctx = withSettingsMemo(ctx)
 	out := []unavailableLauncher{}
 	seen := map[string]bool{}
@@ -599,32 +603,37 @@ func (s *Service) mainChatUnavailable(ctx context.Context, machine string, picke
 	}
 	d, _ := s.device(ctx, machine)
 	where := firstNonEmpty(d.Name, machine)
+	incompat := unavailableNotMainChat
 	notMainChat := i18n.T(lang, "assistant-model_pick.unavailable_not_main_chat", i18n.Args{"machine": where})
+	if purpose == purposeAgent {
+		incompat = proto.CodeLauncherIncompatible
+		notMainChat = i18n.T(lang, "rpc-errors.inbox_launcher_unsupported")
+	}
 	for _, l := range picker {
 		if seen[l.Name] {
 			continue
 		}
 		seen[l.Name] = true
 		// named as the picker names it: a runtime's provider by the runtime's name for it (#8261)
-		u := unavailableLauncher{Name: l.Name, DisplayName: l.DisplayName, Kind: "launcher", Agent: cmp.Or(l.AgentType, l.Agent), Code: unavailableNotMainChat,
+		u := unavailableLauncher{Name: l.Name, DisplayName: l.DisplayName, Kind: "launcher", Agent: cmp.Or(l.AgentType, l.Agent), Code: incompat,
 			Reason: notMainChat}
 		if proto.IsExternalLauncher(l.Name) || l.Source == proto.ExternalLauncherSource {
 			if l.External != nil {
 				u.DisplayName = cmp.Or(l.External.Name, l.DisplayName)
 			}
-			if err := s.externalLauncherRefusal(ctx, l.Launcher); err != nil {
+			if err := s.externalLauncherRefusal(ctx, l.Launcher); err != nil && purpose != purposeAgent {
 				u.Reason = i18n.Localize(err, lang)
 			}
 		}
 		if m, ok := managed(l.Name); ok {
 			u.DisplayName = m.DisplayName
-		} else if f, ok := assistantFor(fits, l.Name); ok { // the launcher set up to run the assistant for this one
+		} else if f, ok := assistantFor(fits, l.Name); ok && purpose != purposeAgent { // the launcher set up to run the assistant for this one
 			u.Instead = f.Name
 			u.Reason = i18n.T(lang, "assistant-model_pick.unavailable_not_main_chat_instead", i18n.Args{"machine": where, "instead": launcherLabel(f)})
 		}
 		out = append(out, u)
 	}
-	p, err := s.modelPurposeDef(ctx, "assistant")
+	p, err := s.modelPurposeDef(ctx, purpose)
 	p.MachineID = "" // what the provider is, its scope apart: that is the next reason
 	for _, l := range stored {
 		if seen[l.Name] {
@@ -640,7 +649,7 @@ func (s *Service) mainChatUnavailable(ctx context.Context, machine string, picke
 		case kind == "api" && !messagesAPI(l.API):
 			u.Code, u.Reason = unavailableAPIProtocol, apiProtocolText(lang, l.API)
 		case err == nil && !s.modelProviderCompatible(p, ModelProvider{ID: "launcher." + l.Name, Kind: kind, Agent: l.Agent, API: l.API}, stored):
-			u.Code, u.Reason = unavailableNotMainChat, notMainChat
+			u.Code, u.Reason = incompat, notMainChat
 		case s.scopeReason(l, machine) != "":
 			u.Code, u.Reason = proto.CodeLauncherOutOfScope, s.scopeText(ctx, lang, s.scopeReason(l, machine), l, machine)
 		case !s.usableOn(ctx, l, machine): // its own-service rule, as the node said

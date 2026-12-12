@@ -1,17 +1,21 @@
 package assistant
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -41,6 +45,47 @@ type handoffReq struct {
 
 func (s *Service) inboxHandoffRoutes() {
 	s.handle(assistantwire.RouteQueueInboxHandoff, s.queueInboxHandoff)
+	s.handle("POST /api/v1/inbox/{id}/draft-agent", func(w http.ResponseWriter, r *http.Request) {
+		if !fullRole(r) && r.Header.Get(RoleHeader) != roleExtension {
+			apierr.Write(w, http.StatusForbidden, errAnswerOnly)
+			return
+		}
+		if !s.inboxUp(w, r) {
+			return
+		}
+		in, err := inboxcontext.DecodeDraftAgentRequest(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), inboxAgentStartWait)
+		defer cancel()
+		it, to, err := draftReplyWithAgent(s, ctx, r.PathValue("id"), in)
+		if errors.Is(err, errSuggestionStale) {
+			apierr.Write(w, http.StatusConflict, err)
+			return
+		}
+		var refused *pickError
+		if errors.As(err, &refused) {
+			apierr.Write(w, refused.status, refused.err)
+			return
+		}
+		status, code, retryable, ok := inboxcontext.DraftAgentHTTPStatus(err, errors.Is(err, errNoInboxItem), errors.Is(err, errInboxItemDone), errors.Is(err, errReplyPolicyBlocked), errors.Is(err, errReplyPolicyDenied), errors.Is(err, errCannotReply))
+		switch {
+		case !ok:
+			apierr.Call(w, err)
+		case err == nil:
+			apierr.WriteJSON(w, map[string]any{"item": it, "session": to})
+		case code != "":
+			msg := err.Error()
+			if code == "inbox_item_done" {
+				msg = i18n.T(i18n.OfWriter(w), "assistant-inbox.item_done")
+			}
+			apierr.WriteBody(w, status, map[string]any{"code": code, "error": msg, "retryable": retryable, "delivered": "none"})
+		default:
+			apierr.Write(w, status, err)
+		}
+	})
 	s.handle("POST /api/v1/inbox/{id}/handoff", func(w http.ResponseWriter, r *http.Request) {
 		if !s.inboxUp(w, r) {
 			return
@@ -696,4 +741,220 @@ func (s *Service) confirmHandedAgent(ctx context.Context, it *InboxItem, g *Inbo
 			Machine: machine, Session: session})
 	}
 	return out, err
+}
+
+func (b *inboxBook) agentSourceRefLocked(it *InboxItem, larkDefault int) inboxcontext.AgentSourceRef {
+	switch {
+	case it.Lark != nil:
+		return inboxcontext.NewLarkAgentSourceRef(it.Lark.FeedID, larkItemAccount(it), larkDefault)
+	case it.Doc != nil:
+		return inboxcontext.NewDocAgentSourceRef(it.Doc.URL, len(it.Doc.Rows) > 0)
+	case it.Moment != nil:
+		return inboxcontext.NewMomentAgentSourceRef(it.Moment.PostID)
+	case it.Connector != nil:
+		var name, via, viaSource string
+		b.srcMu.RLock()
+		if v, ok := b.vias[it.Source]; ok {
+			name, via, viaSource = b.names[it.Source], v.connector, v.source
+		}
+		b.srcMu.RUnlock()
+		return inboxcontext.NewConnectorAgentSourceRef(it.Source, it.Connector.URL, it.Connector.ReplyTo, name, via, viaSource)
+	case it.Mail != nil && len(it.Mail.UIDs) > 0:
+		return inboxcontext.NewMailAgentSourceRef(it.Mail.AccountID, it.Mail.Mailbox, it.Mail.UIDs[len(it.Mail.UIDs)-1])
+	}
+	return inboxcontext.AgentSourceRef{}
+}
+
+func draftAgentLiveErrLocked(s *Service, b *inboxBook, id string, vis *assistantwire.InboxVisibilityConfig, checkVis bool) (*InboxItem, error) {
+	live := b.items[id]
+	switch {
+	case live == nil:
+		return nil, errNoInboxItem
+	case !live.open():
+		return nil, errInboxItemDone
+	case live.VisibilityExcluded || (checkVis && (inboxVisibilityWithMembersExcludedLocked(b, live, vis) || !s.inboxVisibilityProviderAllowed(vis, live.Source))):
+		return nil, errCannotReply
+	}
+	return live, nil
+}
+
+func draftReplyWithAgent(s *Service, ctx context.Context, id string, in inboxcontext.DraftAgentRequest) (InboxItem, SessionRef, error) {
+	b := &s.inbox
+	if !b.draftAgentStarting.TryBegin(id) {
+		return InboxItem{}, SessionRef{}, inboxcontext.ErrDraftAgentInProgress
+	}
+	defer b.draftAgentStarting.End(id)
+	hello := s.hello(ctx)
+	language := answerLanguage(hello.Locale)
+	initialCfg, err := s.inboxConfigFresh(ctx)
+	if err != nil {
+		return InboxItem{}, SessionRef{}, errReplyPolicyDenied
+	}
+	policy := compileReplyPolicy(initialCfg.ReplyPolicy)
+	if legacyReplyPolicyConfig(initialCfg.ReplyPolicy) {
+		if err := s.classifyInboxReplyPolicyForDraft(ctx, id, initialCfg.ReplyPolicy); err != nil {
+			return InboxItem{}, SessionRef{}, errReplyPolicyDenied
+		}
+	}
+	b.mu.Lock()
+	it, gateErr := draftAgentLiveErrLocked(s, b, id, nil, false)
+	if gateErr == nil && legacyReplyPolicyConfig(initialCfg.ReplyPolicy) && replyPolicyItemApplies(initialCfg.ReplyPolicy, it) {
+		gateErr = replyPolicySuggestionGate(it, SuggestReply, initialCfg.ReplyPolicy)
+	}
+	if gateErr != nil {
+		b.mu.Unlock()
+		return InboxItem{}, SessionRef{}, gateErr
+	}
+	item, source, title := b.promptItemIn(it, language), suggestionReplyTarget(it), clip(oneLine(it.Title), 80)
+	ref, styleTarget := b.agentSourceRefLocked(it, max(b.larkAccount, 1)), b.ownerStyleTargetLocked(it)
+	draftSnap, policyApplied := b.richContextSnapshotLocked(it, styleTarget.kbChat), policy.appliesToItem(it)
+	var policyItem replyPolicyItemData
+	var existingSnap *InboxReplyPolicySnapshot
+	if policyApplied {
+		policyItem, existingSnap = snapshotItemForReplyPolicyLocked(it), cloneReplyPolicySnapshot(it.ReplyPolicy)
+	}
+	b.mu.Unlock()
+	if allowed, vErr := s.inboxVisibilityModelAllowed(ctx, it); vErr != nil {
+		return InboxItem{}, SessionRef{}, errReplyPolicyDenied
+	} else if !allowed {
+		return InboxItem{}, SessionRef{}, errCannotReply
+	}
+	if policyApplied {
+		if _, err := s.gateReplyPolicySuggestion(ctx, policy, policyItem, existingSnap, in.Instruction()); err != nil {
+			return InboxItem{}, SessionRef{}, errReplyPolicyBlocked
+		}
+	}
+	freshCfg, err := s.inboxConfigFresh(ctx)
+	if err != nil {
+		return InboxItem{}, SessionRef{}, errReplyPolicyDenied
+	}
+	freshPolicy := compileReplyPolicy(freshCfg.ReplyPolicy)
+	b.mu.Lock()
+	live, liveErr := draftAgentLiveErrLocked(s, b, id, freshCfg.Visibility, true)
+	policyChanged := live != nil && freshPolicy.enabled && freshPolicy.appliesToItem(live) && (!policyApplied || !reflect.DeepEqual(initialCfg.ReplyPolicy, freshCfg.ReplyPolicy))
+	b.mu.Unlock()
+	if liveErr != nil {
+		if errors.Is(liveErr, errCannotReply) {
+			s.quarantineInboxVisibility(ctx, freshCfg.Visibility)
+		}
+		return InboxItem{}, SessionRef{}, liveErr
+	}
+	if policyChanged {
+		return InboxItem{}, SessionRef{}, errReplyPolicyBlocked
+	}
+	machine, err := inboxcontext.ResolveDraftAgentMachine(in.MachineID(), s.settings(ctx).MachineID, freshCfg.Agent.Machine, func(mid string) (bool, bool) {
+		d, ok := s.device(ctx, mid)
+		return ok, d.Online
+	})
+	if err != nil {
+		return InboxItem{}, SessionRef{}, err
+	}
+	inboxCtx := context.WithValue(ctx, inboxAssistantFitKey{}, true)
+	if in.Tier() == "" && in.Launcher() == "" && in.Model() == "" {
+		profile, _, err := s.activeModelProfile(ctx)
+		if err != nil {
+			return InboxItem{}, SessionRef{}, err
+		}
+		if profile != nil {
+			if _, ok := profile.Tiers["facts"]; ok {
+				in = inboxcontext.NewDraftAgentRequest(in.Instruction(), "facts", "", "", in.Effort(), machine)
+			}
+		}
+	}
+	sel, err := inboxcontext.ResolveDraftAgentSelection(machine, in, func(e string) bool { return slices.Contains(pickEfforts, e) },
+		func(tier, launcher, model string) (inboxcontext.DraftAgentTierPick, error) {
+			p, pErr := s.pickTierCandidate(inboxCtx, tier, tierFacts{Machine: machine, Launcher: launcher, Model: model})
+			if pErr != nil {
+				return inboxcontext.DraftAgentTierPick{}, pErr
+			}
+			return inboxcontext.NewDraftAgentTierPick(p.Name, p.Tier.Launcher, p.Tier.Model, p.Tier.Effort, p.ResolvedModel, p.Bypass), nil
+		},
+		func(launcher string) error {
+			return s.modelPickRefusal(inboxCtx, machine, launcher, s.lang(ctx), false)
+		})
+	if err != nil {
+		return InboxItem{}, SessionRef{}, err
+	}
+	var extContext []prompts.ExtensionContext
+	var bg *prompts.InboxDraftContext
+	var style ownerStyleGuidance
+	var knowledgeDir string
+	if freshCfg.Agent.ReadProfile == "" {
+		extContext, _ = s.inboxExtensionContext(ctx)
+		style = s.ownerStyleGuidanceWithVisibility(ctx, styleTarget, freshCfg.Visibility)
+		bg = inboxDraftContext(ctx, s, draftSnap, styleTarget, hello.Owner, language, in.Instruction(), s.location(ctx), time.Now(), false, len(inboxcontext.FilterOwnerStyleSamples(style.Samples)) == 0)
+		extContext = append(extContext, s.inboxMemoryContext(ctx, prompts.RenderInboxDraftInput(prompts.InboxDraftInput{Language: language, Item: item, Instruction: in.Instruction()}))...)
+		knowledgeDir = s.knowledge.Dir()
+	}
+	prompt := inboxcontext.RenderDraftAgentPrompt(language, inboxPromptOwner(hello), id, title, item, ref, bg, s.notes(ctx), extContext, in.Instruction(), knowledgeDir, styleTarget.kbChat, style.Samples, style.Profile, "", newOwnerStyleTag, newOwnerStyleProfileTag)
+	sess, err := s.Start(inboxCtx, StartParams{
+		Text: prompt, Purpose: purposeAgent, Launcher: sel.Launcher(), Model: sel.Model(), Effort: sel.Effort(),
+		RequireLauncher: sel.Launcher() != "", MachineID: sel.Machine(), Untitled: true, Origin: OriginInbox, OriginRef: id,
+	})
+	if err != nil {
+		return InboxItem{}, SessionRef{}, err
+	}
+	s.titleFixed(sess.MachineID, sess.SessionID, time.Now(), titleInbox, title)
+	postCfg, postErr := s.inboxConfigFresh(ctx)
+	now := time.Now().UTC()
+	b.mu.Lock()
+	live, liveErr = draftAgentLiveErrLocked(s, b, id, postCfg.Visibility, postErr == nil)
+	if liveErr == nil && (postErr != nil || postCfg.Agent.ReadProfile != freshCfg.Agent.ReadProfile || !reflect.DeepEqual(postCfg.ReplyPolicy, freshCfg.ReplyPolicy)) {
+		liveErr = errReplyPolicyDenied
+	}
+	if liveErr == nil && source != suggestionReplyTarget(live) {
+		liveErr = errSuggestionStale
+	}
+	if liveErr != nil {
+		b.mu.Unlock()
+		go func() {
+			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			_ = s.call(stopCtx, sess.MachineID, "session.interrupt", map[string]any{"session_id": sess.SessionID}, nil)
+		}()
+		if errors.Is(liveErr, errCannotReply) && postErr == nil {
+			s.quarantineInboxVisibility(ctx, postCfg.Visibility)
+		}
+		return InboxItem{}, SessionRef{}, liveErr
+	}
+	live.Handoffs = append(live.Handoffs, InboxHandoff{
+		MachineID: sess.MachineID, SessionID: sess.SessionID, At: now, PendingSuggestion: true, SourceOf: source,
+	})
+	if n := len(live.Handoffs); n > handoffsMax {
+		live.Handoffs = slices.Clone(live.Handoffs[n-handoffsMax:])
+	}
+	b.chainAdd(live, InboxChainEntry{
+		Kind: ChainHandling, At: now, Detail: clip(in.Instruction(), 200), Via: ViaUser,
+		Text: inboxcontext.DraftAgentChainText(b.userLang(), sel.Tier(), cmp.Or(sess.Launcher, sel.Launcher()), cmp.Or(sess.Model, sel.Model())),
+		Link: &InboxChainLink{Type: LinkSession, MachineID: sess.MachineID, SessionID: sess.SessionID},
+	})
+	out := live.listed()
+	b.mu.Unlock()
+	if failed := s.saveInbox(ctx, []*InboxItem{live}); failed[id] {
+		s.logf("inbox: %s draft agent %s started but could not be saved; the live state stays until the next save", id, short(sess.SessionID))
+	}
+	s.publish(ctx)
+	return out, SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}, nil
+}
+
+// toolInboxDraftAgent starts the same review-only handoff as the Inbox action.
+func (s *Service) toolInboxDraftAgent(ctx context.Context, args json.RawMessage) (string, error) {
+	var target struct{ Item string }
+	if json.Unmarshal(args, &target) != nil || strings.TrimSpace(target.Item) == "" {
+		return "", errors.New("item is required; use inbox_folders to find the inbox item id")
+	}
+	in, err := inboxcontext.DecodeDraftAgentRequest(bytes.NewReader(args))
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, inboxAgentStartWait)
+	defer cancel()
+	if err := s.inboxReady(ctx); err != nil {
+		return "", err
+	}
+	_, to, err := draftReplyWithAgent(s, ctx, strings.TrimSpace(target.Item), in)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Drafting started in %s. The reply will appear on the inbox item for the owner to review. Nothing was sent.", to.SessionID), nil
 }

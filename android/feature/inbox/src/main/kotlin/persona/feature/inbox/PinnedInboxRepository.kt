@@ -32,6 +32,7 @@ internal class PinnedInboxRepository(val base: InboxRepository, val pins: Manage
     override suspend fun askPersona(request: InboxPersonaRequest) = withContext(pins) { base.askPersona(request) }
     override suspend fun personaContext(itemId: String) = withContext(pins) { base.personaContext(itemId) }
     override suspend fun draftReply(itemId: String, instruction: String) = withContext(pins) { base.draftReply(itemId, instruction) }
+    override suspend fun draftWithAgent(itemId: String, instruction: String) = withContext(pins) { base.draftWithAgent(itemId, instruction) }
     override suspend fun actOnSuggestion(request: SuggestionRequest) = withContext(pins) { base.actOnSuggestion(request) }
     override fun peekInboxSenders(itemId: String, version: Long?, manager: String?) =
         base.peekInboxSenders(itemId, version, manager ?: pins.manager(listOf("inbox", InboxItemKey.hubId(itemId), "senders")))

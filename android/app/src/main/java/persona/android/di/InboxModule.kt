@@ -284,6 +284,7 @@ class InboxDataOwner @Inject constructor(
         override suspend fun askPersona(request: InboxPersonaRequest) = use { it.inbox.askPersona(request) }
         override suspend fun personaContext(itemId: String) = use { it.inbox.personaContext(itemId) }
         override suspend fun draftReply(itemId: String, instruction: String) = use { it.inbox.draftReply(itemId, instruction) }
+        override suspend fun draftWithAgent(itemId: String, instruction: String) = use { it.inbox.draftWithAgent(itemId, instruction) }
         override suspend fun actOnSuggestion(request: SuggestionRequest) = use { it.inbox.actOnSuggestion(request) }
         override fun peekInboxSenders(itemId: String, version: Long?, manager: String?) =
             current.value?.inbox?.peekInboxSenders(itemId, version, manager)

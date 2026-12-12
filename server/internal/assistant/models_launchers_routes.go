@@ -464,6 +464,11 @@ func (s *Service) pickerTiers(ctx context.Context, machine string, launchers []C
 				continue
 			}
 			if slices.Contains(hidden, c.Launcher) {
+				if ctx.Value(inboxAssistantFitKey{}) == true {
+					if fit, _ := s.mainChatFit(ctx, machine, c.Launcher); fit != mainChatFits {
+						continue
+					}
+				}
 				if hiddenList, known, usable := s.hiddenLauncherInventory(ctx, machine, c.Launcher); usable { // hidden still runs (#4661)
 					agent := s.candidateAgentLookup(ctx, machine, hiddenList, known)(c.Launcher)
 					matched = append(matched, matchedCandidate{index: i, cand: c, agent: agent})
@@ -543,16 +548,24 @@ func (s *Service) machineLauncherRoutes() {
 				ctx = context.WithValue(ctx, pickerDiscoveryDeadline{}, time.Now().Add(launcherSyncTimeout+time.Second))
 			}
 			all, list, unavailable, err = s.assistantPickerLaunchers(ctx, d, refresh, s.requestLang(r))
-		case "task":
+		case "task", purposeAgent:
 			callCtx := ctx
 			if refresh {
 				callCtx = withLauncherRefresh(ctx)
 			}
 			all, err = s.pickerLaunchersOn(callCtx, mid, "")
 			if err == nil {
-				list, err = s.assistantLaunchersOf(ctx, mid, all)
+				if purpose == purposeAgent {
+					list, err = s.inboxLaunchersOf(ctx, mid, all)
+				} else {
+					list, err = s.assistantLaunchersOf(ctx, mid, all)
+				}
 				if err == nil {
-					unavailable = s.mainChatUnavailable(ctx, mid, all, list, s.requestLang(r))
+					if purpose == purposeAgent {
+						unavailable = s.purposeUnavailable(ctx, mid, purpose, all, list, s.requestLang(r))
+					} else {
+						unavailable = s.mainChatUnavailable(ctx, mid, all, list, s.requestLang(r))
+					}
 				}
 			}
 		default:
@@ -581,7 +594,7 @@ func (s *Service) machineLauncherRoutes() {
 		}
 		keep, _ := def["provider"].(string)
 		healthKeep := keep
-		if purpose == "assistant" {
+		if purpose == "assistant" || purpose == purposeAgent {
 			healthKeep = "" // Assistant keeps failed defaults visible in unavailable, never as pickable launchers.
 		}
 		shown, left := s.withHealth(ctx, mid, list, healthKeep)
@@ -617,6 +630,11 @@ func (s *Service) machineLauncherRoutes() {
 			if opens := s.orcaChatDefault(ctx, d, def, r.URL.Query().Get("host")); opens != nil {
 				out["default_opens"] = opens
 			}
+		}
+		if purpose == "" || purpose == "agent.new" || purpose == purposeAgent {
+			if purpose == purposeAgent {
+				ctx = context.WithValue(ctx, inboxAssistantFitKey{}, true)
+			}
 			usable := make([]ConfiguredLauncher, 0, len(shown))
 			for _, l := range shown {
 				usable = append(usable, l.ConfiguredLauncher)
@@ -625,7 +643,7 @@ func (s *Service) machineLauncherRoutes() {
 				out["tiers"], out["tiers_profile"] = tiers, map[string]string{"id": p.ID, "name": p.Name}
 			}
 		}
-		if purpose == "" || purpose == "agent.new" || purpose == "assistant" || purpose == purposeSupervise {
+		if purpose == "" || purpose == "agent.new" || purpose == "assistant" || purpose == purposeSupervise || purpose == purposeAgent {
 			// The launchers whose latest check failed, and the providers left out here for their
 			// own-service rule (#8109), as the main chat's has them: listed off, with why
 			lang := s.requestLang(r)

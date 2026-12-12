@@ -41,7 +41,10 @@ internal val ReplyComposerState.checksResult: Boolean
 internal fun InboxAiDraftRow(repository: InboxRepository, itemId: String, composer: ReplyComposer, modifier: Modifier = Modifier) {
     val state by composer.state.collectAsStateWithLifecycle()
     var request by rememberSaveable(itemId) { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    var quickBusy by remember(itemId) { mutableStateOf(false) }
+    var agentBusy by remember(itemId) { mutableStateOf(false) }
+    var started by remember(itemId) { mutableStateOf(false) }
+    val busy = quickBusy || agentBusy
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val revising = state.draft.text.isNotBlank()
@@ -51,7 +54,7 @@ internal fun InboxAiDraftRow(repository: InboxRepository, itemId: String, compos
                 singleLine = true, enabled = !busy && state.canEdit)
             val res = LocalResources.current
             JButton(stringResource(if (revising) R.string.inbox_reply_ai_revise else R.string.inbox_ai_draft), {
-                busy = true
+                quickBusy = true
                 error = null
                 val instruction = draftInstruction(request, state.draft.text)
                 scope.launch {
@@ -60,10 +63,29 @@ internal fun InboxAiDraftRow(repository: InboxRepository, itemId: String, compos
                         if (composer.replaceWithAi(text)) request = "" else error = res.getString(R.string.inbox_reply_busy)
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) { error = res.getString(R.string.inbox_reply_draft_failed, failureReason(e).resolve(res)) }
-                    finally { busy = false }
+                    finally { quickBusy = false }
                 }
             }, kind = JButtonKind.Secondary, size = JButtonSize.Medium, icon = PhIcons.Sparkle,
-                enabled = state.canEdit, loading = busy, loadingText = stringResource(R.string.inbox_reply_drafting))
+                enabled = !busy && state.canEdit, loading = quickBusy, loadingText = stringResource(R.string.inbox_reply_drafting))
+        }
+        val resources = LocalResources.current
+        if (started) {
+            Text(stringResource(R.string.inbox_agent_draft_started))
+        } else {
+            JButton(stringResource(R.string.inbox_agent_draft), {
+                agentBusy = true
+                error = null
+                val instruction = draftInstruction(request, state.draft.text)
+                scope.launch {
+                    try {
+                        repository.draftWithAgent(itemId, instruction)
+                        started = true
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { error = resources.getString(R.string.inbox_reply_draft_failed, failureReason(e).resolve(resources)) }
+                    finally { agentBusy = false }
+                }
+            }, kind = JButtonKind.Secondary, size = JButtonSize.Medium, enabled = !busy && state.canEdit,
+                loading = agentBusy, loadingText = stringResource(R.string.inbox_reply_drafting))
         }
         error?.let { JNotice(it, status = Status.NeedsYou) }
     }

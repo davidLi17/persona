@@ -99,6 +99,8 @@
     <string name="inbox_reply_ai_revise">AI edit</string>
     <string name="inbox_reply_busy">The reply is sending or waiting to be checked. Edit it later.</string>
     <string name="inbox_reply_draft_failed">Couldn\'t draft it: %1$s</string>
+    <string name="inbox_agent_draft">Research and draft</string>
+    <string name="inbox_agent_draft_started">Started. Review the draft on this inbox item before sending.</string>
     <string name="inbox_reply_drafting">Drafting…</string>
     <string name="inbox_reply_sheet_lark">Reply to %1$s</string>
     <string name="inbox_reply_view_process">View the work</string>

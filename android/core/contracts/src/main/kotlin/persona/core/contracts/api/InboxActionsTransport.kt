@@ -21,4 +21,8 @@ interface InboxActionsTransport {
      */
     suspend fun draft(itemId: String, instruction: String): String =
         throw UnsupportedOperationException("Reply drafting unavailable")
+
+    /** Starts a read-only session. Its suggestion arrives on the inbox item for review. */
+    suspend fun draftWithAgent(itemId: String, instruction: String): Unit =
+        throw UnsupportedOperationException("Agent drafting unavailable")
 }

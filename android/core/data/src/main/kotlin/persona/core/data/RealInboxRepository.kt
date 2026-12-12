@@ -736,6 +736,14 @@ class RealInboxRepository(
         return text
     }
 
+    override suspend fun draftWithAgent(itemId: String, instruction: String) {
+        val transport = requireTransport()
+        val actions = checkNotNull(actions) { CoreText.of(Key.InboxCannotDraft).shown }
+        val record = recordOf(itemId)
+        asItem(record) { actions.draftWithAgent(record?.hubItemId ?: itemId, instruction) }
+        if (!owns(transport)) throw CancellationException("Pairing changed")
+    }
+
     private fun inboxSendersKey(scope: String, manager: String, hubId: String, version: Long?): String =
         "$scope\u0000$manager\u0000$hubId\u0000${version ?: ""}"
 

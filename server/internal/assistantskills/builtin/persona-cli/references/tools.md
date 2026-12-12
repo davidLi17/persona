@@ -121,6 +121,7 @@
 
 | 工具 | 一行用途（取自工具说明） | 查参入口 |
 |---|---|---|
+| `inbox_draft_agent` | 主对话按需查资料起草，交本人审阅。 | `personad tool inbox_draft_agent --help` |
 | `inbox_draft` | Legacy inbox_suggest `reply`. | `personad tool inbox_draft --help` |
 | `inbox_folders` | List the folders the user's inbox items are filed under: each `/`-separated path (`work/alerts/engine`, every segment a level) with its item count and open count, and whether automatic filing by the triage model is on. | `personad tool inbox_folders --help` |
 | `inbox_move` | Move inbox items into a folder, as the user would from the inbox: `items` are their ids (from inbox_folders, or the id of an item handed to this conversation), `folder` a `/`-separated path (`work/alerts/engine`; a new path makes the folder), or `""` to take them out of every folder. | `personad tool inbox_move --help` |

@@ -98,6 +98,8 @@
     <string name="inbox_reply_ai_revise">AI 改</string>
     <string name="inbox_reply_busy">回复正在发送或待核对，稍后再改</string>
     <string name="inbox_reply_draft_failed">没草拟出来：%1$s</string>
+    <string name="inbox_agent_draft">查资料拟回复</string>
+    <string name="inbox_agent_draft_started">已开始查资料。草稿写好后，请回到这条收件箱消息审阅并确认发送。</string>
     <string name="inbox_reply_drafting">草拟中…</string>
     <string name="inbox_reply_sheet_lark">回复 %1$s</string>
     <string name="inbox_reply_view_process">查看处理过程</string>

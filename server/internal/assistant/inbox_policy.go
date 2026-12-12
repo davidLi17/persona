@@ -124,6 +124,12 @@ func (s *Service) inboxModelRefusal(ctx context.Context, machine, session, origi
 	if !s.isInboxModelCall(ctx, machine, session, originHint) {
 		return proto.ToolResult{}, false
 	}
+	// Only the existing processing twin has the internal-memory write exception.
+	if name == "kb_update" {
+		if twin, err := s.inboxHasAgentSession(ctx, session); err != nil || !twin {
+			return proto.TextResult("Reply drafting is read-only. Use inbox_suggest for the owner to review.", true), true
+		}
+	}
 	// Every read profile only narrows the ordinary read-only set below. An intrinsically denied tool therefore needs no
 	// configuration RPC: refuse it directly, preserving that denial even while fresh configuration is unavailable.
 	if !inboxReadOnlyTools[name] && !inboxReadOnlyPhoneTools[name] {

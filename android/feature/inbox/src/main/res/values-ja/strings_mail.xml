@@ -98,6 +98,8 @@
     <string name="inbox_reply_ai_revise">AI修正</string>
     <string name="inbox_reply_busy">返信は送信中か確認待ちです。後で修正してください。</string>
     <string name="inbox_reply_draft_failed">下書きを作成できませんでした：%1$s</string>
+    <string name="inbox_agent_draft">調べて下書き</string>
+    <string name="inbox_agent_draft_started">調査を開始しました。送信前にこの受信箱の項目で下書きを確認してください。</string>
     <string name="inbox_reply_drafting">下書き中…</string>
     <string name="inbox_reply_sheet_lark">%1$sに返信</string>
     <string name="inbox_reply_view_process">処理の経過を見る</string>

@@ -73,6 +73,15 @@ class HttpInboxActionsTransport(
             ?: throw HubFailure(HubError.Protocol, "draft is empty")
     }
 
+    override suspend fun draftWithAgent(itemId: String, instruction: String) {
+        require(itemId.isNotBlank())
+        val body = JsonCodec.encodeToString(JsonObject.serializer(), buildJsonObject { put("instruction", instruction) })
+        val result = JsonCodec.parseToJsonElement(call(draftHttp, url(itemId, "draft-agent"), body)).jsonObject
+        if (result["session"]?.jsonObject?.get("session_id")?.jsonPrimitive?.contentOrNull.isNullOrBlank()) {
+            throw HubFailure(HubError.Protocol, "missing drafting session")
+        }
+    }
+
     companion object {
         /** Policy for one model completion on the hub; unmeasured. */
         const val DRAFT_READ_TIMEOUT_SECONDS = 120L

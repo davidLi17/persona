@@ -60,6 +60,8 @@ interface InboxRepository : persona.core.contracts.api.InboxRepository {
      */
     suspend fun draftReply(itemId: String, instruction: String): String = error("AI 草拟尚未接入") // i18n-ignore: developer error for a repository without the hub
 
+    suspend fun draftWithAgent(itemId: String, instruction: String): Unit = error("Agent drafting unavailable")
+
     /** Synchronous read of a non-expired cached inbox sender snapshot (null if absent or expired). */
     fun peekInboxSenders(itemId: String, version: Long? = null, manager: String? = null): OutboundSendersSnapshot? = null
     /** Selectable outbound senders for an inbox item (`GET /api/v1/inbox/{id}/senders`), cached with 30s TTL; null on unsupported hubs (404/405). */
