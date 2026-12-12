@@ -60,18 +60,19 @@ func TestUnobservedExternalParkRequiresWatchOrExplicitRecheck(t *testing.T) {
 	}
 }
 
-func TestProgressExternalWaitRequiresExplicitDeadline(t *testing.T) {
+func TestExternalWaitDefaultsToTenMinutes(t *testing.T) {
 	for _, kind := range []string{"progress", "blocked"} {
 		t.Run(kind, func(t *testing.T) {
 			s, _, task := newSupervisedService(t)
 			a := task.Agents[0]
 			report := map[string]any{"kind": kind, "phase": "waiting", "text": "Waiting for build and deployment", "wait_state": map[string]any{"waiting_on": "external", "wait_target": map[string]any{"ref": "build and deployment"}, "reason": "The build and deployment must finish"}}
 			raw, _ := json.Marshal(report)
-			if _, err := s.reportToSupervisor(t.Context(), a.MachineID, a.SessionID, raw, time.Now()); err == nil || !strings.Contains(err.Error(), "explicit until") {
-				t.Fatalf("unobserved runtime wait accepted: %v", err)
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			if _, err := s.reportToSupervisor(t.Context(), a.MachineID, a.SessionID, raw, now); err != nil {
+				t.Fatal(err)
 			}
-			if got := todoNow(s, task.ID); got.WaitState != nil {
-				t.Fatal("refused report changed runtime wait")
+			if got := todoNow(s, task.ID); got.WaitState == nil || !got.WaitState.Until.Equal(now.Add(10*time.Minute)) {
+				t.Fatalf("missing default recheck: %+v", got.WaitState)
 			}
 			report["wait_state"].(map[string]any)["until"] = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
 			raw, _ = json.Marshal(report)

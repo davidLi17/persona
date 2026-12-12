@@ -67,6 +67,10 @@ func newTaskRuntimeBlock(t Todo, a SessionRef, w *assistantwire.TaskWaitState, p
 		return b, false
 	}
 	b.Recheck = true
+	if w.WaitingOn == assistantwire.WaitExternal {
+		b.Due = now.Add(10 * time.Minute).UTC()
+		return b, false
+	}
 	return b, true // A named check or lock alone is still not a subscription.
 }
 

@@ -668,7 +668,7 @@ func TestExplicitDeliveryURLReportWithoutGitCwd(t *testing.T) {
 		name, author, address, head string
 		verified, want              bool
 	}{
-		{"fork URL", "contributor", artifactPR, "abc", true, true},
+		{"mixed case fork URL", "contributor", "https://github.com/Example/Project/pull/7", "abc", true, true},
 		{"different author", "other", artifactPR, "abc", true, false},
 		{"different review", "contributor", "https://github.com/example/project/pull/999", "abc", true, false},
 		{"incomplete head", "contributor", artifactPR, "", true, false},
