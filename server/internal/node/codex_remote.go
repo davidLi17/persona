@@ -64,6 +64,7 @@ type codexPlanDecision struct {
 }
 
 type remoteThread struct {
+	transport                                                     workerTransport
 	id, publicID, title, cwd, path, status, turn, parent, partial string
 	// ended is the last turn turn/completed ended: a snapshot read before it (join, activeTurn, the metadata read)
 	// does not bring it back, and its completion arriving again is not another end (#5598).
@@ -104,6 +105,7 @@ type remoteAsk struct {
 }
 
 type codexRemote struct {
+	workerPID  int // local shared app-server, never the Herdr client
 	n          *Node
 	spec       proto.CodexServer
 	generation string
@@ -360,6 +362,7 @@ func (c *codexRemote) run() {
 		return
 	}
 	c.mu.Lock()
+	c.workerPID = workerDaemonPID(c.spec)
 	c.ready = true
 	c.mu.Unlock()
 	c.n.codices.setRemoteDiag(c.spec.Endpoint, codexDiagNone)
@@ -823,6 +826,7 @@ dispatch:
 	// Preserve events that arrived during metadata RPCs; metadata never overwrites a joined thread's current turn.
 	for raw, t := range next {
 		if old, ok := c.threads[raw]; ok {
+			t.transport = old.transport
 			t.personaTurn, t.startingPersonaTurn, t.externalTurn = old.personaTurn, old.startingPersonaTurn, old.externalTurn
 			t.plan = old.plan
 			if old.revision != seenRevision[raw] || old.provisional {
@@ -858,7 +862,7 @@ dispatch:
 	// stays in the registry when an older loaded list omits it or the resume is still provisional.
 	for raw, old := range c.threads {
 		_, listed := next[raw]
-		if old.created.After(snapshot) || (!listed && (old.provisional || old.pinnedSeq > snapSeq)) {
+		if old.transport.rebuilding || old.created.After(snapshot) || (!listed && (old.provisional || old.pinnedSeq > snapSeq)) {
 			next[raw] = old
 		}
 	}
@@ -1790,6 +1794,12 @@ func (c *codexRemote) message(m codexMessage) {
 	t.revision++
 	c.threads[ev.ThreadID] = t
 	c.mu.Unlock()
+	if c.workerPID > 0 && t.joined && t.parent == "" {
+		switch m.Method {
+		case "turn/started", "warning", "turn/completed", "thread/status/changed":
+			c.workerEvent(t, m.Method, ev.Turn.ID, ev.Turn.Status, ev.Status.Type, m.Params)
+		}
+	}
 	if refresh {
 		c.refreshWG.Add(1)
 		go func() {
