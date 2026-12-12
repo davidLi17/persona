@@ -42,9 +42,14 @@ func (n *Node) visualizationHTML(sessionID, itemID string) (string, error) {
 	// Both sides are symlink-resolved before the prefix check: the home itself may be reached through a link
 	// ("/home/me" -> "/data/home/me"), and the marker records the physical path Codex saw, so comparing it against
 	// the unresolved root rejects every fragment on such machines.
-	base, err := filepath.EvalSymlinks(filepath.Join(home, "visualizations"))
+	root := filepath.Join(home, "visualizations")
+	base, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", err
+		// Windows may fail to walk a home junction. Resolve the same directory
+		// through its handle before checking the fragment's physical location.
+		if base = openWorkspaceDirectory(root); base == "" {
+			return "", err
+		}
 	}
 	clean, err := filepath.EvalSymlinks(filepath.Clean(it.Visualization.Path))
 	if err != nil {
