@@ -79,6 +79,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 	n, p := c.p.ownerOr(c.n), c.p
 	var ev struct {
 		ThreadID string `json:"threadId"`
+		Message  string `json:"message"`
 		Settings struct {
 			Model       string          `json:"model"`
 			ServiceTier json.RawMessage `json:"serviceTier"`
@@ -126,6 +127,13 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		return // a subagent's thread: its items are in the main rollout's events anyway
 	}
 	switch method {
+	case "warning":
+		c.mu.Lock()
+		if !c.ws.started.IsZero() && (ev.TurnID == "" || ev.TurnID == c.turnID) &&
+			c.ws.turn(c.threadID, c.turnID).IsFallbackWarning(ev.ThreadID, ev.Message) {
+			c.ws.warned = true
+		}
+		c.mu.Unlock()
 	case "thread/settings/updated":
 		c.mu.Lock()
 		c.speedModel = firstNonEmpty(ev.Settings.Model, c.speedModel)
@@ -225,6 +233,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		}
 	case "turn/completed":
 		n.ttft.clearPending(p.id)
+		c.finishAssistantWSTurn(ev.Turn.ID, ev.Turn.Status == "completed" && (len(ev.Turn.Error) == 0 || string(ev.Turn.Error) == "null"))
 		c.mu.Lock()
 		if ev.Turn.ID != "" {
 			c.endedTurnID = ev.Turn.ID

@@ -175,6 +175,10 @@ func (n *Node) spawnCodexWithMode(id, cwd, launcher string, resume, spare bool, 
 }
 
 func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, spare bool, mode string, options ...modelExecution) (*assistantProc, error) {
+	return n.spawnAssistantAppServerContext(context.Background(), agent, id, cwd, launcher, resume, spare, mode, options...)
+}
+
+func (n *Node) spawnAssistantAppServerContext(parent context.Context, agent, id, cwd, launcher string, resume, spare bool, mode string, options ...modelExecution) (*assistantProc, error) {
 	execution := executionOption(options)
 	if agent == traexAgent && (spare || !traexAssistantOrigin(execution.Origin, execution.OriginKnown)) {
 		return nil, errTraexAssistantOrigin
@@ -261,7 +265,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	var stdout, stderr io.ReadCloser
 	wait := cmd.Wait
 	if runner != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 		err = runner.start(ctx, noderunner.CommandSpec(cmd))
 		cancel()
 		if err != nil {
@@ -304,7 +308,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	go c.read(stdout)
 	go n.watchCodexExit(p, c, key, wait, releaseGates)
 
-	ctx, cancel := context.WithTimeout(context.Background(), codexStartTimeout)
+	ctx, cancel := context.WithTimeout(parent, codexStartTimeout)
 	defer cancel()
 	if err := c.start(ctx, id, root, resume, mode); err != nil {
 		p.stop()
@@ -371,6 +375,12 @@ func (n *Node) watchCodexExit(p *assistantProc, c *codexConn, key string, wait f
 		return
 	}
 	o := p.ownerOr(owner)
+	o.mu.Lock()
+	replaced := o.procs[p.id] != nil && o.procs[p.id] != p
+	o.mu.Unlock()
+	if replaced {
+		return // A discarded candidate or retired process must not erase the live turn's streamed text.
+	}
 	o.recordAssistantExitError(p.id, p, waitErr)
 	o.emitDelta(p.id, "")
 	o.notifySessions()

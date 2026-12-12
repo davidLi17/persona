@@ -415,6 +415,7 @@ type fakeHub struct {
 	asked     []proto.Interaction
 	answer    func(proto.Interaction) proto.Resolution
 	deltas    []string
+	notices   []json.RawMessage
 	model     map[string]any        // assistant.model's answer; nil: an older hub without it
 	state     any                   // state.load's sessions value, in the hub's persisted representation
 	queried   map[string]string     // the session id the node asked about, by method
@@ -458,6 +459,11 @@ func withFakeHub(t *testing.T, n *Node) *fakeHub {
 	fh := &fakeHub{answer: func(proto.Interaction) proto.Resolution { yes := true; return proto.Resolution{Allow: &yes} }}
 	hub.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		switch method {
+		case "notify":
+			fh.mu.Lock()
+			fh.notices = append(fh.notices, params)
+			fh.mu.Unlock()
+			return map[string]bool{"sent": true}, nil
 		case "assistant.lark":
 			return proto.AssistantLark{}, nil
 		case "state.load":
@@ -643,7 +649,9 @@ func TestCodexStartAndTurns(t *testing.T) {
 		strings.Contains(start.Params.DeveloperInstructions, "snapshot") { // the snapshot goes with each message, not here
 		t.Fatalf("thread/start params %+v", start.Params)
 	}
-	if roots := f.sent("skills/extraRoots/set"); len(roots) != 1 || !strings.Contains(string(roots[0].Params), filepath.Join(cwd, ".claude", "skills")) {
+	var skills struct{ ExtraRoots []string }
+	if roots := f.sent("skills/extraRoots/set"); len(roots) != 1 || json.Unmarshal(roots[0].Params, &skills) != nil ||
+		!slices.Equal(skills.ExtraRoots, []string{filepath.Join(cwd, ".claude", "skills")}) {
 		t.Fatalf("skills root not set: %v", roots)
 	}
 

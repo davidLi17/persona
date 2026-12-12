@@ -160,6 +160,7 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	}
 	c.mu.Lock()
 	c.threadID = res.Thread.ID
+	c.ws.home = home
 	c.speedModel = res.Model
 	c.serviceTier = codexServiceTier(res.ServiceTier)
 	c.mu.Unlock()
@@ -266,6 +267,12 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 			}
 			return nil
 		}
+		// Only a server rejection confirms that steer did not take the input.
+		// Losing its acknowledgement must never dispatch the same message again.
+		var rejected *codexError
+		if c.p.agent == "codex" && !errors.As(err, &rejected) {
+			return err
+		}
 		n.logger.Printf("assistant codex %s: steer: %v; starting a turn instead", short(thread), err) // the turn just ended
 	}
 	_, effort := n.modesOf(c.p.id)
@@ -298,7 +305,7 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 			ID string `json:"id"`
 		} `json:"turn"`
 	}
-	sentAt := time.Now()
+	sentAt := c.beginAssistantWSTurn(ctx)
 	if err := c.call(ctx, "turn/start", params, &res); err != nil {
 		return err
 	}

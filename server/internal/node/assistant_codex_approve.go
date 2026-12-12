@@ -56,6 +56,10 @@ func (c *codexConn) serve(m codexMessage) {
 func (n *Node) detachAssistantForRestart(p *assistantProc, tasksRevision *uint64, recovering bool) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	return n.detachAssistantForRestartLocked(p, tasksRevision, recovering)
+}
+
+func (n *Node) detachAssistantForRestartLocked(p *assistantProc, tasksRevision *uint64, recovering bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if n.procs[p.id] != p || p.compacting || p.manual || p.releaseCompaction || slices.ContainsFunc(p.written, p.holdsLocked) ||
