@@ -100,6 +100,7 @@ func (in ownerSemanticInput) validate(d OwnerDecision, changes []ownerChange) []
 		next := d
 		next.Kind, next.Scope, next.Topic, next.Choice, next.ReplacesID = c.Kind, c.Scope, c.Topic, c.Choice, c.ReplacesID
 		next.Condition, next.Alternative, next.Reason, next.ReviewWhen = c.Condition, c.Alternative, c.Reason, c.ReviewWhen
+		next.Reason = strings.TrimSpace(strings.TrimSuffix(next.Reason, "（来自 Persona 本人确认记录）"))
 		next.Score, next.ScoreReason = *c.Score, c.ScoreReason
 		next.WikiEligible, next.WikiReason = c.WikiEligible, c.WikiReason
 		next.WikiTitle = c.WikiTitle

@@ -14,6 +14,7 @@ from agent_wiki import engine
 
 FILES = {"personal": "topics/memory/preferences.md", "project": "topics/memory/projects.md"}
 CLIENTS = {"codex", "claude", "agy", "dsh"}
+ATTRIBUTION = "（来自 Persona 本人确认记录）"
 
 
 def revision(section):
@@ -70,6 +71,9 @@ def candidates(project):
         if readable(row):
             # Old title-only judgments must not permit a whole-section write.
             row["revision"] = "full-" + row["revision"]
+            # The writer adds this label itself. Keep it out of the model's
+            # reason field without changing the hash of the original section.
+            row["body"] = row["body"].removesuffix(ATTRIBUTION).rstrip()
         else:
             del row["body"]
             row["revision"] = "withheld"
@@ -86,7 +90,7 @@ def payload(req):
                        ("reason", "依据"), ("review", "复查时机")):
         if req[key].strip():
             body += " %s为%s" % (label, req[key].strip())
-    body += " （来自 Persona 本人确认记录）"
+    body += " " + ATTRIBUTION
     if not title or len(title) > 100 or len(body) > 1600:
         return None
     for text in (title, body):

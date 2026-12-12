@@ -31,6 +31,9 @@ type OwnerDecision struct {
 	WikiEligible                                            bool
 	WikiReason                                              string
 	WikiAnchor, WikiRevision, WikiTitle                     string
+	// Explicit edits keep the original send intact. ReplacesID links every revision.
+	Correction, CorrectionConversation, CorrectionMessageID string
+	CorrectionAt                                            time.Time
 }
 
 // Only whole, direct commitments. In particular, a pasted checklist, question,
@@ -130,9 +133,8 @@ func (s *Service) recordOwnerDecision(ctx context.Context, machine, session, mes
 	return nil
 }
 
-// One row lock covers all changes from a send. A late completion cannot
-// replace a newer correction, even if both read the same earlier version.
-func (s *Service) saveOwnerChanges(ctx context.Context, changes []OwnerDecision) ([]OwnerDecision, error) {
+// Semantic judgments and direct edits compare against the same locked history.
+func (s *Service) appendOwnerChanges(ctx context.Context, build func([]OwnerDecision) ([]OwnerDecision, error)) ([]OwnerDecision, error) {
 	st, ok := s.store().(interface {
 		UpdateSetting(context.Context, string, func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error)
 	})
@@ -147,9 +149,22 @@ func (s *Service) saveOwnerChanges(ctx context.Context, changes []OwnerDecision)
 				return nil, err
 			}
 		}
-		if ownerSendRecorded(history, changes[0]) {
+		next, err := build(history)
+		if err != nil || len(next) == 0 {
+			return nil, err
+		}
+		saved = next
+		return json.Marshal(append(history, saved...))
+	})
+	return saved, err
+}
+
+func (s *Service) saveOwnerChanges(ctx context.Context, changes []OwnerDecision) ([]OwnerDecision, error) {
+	return s.appendOwnerChanges(ctx, func(history []OwnerDecision) ([]OwnerDecision, error) {
+		if len(changes) == 0 || ownerSendRecorded(history, changes[0]) {
 			return nil, nil
 		}
+		var saved []OwnerDecision
 		current := map[ownerTopic]OwnerDecision{}
 		for _, old := range history {
 			current[old.key()] = old
@@ -157,13 +172,16 @@ func (s *Service) saveOwnerChanges(ctx context.Context, changes []OwnerDecision)
 		for _, d := range changes {
 			old := current[d.key()]
 			if old.ID != "" {
-				if old.At.After(d.At) || (old.Choice == d.Choice && old.Condition == d.Condition && old.Alternative == d.Alternative && old.Reason == d.Reason && old.ReviewWhen == d.ReviewWhen && old.Kind == d.Kind) {
+				if old.At.After(d.At) || old.Correction != "" && old.At.Equal(d.At) || old.sameMeaning(d) && old.Kind == d.Kind {
 					continue
 				}
 				if d.Kind != "" && d.ReplacesID != old.ID {
 					continue
 				}
 				d.Replaces, d.ReplacesID = old.Quote, old.ID
+				if old.Correction != "" {
+					d.Replaces = old.Choice
+				}
 			} else if d.ReplacesID != "" {
 				continue
 			}
@@ -171,17 +189,16 @@ func (s *Service) saveOwnerChanges(ctx context.Context, changes []OwnerDecision)
 			saved = append(saved, d)
 			current[d.key()] = d
 		}
-		if len(saved) == 0 {
-			return nil, nil
-		}
-		return json.Marshal(append(history, saved...))
+		return saved, nil
 	})
-	return saved, err
 }
 
 func ownerSendRecorded(history []OwnerDecision, d OwnerDecision) bool {
 	for i := len(history) - 1; i >= 0; i-- {
 		old := history[i]
+		if d.MessageID != "" && old.CorrectionConversation == d.Conversation && old.CorrectionMessageID == d.MessageID {
+			return true
+		}
 		if d.Conversation == old.Conversation && ((d.MessageID != "" && old.MessageID == d.MessageID) || (d.MessageID == "" && old.At.Equal(d.At) && old.Quote == d.Quote)) {
 			return true
 		}

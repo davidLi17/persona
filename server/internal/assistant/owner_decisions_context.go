@@ -92,13 +92,13 @@ func (s *Service) ownerDecisionSection(ctx context.Context, project string) stri
 			default:
 				continue
 			}
-			if d.Kind == "" {
+			if d.Kind == "" && d.Correction == "" {
 				parts = append(parts, fmt.Sprintf("- 本人现行决定：仅限%s的合并后验收。派工和执行按此决定，%s。已取代旧个人偏好「%s」。旧清单和历史记忆中的同范围偏好失效。保留项目硬性要求、安全要求和本人本次明确例外。", scope, choice, contextText(d.Replaces)))
 				continue
 			}
 			scope += "的合并后验收"
 		}
-		if d.Kind != "decision" && d.Kind != "knowledge" {
+		if d.Kind != "decision" && d.Kind != "knowledge" && d.Topic != verificationTopic {
 			continue
 		}
 		lines = append(lines, prompts.OwnerMemoryLine{Scope: scope, Choice: contextText(choice), Knowledge: d.Kind == "knowledge",
