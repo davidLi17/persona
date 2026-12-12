@@ -1,6 +1,6 @@
 // An HTML file shown as a page (docs/web/web.md "HTML preview", #1413): in a sandboxed frame with scripts and the network
 // off; each can be turned on for this file while it is open. lib/html-preview.ts has the policy.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fileDownloadURL, READ_TIMEOUT_MS } from "../../../lib/api";
 import { inlineSiblings } from "../../../lib/html-inline";
 import { previewDocument, relativeRefs, sandboxFor } from "../../../lib/html-preview";
@@ -16,14 +16,11 @@ export function HtmlPreview({ html, title, mid, path }: { html: string; title: s
   const frameKey = `${reloads}:${scripts}:${network}`;
   const local = useMemo(() => relativeRefs(html), [html]);
   // files beside the page, read from the machine and put into it: the frame has no address to load them from
-  const [inlined, setInlined] = useState<{ html: string; loaded: number; missing: number } | null>(null);
+  const [inlined, setInlined] = useState<Awaited<ReturnType<typeof inlineSiblings>> | null>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
     let live = true;
     setInlined(null);
-    if (!local) {
-      setInlined({ html, loaded: 0, missing: 0 });
-      return;
-    }
     // Closing the file or reloading aborts the reads still pending; each read also gives up after READ_TIMEOUT_MS like
     // every other hub read, and a read that fails counts as a missing file, so a stalled machine cannot hold the page.
     const closed = new AbortController();
@@ -41,14 +38,31 @@ export function HtmlPreview({ html, title, mid, path }: { html: string; title: s
         clearTimeout(timer);
         closed.signal.removeEventListener("abort", abort);
       }
-    })
-      .catch(() => ({ html, loaded: 0, missing: local }))
+    }, local > 0)
+      .catch(() => ({ html, loaded: 0, missing: local, readImage: async () => null }))
       .then((r) => live && setInlined(r));
     return () => {
       live = false;
       closed.abort();
     };
   }, [html, path, mid, local, reloads]);
+  useLayoutEffect(() => {
+    if (!scripts || !inlined) return;
+    let port: MessagePort | undefined;
+    const connect = (event: MessageEvent) => {
+      if (event.source !== frame.current?.contentWindow || event.data !== "preview-images" || !event.ports[0]) return;
+      window.removeEventListener("message", connect);
+      port = event.ports[0];
+      port.onmessage = async ({ data: ref }) => {
+        if (typeof ref === "string") port?.postMessage({ ref, blob: await inlined.readImage(ref) });
+      };
+    };
+    window.addEventListener("message", connect);
+    return () => {
+      window.removeEventListener("message", connect);
+      port?.close();
+    };
+  }, [inlined, scripts, frameKey]);
   const srcDoc = useMemo(() => (inlined ? previewDocument(inlined.html, { scripts, network }) : ""), [inlined, scripts, network]);
   const state = scripts && network ? t("session-files-htmlpreview.state_both") : scripts ? t("session-files-htmlpreview.state_scripts") : network ? t("session-files-htmlpreview.state_network") : t("session-files-htmlpreview.state_none");
   const chip = (on: boolean) => cx("h-6 shrink-0 rounded-[6px] px-2 text-[12px] font-medium whitespace-nowrap transition-colors", on ? "bg-orange-tint text-orange" : "text-ink-3 hover:bg-hover hover:text-ink");
@@ -74,6 +88,7 @@ export function HtmlPreview({ html, title, mid, path }: { html: string; title: s
         </div>
       ) : (
         <iframe
+          ref={frame}
           key={frameKey}
           title={title}
           sandbox={sandboxFor(policy)}

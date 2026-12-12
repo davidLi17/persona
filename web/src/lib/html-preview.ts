@@ -1,4 +1,5 @@
 import { isWindowsPath, joinPath, normalizePath } from "./node-path";
+import imageLoader from "./html-preview-images.js?raw";
 // An HTML file previewed in the file viewer (docs/web/web.md "HTML preview", #1413; iOS / Mac: #1297): the page goes into a
 // opaque-origin srcdoc frame with scripts and the network off until the user turns them on for this file.
 // Pure; html-preview.test.ts.
@@ -30,7 +31,8 @@ export function cspFor(p: PreviewPolicy): string {
  */
 export function previewDocument(html: string, p: PreviewPolicy): string {
   const csp = cspFor(p);
-  const inject = `${csp ? `<meta http-equiv="Content-Security-Policy" content="${csp}">` : ""}<base target="_blank">`;
+  const loader = p.scripts ? `<script>${imageLoader}</script>` : "";
+  const inject = `${csp ? `<meta http-equiv="Content-Security-Policy" content="${csp}">` : ""}<base target="_blank">${loader}`;
   const m = /^\s*(?:<\?xml[^>]*>\s*)?(<!doctype[^>]*>)?/i.exec(html)!;
   return html.slice(0, m[0].length) + inject + html.slice(m[0].length);
 }
