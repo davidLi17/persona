@@ -51,7 +51,7 @@ func (n *Node) copyFiles(ctx context.Context, paths []string, cwd, dir, conflict
 		if err != nil {
 			return nil, err
 		}
-		if info.IsDir() && proto.NodeWithin(realDir, real) {
+		if info.IsDir() && dirIsSameOrSubdir(realDir, real, info) {
 			return nil, fmt.Errorf("%s can't be copied into itself", p)
 		}
 		name := filepath.Base(real)
@@ -128,7 +128,7 @@ func (n *Node) copyOne(ctx context.Context, real string, info os.FileInfo, dir, 
 	if st, err := os.Lstat(to); err == nil {
 		switch conflict {
 		case proto.UploadConflictReplace:
-			if st.IsDir() || info.IsDir() || to == real {
+			if st.IsDir() || info.IsDir() || to == real || (sameRealDir(filepath.Dir(real), dir) && os.SameFile(st, info)) {
 				return "", errExists(name)
 			}
 			replaced, err = n.toTrash(to, to)
