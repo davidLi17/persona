@@ -19,12 +19,18 @@ const (
 )
 
 // OwnerDecision is one revision. MessageID names the app send, never a transcript item.
-// The empty project is a scope in its own right, not a wildcard.
+// Only explicit personal scope applies across projects. Empty legacy scope matches Project exactly.
 type OwnerDecision struct {
-	ID, Topic, Project, Choice  string
-	Quote, Replaces, ReplacesID string
-	Conversation, MessageID     string
-	At                          time.Time
+	ID, Topic, Project, Choice                              string
+	Quote, Replaces, ReplacesID                             string
+	Conversation, MessageID                                 string
+	At                                                      time.Time
+	Scope, Kind, Condition, Alternative, Reason, ReviewWhen string
+	Score                                                   int
+	ScoreReason                                             string
+	WikiEligible                                            bool
+	WikiReason                                              string
+	WikiAnchor, WikiRevision, WikiTitle                     string
 }
 
 // Only whole, direct commitments. In particular, a pasted checklist, question,
@@ -57,56 +63,83 @@ func verificationChoice(text string) string {
 	return ""
 }
 
-// CurrentOwnerDecisions reads the same committed revisions for the turn,
-// the final dispatch and the owner's review. Newest first within the manager.
+// CurrentOwnerDecisions returns committed revisions only. Reader-side waits
+// for a previous send are scoped to turns and final handoffs, not the panel.
 func (s *Service) CurrentOwnerDecisions(ctx context.Context) ([]OwnerDecision, error) {
-	st := s.store()
-	if st == nil {
-		return nil, nil
-	}
-	var history []OwnerDecision
-	if _, err := st.Setting(ctx, ownerDecisionsKey, &history); err != nil {
-		return nil, err
-	}
-	seen := make(map[[2]string]bool)
-	var current []OwnerDecision
-	for i := len(history) - 1; i >= 0; i-- {
-		d := history[i]
-		key := [2]string{d.Topic, d.Project}
-		if !seen[key] {
-			current = append(current, d)
-			seen[key] = true
-		}
-	}
-	return current, nil
+	history, err := s.ownerHistory(ctx)
+	return latestOwnerDecisions(history), err
 }
 
-// recordOwnerDecision receives only authenticated, unwrapped app input. Keep
-// the original and the replaced wording together under the settings row lock.
-// A retried send must not reinstate a revision superseded in another chat.
+func (s *Service) ownerHistory(ctx context.Context) ([]OwnerDecision, error) {
+	var history []OwnerDecision
+	if st := s.store(); st != nil {
+		_, err := st.Setting(ctx, ownerDecisionsKey, &history)
+		return history, err
+	}
+	return nil, nil
+}
+
+type ownerTopic struct {
+	topic, project string
+	personal       bool
+}
+
+func (d OwnerDecision) key() ownerTopic {
+	return ownerTopic{d.Topic, d.Project, d.Scope == "personal"}
+}
+
+func latestOwnerDecisions(history []OwnerDecision) []OwnerDecision {
+	seen := map[ownerTopic]bool{}
+	var out []OwnerDecision
+	for i := len(history) - 1; i >= 0; i-- {
+		d := history[i]
+		if !seen[d.key()] {
+			seen[d.key()] = true
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// Only the authenticated app paths pass original, unwrapped input here.
 func (s *Service) recordOwnerDecision(ctx context.Context, machine, session, message, raw string, at time.Time) error {
 	text := strings.TrimSpace(raw)
-	choice := verificationChoice(text)
-	if choice == "" || session == "" || !s.ownersPersonal(ctx, machine, session) {
+	if session == "" || !safeOwnerInput(text) || !s.ownersPersonal(ctx, machine, session) {
 		return nil
 	}
 	project, ok := s.ownerDecisionScope(ctx, machine, session)
 	if !ok {
 		return nil
 	}
+	if check := kbWriteCheckOf(ctx); check != nil && check(text) != nil {
+		return nil
+	}
+	d := OwnerDecision{Conversation: session, MessageID: message, Project: project, Quote: text, At: at.UTC()}
+	// Keep the narrow .6 path immediate, including when the model is offline.
+	if choice := verificationChoice(text); choice != "" {
+		d.Topic, d.Choice, d.Replaces = verificationTopic, choice, "合并后另派验收"
+		if choice == independentChoice {
+			d.Replaces = "合并后仅由开发者自测"
+		}
+		bound, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, err := s.saveOwnerChanges(bound, []OwnerDecision{d})
+		return err
+	}
+	s.queueOwnerInput(ctx, machine, d)
+	return nil
+}
+
+// One row lock covers all changes from a send. A late completion cannot
+// replace a newer correction, even if both read the same earlier version.
+func (s *Service) saveOwnerChanges(ctx context.Context, changes []OwnerDecision) ([]OwnerDecision, error) {
 	st, ok := s.store().(interface {
 		UpdateSetting(context.Context, string, func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error)
 	})
 	if !ok {
-		return errors.New("owner decision storage unavailable")
+		return nil, errors.New("owner decision storage unavailable")
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	d := OwnerDecision{ID: "od_" + randomHex(12), Topic: verificationTopic, Project: project, Choice: choice,
-		Conversation: session, MessageID: message, Quote: text, At: at.UTC(), Replaces: "合并后另派验收"}
-	if choice == independentChoice {
-		d.Replaces = "合并后仅由开发者自测"
-	}
+	var saved []OwnerDecision
 	_, err := st.UpdateSetting(ctx, ownerDecisionsKey, func(raw json.RawMessage) (json.RawMessage, error) {
 		var history []OwnerDecision
 		if len(raw) > 0 {
@@ -114,21 +147,46 @@ func (s *Service) recordOwnerDecision(ctx context.Context, machine, session, mes
 				return nil, err
 			}
 		}
-		for i := len(history) - 1; i >= 0; i-- {
-			old := history[i]
-			if message != "" && old.Conversation == session && old.MessageID == message {
-				return nil, nil
-			}
-			if old.Project == project && old.Topic == d.Topic && d.ReplacesID == "" {
-				if old.At.After(d.At) || old.Choice == choice {
-					return nil, nil
-				}
-				d.ReplacesID, d.Replaces = old.ID, old.Quote
-			}
+		if ownerSendRecorded(history, changes[0]) {
+			return nil, nil
 		}
-		return json.Marshal(append(history, d))
+		current := map[ownerTopic]OwnerDecision{}
+		for _, old := range history {
+			current[old.key()] = old
+		}
+		for _, d := range changes {
+			old := current[d.key()]
+			if old.ID != "" {
+				if old.At.After(d.At) || (old.Choice == d.Choice && old.Condition == d.Condition && old.Alternative == d.Alternative && old.Reason == d.Reason && old.ReviewWhen == d.ReviewWhen && old.Kind == d.Kind) {
+					continue
+				}
+				if d.Kind != "" && d.ReplacesID != old.ID {
+					continue
+				}
+				d.Replaces, d.ReplacesID = old.Quote, old.ID
+			} else if d.ReplacesID != "" {
+				continue
+			}
+			d.ID = "od_" + randomHex(12)
+			saved = append(saved, d)
+			current[d.key()] = d
+		}
+		if len(saved) == 0 {
+			return nil, nil
+		}
+		return json.Marshal(append(history, saved...))
 	})
-	return err
+	return saved, err
+}
+
+func ownerSendRecorded(history []OwnerDecision, d OwnerDecision) bool {
+	for i := len(history) - 1; i >= 0; i-- {
+		old := history[i]
+		if d.Conversation == old.Conversation && ((d.MessageID != "" && old.MessageID == d.MessageID) || (d.MessageID == "" && old.At.Equal(d.At) && old.Quote == d.Quote)) {
+			return true
+		}
+	}
+	return false
 }
 
 // A side question inherits its source's direction. Never infer ownership

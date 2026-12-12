@@ -721,23 +721,33 @@ var errPurposeCircuitOpen = errors.New("purpose circuit breaker is open")
 // resolvePurposeClient resolves purpose id's API client, applying sliding-window error-rate circuit breaking and
 // configured healthy direct-API fallback routing.
 func (s *Service) resolvePurposeClient(ctx context.Context, id, operation string) (*ai.Client, ai.Config, error) {
-	return s.resolvePurposeClientMode(ctx, id, operation, false, false)
+	return s.resolvePurposeClientMode(ctx, id, operation, purposeNormal)
 }
 
 // resolveDirectPurposeClient resolves a strictly direct-API client for purpose id (never CLI model.run) from a
 // single model/config snapshot. Unconfigured or launcher-backed bindings return (nil, zero, nil) BEFORE acquiring
 // any circuit-breaker half-open probe, avoiding TOCTOU races and leaked probes.
 func (s *Service) resolveDirectPurposeClient(ctx context.Context, id, operation string) (*ai.Client, ai.Config, error) {
-	return s.resolvePurposeClientMode(ctx, id, operation, true, false)
+	return s.resolvePurposeClientMode(ctx, id, operation, purposeDirect)
 }
 
 // resolveDirectPurposeClientFailFast behaves like resolveDirectPurposeClient, except when the primary circuit is open
 // and no healthy configured fallback is available it fails fast with errPurposeCircuitOpen instead of passing through.
 func (s *Service) resolveDirectPurposeClientFailFast(ctx context.Context, id, operation string) (*ai.Client, ai.Config, error) {
-	return s.resolvePurposeClientMode(ctx, id, operation, true, true)
+	return s.resolvePurposeClientMode(ctx, id, operation, purposeDirectFailFast)
 }
 
-func (s *Service) resolvePurposeClientMode(ctx context.Context, id, operation string, directOnly, failFastOnOpen bool) (*ai.Client, ai.Config, error) {
+type purposeClientMode uint8
+
+const (
+	purposeNormal purposeClientMode = iota
+	purposeDirect
+	purposeDirectFailFast
+	// Do not send private pending inputs to a fallback or bypass a cooldown.
+	purposePrimaryOnly
+)
+
+func (s *Service) resolvePurposeClientMode(ctx context.Context, id, operation string, mode purposeClientMode) (*ai.Client, ai.Config, error) {
 	b, err := s.resolveModel(ctx, id)
 	if err != nil {
 		return nil, ai.Config{}, err
@@ -746,7 +756,7 @@ func (s *Service) resolvePurposeClientMode(ctx context.Context, id, operation st
 	if err != nil {
 		return nil, ai.Config{}, err
 	}
-	if directOnly && (!c.Configured() || c.RunLauncher != "") {
+	if (mode == purposeDirect || mode == purposeDirectFailFast) && (!c.Configured() || c.RunLauncher != "") {
 		return nil, ai.Config{}, nil
 	}
 	primaryModel := cmp.Or(c.Model, b.Model)
@@ -768,6 +778,9 @@ func (s *Service) resolvePurposeClientMode(ctx context.Context, id, operation st
 	case purposeRouteProbe:
 		return s.countedClientWithHealth(id, operation, b.Provider, c, primaryKey, true, probeToken, false), c, nil
 	case purposeRouteFallback:
+		if mode == purposePrimaryOnly {
+			return nil, ai.Config{}, errPurposeCircuitOpen
+		}
 		if fbProvider, fbCfg, fbProbe, fbToken, ok := s.resolveHealthyPurposeFallback(ctx, id, b, c); ok {
 			fbModel := cmp.Or(fbCfg.Model, "")
 			fbLabel := fbProvider
@@ -781,7 +794,7 @@ func (s *Service) resolvePurposeClientMode(ctx context.Context, id, operation st
 		// No healthy configured fallback: clear stale active fallback label and either fail fast (interactive callers)
 		// or pass through without spawning CLI model.run.
 		s.purposeHealth.clearActiveFallback(primaryKey)
-		if failFastOnOpen {
+		if mode == purposeDirectFailFast {
 			return nil, ai.Config{}, errPurposeCircuitOpen
 		}
 		return s.countedClientWithHealth(id, operation, b.Provider, c, primaryKey, false, 0, true), c, nil
