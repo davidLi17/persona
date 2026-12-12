@@ -9,24 +9,26 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
 
 // Turn identifies one input on the Codex process that handled it.
 type Turn struct {
-	Home     string // CODEX_HOME
-	ThreadID string
-	TurnID   string    // optional when the runtime does not expose it
-	PID      int       // Codex itself, not its launcher
-	Started  time.Time // captured before sending the input
+	Home       string // CODEX_HOME
+	ThreadID   string
+	TurnID     string    // optional when the runtime does not expose it
+	PID        int       // Codex itself, not its launcher
+	Generation uint64    // optional; increment only after replacing the client in the same process
+	Started    time.Time // captured before sending the input
 }
 
 // IsFallbackWarning accepts only a structured warning from the active
 // process and turn. Never pass transcript text or tool output here.
 func (t Turn) IsFallbackWarning(threadID, message string) bool {
 	return threadID != "" && threadID == t.ThreadID &&
-		message == "Falling back from WebSockets to HTTPS transport."
+		strings.HasPrefix(message, "Falling back from WebSockets to HTTPS transport.")
 }
 
 var validID = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
@@ -60,12 +62,13 @@ type Tracker struct {
 }
 
 type failure struct {
-	pid      int
-	started  time.Time
-	notified bool
+	pid        int
+	generation uint64
+	started    time.Time
+	notified   bool
 }
 
-// Record returns true once, when a replacement process also falls back.
+// Record returns true once, when a replacement client also falls back.
 // Record a false result only for a successfully completed turn.
 func (s *Tracker) Record(t Turn, fallback bool) bool {
 	if t.ThreadID == "" || t.PID <= 0 || t.Started.IsZero() {
@@ -74,8 +77,9 @@ func (s *Tracker) Record(t Turn, fallback bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	last, seen := s.failures[t.ThreadID]
-	if seen && (!t.Started.After(last.started) || last.pid == t.PID) {
-		// The switch sticks for this process. A repeated warning, or a
+	sameClient := last.pid == t.PID && last.generation == t.Generation
+	if seen && (!t.Started.After(last.started) || sameClient) {
+		// The switch sticks for this client. A repeated warning, or a
 		// subsequent quiet HTTP turn on it, cannot establish a new outcome.
 		return false
 	}
@@ -86,6 +90,6 @@ func (s *Tracker) Record(t Turn, fallback bool) bool {
 	if s.failures == nil {
 		s.failures = make(map[string]failure)
 	}
-	s.failures[t.ThreadID] = failure{pid: t.PID, started: t.Started, notified: seen}
+	s.failures[t.ThreadID] = failure{pid: t.PID, generation: t.Generation, started: t.Started, notified: seen}
 	return seen && !last.notified
 }
