@@ -171,7 +171,26 @@ func (a startAgent) supportsPermissionMode(mode string) bool {
 // fitNewLauncher applies a new Agent's defaults using the launcher actually available on its destination.
 // Resumes call fitLauncher directly and keep their existing execution settings.
 func (s *Service) fitNewLauncher(ctx context.Context, m Device, own startPick, params map[string]any) (string, startAgent, error) {
+	var swap string
+	if !own.explicitLauncher() && params["require_launcher"] != true {
+		requested, _ := params["launcher"].(string)
+		name := s.startLauncher(ctx, requested)
+		if alt := s.signedInAlternative(ctx, m.ID, name); alt != "" {
+			params["launcher"] = alt
+			for _, key := range []string{"model_fingerprint", "proc_fingerprint"} {
+				delete(params, key)
+			}
+			params["model"], params["effort"], params["speed"], params["permission_mode"] = own.model, own.effort, own.speed, own.permission
+			if err := s.applyModel(ctx, "agent.new", params); err != nil {
+				return "", startAgent{}, err
+			}
+			swap = name + " 已退出登录，改用 " + alt + "（" + m.ID + "）"
+		}
+	}
 	note, agent, err := s.fitLauncher(ctx, m, own, params)
+	if err == nil && swap != "" {
+		note = strings.TrimSpace(swap + " " + note)
+	}
 	if err == nil {
 		err = s.fitStartModel(ctx, m, own, agent, params) // the model on the launcher it starts with (launcher_model_fit.go)
 	}

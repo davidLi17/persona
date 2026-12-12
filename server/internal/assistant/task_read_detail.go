@@ -42,6 +42,7 @@ type taskDetailRow struct {
 	CancelledReason string                         `json:"cancelled_reason,omitempty"`
 	ReopenedAt      *time.Time                     `json:"reopened_at,omitempty"`
 	SeenAt          *time.Time                     `json:"seen_at,omitempty"`
+	SignedInAgain   bool                           `json:"signed_in_again,omitempty"`
 	StartError      string                         `json:"start_error,omitempty"`
 	Quiet           bool                           `json:"quiet"`
 	Agents          []TodoAgent                    `json:"agents"`
@@ -103,6 +104,22 @@ func (s *Service) readTaskDetail(w http.ResponseWriter, r *http.Request) {
 		Decisions: nonNilSlice(decisions), Criteria: taskCriteria(t.Todo),
 	}
 	if fullRole(r) {
+		if t.StartError != "" && t.DoneAt != nil {
+			if plan, index, e := s.currentPlanAssignment(ctx, t.Todo); e == nil && plan != nil && index >= 0 && index < len(plan.Tasks) {
+				task := plan.Tasks[index]
+				name := ""
+				switch task.ErrorCode {
+				case proto.CodeCodexNotLoggedIn:
+					name = "codex"
+				case proto.CodeClaudeNotLoggedIn:
+					name = "claude"
+				}
+				if name != "" {
+					h, ok := s.launcherHealth(ctx, task.Machine, name)
+					result.Task.SignedInAgain = ok && h.State == healthOK && h.CheckedAt.After(*t.DoneAt)
+				}
+			}
+		}
 		if err := s.readTaskRecords(ctx, id, &result); err != nil {
 			s.logf("task %s: attached records: %v", id, err)
 			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)

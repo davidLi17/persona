@@ -940,6 +940,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			PermissionMode    string             `json:"permission_mode"`
 			Tier              string             `json:"tier"`
 			Pool              string             `json:"pool"`
+			Project           string             `json:"project"`
+			WorkRole          string             `json:"work_role"`
 			Host              string             `json:"host"` // agy (the Antigravity companion) or an engine host; "": the hub's choice (start_host.go)
 			Worktree          struct {
 				Branch string `json:"branch"`
@@ -975,7 +977,12 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if a.Host = strings.TrimSpace(a.Host); checkStartHostName(a.Host) != nil {
 			return "", fmt.Errorf("%w; no agent was started", checkStartHostName(a.Host))
 		}
-		a.Pool = strings.TrimSpace(a.Pool)
+		route := PlanTask{Project: strings.TrimSpace(a.Project), WorkRole: a.WorkRole, Pool: strings.TrimSpace(a.Pool), Machine: strings.TrimSpace(a.Machine), Launcher: a.Launcher, Tier: a.Tier, Model: a.Model, Effort: a.Effort, Speed: a.Speed}
+		if err := s.routeTask(ctx, &route, self); err != nil {
+			return "", err
+		}
+		a.Pool, a.Machine, a.Launcher, a.Tier = route.Pool, route.Machine, route.Launcher, route.Tier
+		a.Model, a.Effort, a.Speed = route.Model, route.Effort, route.Speed
 		if a.Pool == "" && strings.TrimSpace(a.Machine) == "" {
 			return "", i18n.Err("assistant-execution.err_start_destination")
 		}
@@ -993,6 +1000,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if a.Pool != "" {
 			tmp := PlanTask{
 				Pool:       a.Pool,
+				Tier:       a.Tier,
+				Project:    route.Project,
 				Machine:    strings.TrimSpace(a.Machine),
 				Cwd:        strings.TrimSpace(a.Cwd), // a project route matches the directory (applyTaskPool)
 				Launcher:   strings.TrimSpace(a.Launcher),
@@ -1004,7 +1013,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			if err := s.applyTaskPool(ctx, &tmp); err != nil {
 				return "", fmt.Errorf("%w; no agent was started", err)
 			}
-			a.Machine = tmp.Machine
+			a.Machine, a.Cwd = tmp.Machine, tmp.Cwd
 			a.Launcher = tmp.Launcher
 			a.Model = tmp.Model
 			a.Effort = tmp.Effort
@@ -1239,6 +1248,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", err
 		}
 		prompt = agentprompt.ApplyAgyMode(fit.agent, a.AgyMode, prompt)
+		if route.WorkRole != "" {
+			prompt = agentprompt.WithContext(fit.agent, prompt, "Work role: "+route.WorkRole)
+		}
 		if !a.SkipProjectMemory {
 			prompt = s.withProjectContextForAgent(sctx, am.ID, a.Cwd, self, fit.agent, prompt)
 		}
@@ -1456,6 +1468,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if said := s.startInsteadNote(ctx, am, res.Instead, res.Session); said != "" {
 			note += " Note: " + said + "." // the engine ran another of the same kind, its default model, a lower effort (#8140)
 		}
+		resolvedModel, _ := params["model"].(string)
+		resolvedEffort, _ := params["effort"].(string)
+		note += " " + dispatchModelNote(am.ID, res.Session, resolvedModel, resolvedEffort)
 		finish := func(receipt string) string {
 			return s.waitAgentReply(ctx, receipt, inputID, wait, fixedWaitTarget(am.ID, res.Session.SessionID))
 		}

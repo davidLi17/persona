@@ -1,4 +1,5 @@
 {
+  "signed_in_again": "The launcher is signed in again. Retry the start.",
   "title": "Tasks",
   "filter_label": "Task filter",
   "filter_active": "Active",

@@ -346,6 +346,10 @@ func (s *Service) toolMachinesList(ctx context.Context) (string, error) {
 	for _, snap := range snaps {
 		rows = append(rows, snap.facts)
 	}
-	out, err := json.Marshal(map[string]any{"machines": rows, "complete": complete, "excluded_count": excluded})
+	result := map[string]any{"machines": rows, "complete": complete, "excluded_count": excluded}
+	if best, ok := s.recommendMachine(ctx, "", nil); ok {
+		result["recommendation"] = s.placementRecommendation(best.ID)
+	}
+	out, err := json.Marshal(result)
 	return string(out), err
 }

@@ -80,13 +80,17 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		if lead, err = s.planSupervisor(ctx, sessionID, in.Supervisor); err != nil {
 			return "", err
 		}
-		todosV2 := s.settings(ctx).todosV2On()
+		cfg := s.settings(ctx)
+		todosV2 := cfg.todosV2On()
 		for i, t := range in.Tasks {
 			contract, err := t.validatedContract()
 			if err != nil {
 				return "", fmt.Errorf("task %d: %w", i+1, err)
 			}
 			contracts = append(contracts, contract)
+			if len(cfg.TaskRoutes) > 0 && t.WorkRole == "" && contract.withDefaultWorkMode(t.Readonly).WorkMode == assistantwire.WorkModeResearch {
+				t.WorkRole = "research"
+			}
 			t.PlanTask.ReuseTodo = strings.TrimSpace(t.TodoID)
 			t.PlanTask.Parent = "" // the hub's, set only for a task leader's workers
 			t.PlanTask.Supervisor = lead
@@ -193,6 +197,14 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 				}
 			}
 			t.AgyMode = &v
+		}
+		if scope == nil {
+			if t.Project, err = s.todoProject(ctx, t.Project); err != nil {
+				return "", fmt.Errorf("task %d: %w", i+1, err)
+			}
+		}
+		if err := s.routeTask(ctx, t, sessionID); err != nil {
+			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
 		if t.Pool = strings.TrimSpace(t.Pool); t.Pool != "" {
 			if err := s.applyTaskPool(ctx, t); err != nil {
@@ -305,9 +317,6 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 				return "", fmt.Errorf("task %d: %w", i+1, err)
 			}
 			t.Attachments, t.Mentioned, t.AttachFrom = atts, s.mentionedAttachments(ctx, machine, sessionID, t.Prompt+"\n\n"+t.Context, atts), ""
-			if t.Project, err = s.todoProject(ctx, t.Project); err != nil {
-				return "", fmt.Errorf("task %d: %w", i+1, err)
-			}
 		}
 		if len(t.Attachments)+len(t.Mentioned) > 0 {
 			t.AttachFrom = machine
@@ -365,7 +374,10 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			return "", fmt.Errorf("task %d: %w", i+1, i18n.Err("rpc-errors.agent_assistant_workspace"))
 		}
 		if err := s.checkPlanDirectory(ctx, *t); err != nil {
-			return "", fmt.Errorf("task %d: %w", i+1, err)
+			if t.Pool == "" || !s.taskCanCloneOnMachine(ctx, *t, t.Machine) {
+				return "", fmt.Errorf("task %d: %w", i+1, err)
+			}
+			t.Workspace = &TaskWorkspace{Mode: workspaceNew}
 		}
 		// What it runs on the computer it lands on (#2640): a default that computer lacks is swapped now, so the card
 		// names the launcher that will run and its why says so; a launcher this plan names that it lacks is refused.
@@ -870,7 +882,7 @@ func samePendingWork(pending, release PlanTask) bool {
 		pending.Title == release.Title && a.Goal == b.Goal && slices.Equal(a.DoneWhen, b.DoneWhen) &&
 		a.WorkModeNow == b.WorkModeNow && a.CompletionModeNow == b.CompletionModeNow &&
 		pending.Machine == release.Machine && pending.Cwd == release.Cwd && pending.Readonly == release.Readonly &&
-		pending.Permission == release.Permission && pending.Project == release.Project && pending.DirectionID == release.DirectionID &&
+		pending.Permission == release.Permission && pending.WorkRole == release.WorkRole && pending.Project == release.Project && pending.DirectionID == release.DirectionID &&
 		pending.Supervisor == release.Supervisor && pending.Role == release.Role && pending.PartOf == release.PartOf &&
 		pending.Launcher == release.Launcher && pending.Model == release.Model && pending.Tier == release.Tier &&
 		pending.Effort == release.Effort && pending.Speed == release.Speed && reflect.DeepEqual(pending.Ultracode, release.Ultracode) &&

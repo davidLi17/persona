@@ -756,7 +756,11 @@ func (s *Service) fallbackTaskLauncher(ctx context.Context, pt PlanTask, machine
 		}
 		return s.startLauncher(ctx, pick.Tier.Launcher), nil
 	}
-	return s.startLauncher(ctx, ""), nil
+	name := s.startLauncher(ctx, "")
+	if pt.Pool == "" {
+		name = cmp.Or(s.signedInAlternative(ctx, machine, name), name)
+	}
+	return name, nil
 }
 
 func (s *Service) runPlacementFallback(ctx context.Context, p *TaskPlan, idx int, pt PlanTask, version int, now time.Time) {
@@ -836,9 +840,9 @@ func (s *Service) runPlacementFallback(ctx context.Context, p *TaskPlan, idx int
 	var failReason string
 	var assignErr error
 	if ok {
-		reason := "kernel fallback: lowest load"
+		reason := s.placementRecommendation(alt.ID)
 		if hubFallback {
-			reason = "kernel fallback: hub computer (no eligible non-hub computer online)"
+			reason += " (hub computer, no eligible non-hub computer online)"
 		}
 		if _, err := s.assignPendingPlacementWith(pctx, p.ID, p.Conversation, idx, pt, alt.ID, version, placementReasonFallback, reason, pl, hubFallback); err == nil {
 			return

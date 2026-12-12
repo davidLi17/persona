@@ -418,6 +418,13 @@ func (s *Service) recordModelRouting(ctx context.Context, row db.ModelRoutingRow
 func taskPlanRoutingNotes(tasks []PlanTask) string {
 	var b strings.Builder
 	for _, task := range tasks {
+		model := task.Model
+		if task.Dispatch != nil && model == "" {
+			model = task.Dispatch.Model
+		}
+		if model != "" && task.Error == "" {
+			b.WriteString("\n" + task.Title + " · " + strings.TrimSpace(task.Machine+" 派发模型 "+model+" "+task.Effort))
+		}
 		if task.Dispatch == nil {
 			continue
 		}

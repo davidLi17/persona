@@ -73,6 +73,11 @@ func TestStartDefaultsYieldToTheCaller(t *testing.T) {
 			s, f := defaultsHub(t)
 			stubStartDefaults(s, func(StartFacts) (StartDefaults, bool) { return fullDefaults("deep"), true })
 			task := defaultsTask()
+			todo, err := s.createTodo(t.Context(), task.Title, "", "conv1", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			task.TodoID = todo.ID
 			c.edit(&task)
 			if _, _, err := s.startTaskAgent(context.Background(), &task, false); err != nil {
 				t.Fatal(err)

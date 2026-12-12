@@ -878,6 +878,10 @@ func (s *Service) allOwnSettings() []ownSetting {
 			Value: `{"profile": id from model_profiles_list, "purposes": {purpose id: {provider, model, effort, permission_mode} | null}, "launchers": {launcher name: {model field: string | null}}}; a purpose object replaces that whole binding, null or {} inherits on the next switch; omitted launcher fields stay unchanged, null or "" clears to the launcher default on the next switch (model cannot be cleared)`},
 			get: s.getModelProfileBindings,
 			set: s.setModelProfileBindings},
+		{Setting: Setting{Key: taskRoutesKey, Title: "项目和工作角色的派活默认值", Actions: getSet,
+			About: "task_plan and agent_start defaults. Read first, then replace the array preserving unrelated rules. Explicit fields win. More specific rules win, then project, direction, work_role, global.",
+			Value: `[{project?: project slug, direction?: id, work_role?: research|code|review, machine?: id, pool?: id, tier?: preset, launcher?: name, model?: id, effort?: level, speed?: standard|fast|ultrafast}]. Omit unused keys. [] clears.`},
+			get: s.getTaskRoutes, set: s.setTaskRoutes},
 		{Setting: Setting{Key: "model_profiles.tiers", Title: "Agent presets (the model profiles' tiers)", Actions: getSet,
 			About: "the Agent presets: each model profile's named tiers, what agent_start / task_plan's tier and the New Agent " +
 				"form's presets run on (launcher, model, effort) and when to use each; get lists every profile's, set adds, " +

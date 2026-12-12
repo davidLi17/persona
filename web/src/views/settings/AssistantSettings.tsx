@@ -30,6 +30,7 @@ import { Icon } from "../../ui/icons";
 import { Disclosure, Group, Pill, Row, settingsFieldClass, settingsInputClass, Switch, SettingMetaBadge } from "../settings/SettingsParts";
 import { MeetingGlossaryRow, MeetingServiceRow } from "./MeetingTranscriptionRows";
 import { SettingsChapter } from "./SettingsToc";
+import { TaskRoutes, type TaskRoute } from "./TaskRoutes";
 import { SkillsGroup } from "./Skills";
 import { lazyPage } from "../../lib/lazy-page";
 import { textareaClass } from "../assistant/parts";
@@ -79,6 +80,7 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile {
   /** "Start what I asked for in the chat right away" (#2559): on by default; tasks the user asked for start without the plan card's "Start". */
   start_requested_tasks?: boolean;
   workspace_naming_version?: string;
+  task_routes?: TaskRoute[];
   task_workspace_preference?: "prefer-existing" | "prefer-new";
   /** "Fold background rounds" (#4314, docs/assistant/assistant.md "Background rounds"): on by default; unset from a hub before it (on). */
   main_background_folded?: boolean;
@@ -976,6 +978,16 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
         </Row>
         <TaskTrust manager={manager} machineName={(id) => machines.find((machine) => machine.id === id)?.name || id} />
       </Group>
+
+      {info && info.manager === manager && (
+        <TaskRoutes key={manager} value={info.task_routes ?? []} machines={machines} save={async (routes) => {
+          const saved = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { task_routes: routes } });
+          if (saved.manager !== manager || (saved.task_routes?.length ?? 0) !== routes.length) {
+            throw new Error(t("settings-assistantsettings.route_failed"));
+          }
+          setInfo(i => i && i.manager === manager ? { ...i, task_routes: saved.task_routes } : i);
+        }} />
+      )}
 
       {info?.tasks_kernel === true && moduleOn("task-workspace") ? (
         <Group anchor="task-workspace-settings" title={t("settings-assistantsettings.task_workspace_moved_title")}>

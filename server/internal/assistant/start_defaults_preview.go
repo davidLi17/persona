@@ -34,6 +34,8 @@ func (s *Service) startDefaultsPreviewRoutes() {
 				DoneWhen   int    `json:"done_when,omitempty"`
 				Origin     string `json:"origin,omitempty"`
 				Guest      bool   `json:"guest,omitempty"`
+				Direction  string `json:"direction,omitempty"`
+				Project    string `json:"project,omitempty"`
 				Workload   string `json:"workload,omitempty"`
 				Permission string `json:"permission,omitempty"`
 				WorkMode   string `json:"work_mode,omitempty"`
@@ -140,6 +142,7 @@ func (s *Service) startDefaultsPreviewRoutes() {
 			policy = s.activeStartDefaults(ctx)
 		}
 		facts := StartFacts{
+			Direction: in.Task.Direction, Project: in.Task.Project,
 			// roleOf: an ordinary task is a worker; only a task leader is a leader. An omitted role is a worker, exactly
 			// as a real start reads it, so an empty role cannot silently dodge a worker-scoped rule.
 			Machine: m.ID, Role: in.Task.Role, Readonly: in.Task.Readonly,

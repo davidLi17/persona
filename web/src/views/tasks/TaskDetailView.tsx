@@ -1840,7 +1840,7 @@ export function TaskDetailView({
                   <Icon name="alertCircle" size={15} className="shrink-0 text-red" />
                   <span>{t("tasks-core.start_failed_title")}</span>
                 </div>
-                <p className="text-meta text-ink [overflow-wrap:anywhere]">{task.start_error}</p>
+                <p className="text-meta text-ink [overflow-wrap:anywhere]">{task.signed_in_again ? t("tasks-core.signed_in_again") : task.start_error}</p>
                 {canWrite && (
                   <div className="pt-1">
                     <Button tone="secondary" size="sm" icon="retry" busy={busyAction === "retry"} onClick={handleRetryStart}>
