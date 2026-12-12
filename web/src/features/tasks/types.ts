@@ -354,6 +354,7 @@ export interface TaskDetailRow extends TaskSummary {
   reopened_at?: string | null;
   seen_at?: string | null;
   start_error?: string;
+  signed_in_again?: boolean;
   quiet: boolean;
   agents: TodoAgent[];
   images?: TodoImage[];

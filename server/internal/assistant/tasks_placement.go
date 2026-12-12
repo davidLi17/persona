@@ -638,6 +638,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	// A plan may have waited in the queue across an owner correction.
 	currentDecision := s.ownerDecisionHandoff(ctx, m.ID, t, facts)
 	prompt := agentprompt.ApplyAgyMode(fit.agent, effectiveAgyMode, t.Prompt)
+	if t.WorkRole != "" && validWorkRole(t.WorkRole) {
+		prompt = agentprompt.WithContext(fit.agent, prompt, "Work role: "+t.WorkRole)
+	}
 	if t.HandoffID != "" {
 		handoff, err := s.getTodoContextHandoff(ctx, t.HandoffID)
 		if err != nil {
@@ -1137,6 +1140,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			t.callerPick.ultracode = copyBool(t.Ultracode) // nor a policy's later rule: off is the task's own now
 		}
 		t.noteWhy(i18n.T(s.lang(ctx), "assistant-tasks.ultracode_skipped", i18n.Args{"reason": skipped}))
+	}
+	if res.Session.Model != "" || t.Model != "" || t.WorkRole != "" {
+		t.noteWhy(dispatchModelNote(m.ID, res.Session, t.Model, t.Effort))
 	}
 	t.startedAgent = cmp.Or(res.Session.Agent, fit.snapshot)
 	noteDeferredStart(res.Session)

@@ -321,6 +321,7 @@ type admissionMachineFacts struct {
 	cores     int
 	load1     *float64 // nil: the node did not report a load average (e.g. Windows), so the load condition is skipped
 	available int64
+	diskFree  *int64
 	memTotal  int64
 	// swapUsed and swapTotal are the swap reading; swapTotal 0 means none to judge (no swap configured, a platform
 	// that cannot read it, or a reading out of range), so the swap condition is skipped
@@ -365,6 +366,10 @@ func (s *Service) machineFacts(machineID string) (facts admissionMachineFacts, m
 		memTotal:    sample.MemTotal,
 		claudeProcs: sample.ClaudeProcs,
 		problems:    sample.Problems,
+	}
+	if sample.DiskTotal > 0 && sample.DiskUsed >= 0 && sample.DiskUsed <= sample.DiskTotal {
+		free := sample.DiskTotal - sample.DiskUsed
+		facts.diskFree = &free
 	}
 	// Unlike memory, swap is optional: a computer without swap, or a reading that makes no sense, skips the swap line
 	// rather than failing admission.
@@ -513,9 +518,9 @@ func (s *Service) hasExplicitRecommendMinMemory(ctx context.Context, machineID s
 }
 
 // recommendMachine names the reachable computer best able to take work now: fresh metrics, every machine line
-// passing (including at least 4 GiB available memory unless the hub or per-machine floor applies), lowest working-to-slot ratio
-// ((working_agents + claims) / (available_memory / 2.5 GiB)), breaking ties toward more available memory and then
-// lower load1-per-core. except and the optional suitable filter narrow the field.
+// passing, preferring computers with disk headroom. Each slot budgets 2.5 GiB of memory and 10 GiB of
+// disk when reported. Within each disk tier prefer the lowest occupied slot ratio, then free memory,
+// free disk and load per core. except and the optional suitable filter narrow the field.
 func (s *Service) recommendMachine(ctx context.Context, except string, suitable func(Device) bool) (Device, bool) {
 	candidates := s.rankedAdmissionMachines(ctx, except, suitable)
 	if len(candidates) == 0 {
@@ -531,6 +536,8 @@ func (s *Service) rankedAdmissionMachines(ctx context.Context, except string, su
 	cfg := s.admissionSettings(ctx)
 	type candidate struct {
 		d           Device
+		diskTier    int
+		diskFree    int64
 		ratioBucket int64
 		free        int64
 		loadRate    float64
@@ -580,6 +587,18 @@ func (s *Service) rankedAdmissionMachines(ctx context.Context, except string, su
 		if targetSlots <= 0 {
 			continue
 		}
+		diskTier, diskFree := 0, int64(-1)
+		if facts.diskFree != nil {
+			const slotDiskBytes = 10 << 30
+			diskFree = *facts.diskFree
+			switch {
+			case diskFree < slotDiskBytes:
+				diskTier = 2
+			case diskFree < 2*slotDiskBytes:
+				diskTier = 1
+			}
+			targetSlots = min(targetSlots, max(0.1, float64(diskFree)/slotDiskBytes))
+		}
 		slotRatio := float64(active) / targetSlots
 		ratioBucket := int64(math.Round(slotRatio * placementRatioBucketScale))
 		// A machine without a load average cannot show measured pressure: rank it at a zero rate so it stays eligible
@@ -590,16 +609,23 @@ func (s *Service) rankedAdmissionMachines(ctx context.Context, except string, su
 		}
 		if p != nil {
 			c := p.candidate(d.ID)
+			c.DiskFreeBytes = facts.diskFree
 			c.LoadPerCore, c.FreeBytes, c.SlotRatio = &loadRate, &facts.available, &slotRatio
 		}
-		candidates = append(candidates, candidate{d: d, ratioBucket: ratioBucket, free: facts.available, loadRate: loadRate})
+		candidates = append(candidates, candidate{d: d, diskTier: diskTier, diskFree: diskFree, ratioBucket: ratioBucket, free: facts.available, loadRate: loadRate})
 	}
 	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].diskTier != candidates[j].diskTier {
+			return candidates[i].diskTier < candidates[j].diskTier
+		}
 		if candidates[i].ratioBucket != candidates[j].ratioBucket {
 			return candidates[i].ratioBucket < candidates[j].ratioBucket
 		}
 		if candidates[i].free != candidates[j].free {
 			return candidates[i].free > candidates[j].free
+		}
+		if candidates[i].diskFree != candidates[j].diskFree {
+			return candidates[i].diskFree > candidates[j].diskFree
 		}
 		if candidates[i].loadRate != candidates[j].loadRate {
 			return candidates[i].loadRate < candidates[j].loadRate

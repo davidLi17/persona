@@ -95,6 +95,7 @@ type PlanTask struct {
 	Speed              string `json:"speed,omitempty"`
 	Tier               string `json:"tier,omitempty"`
 	// Pool names an execution pool (internal/modules/execution-pools) that resolves the target machine and execution spec.
+	WorkRole   string `json:"work_role,omitempty"`
 	Pool       string `json:"pool,omitempty"`
 	Permission string `json:"permission,omitempty"`
 	// Dispatch is the hub's record of the candidate the tier gave the task's latest start (tier_pick.go, #14700):

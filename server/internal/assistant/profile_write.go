@@ -155,6 +155,15 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if in.TaskRoutes != nil {
+		if !s.explicitSettingsTarget(w, r) {
+			return
+		}
+		if err := validateTaskRoutes(in.TaskRoutes); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+	}
 	if in.StartDefaults != nil && len(in.StartDefaults.Rules) > 0 {
 		if err := in.StartDefaults.validate(true, time.Now().UTC()); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
@@ -740,6 +749,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			} else {
 				v.DispatchPolicy = in.DispatchPolicy
 			}
+		}
+		if in.TaskRoutes != nil {
+			v.TaskRoutes = in.TaskRoutes
 		}
 		if in.StartDefaults != nil { // the same for the start defaults (start_defaults.go)
 			if len(in.StartDefaults.Rules) == 0 {

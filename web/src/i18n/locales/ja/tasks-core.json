@@ -1,4 +1,5 @@
 {
+  "signed_in_again": "再ログインを確認しました。起動を再試行できます。",
   "title": "タスク",
   "filter_label": "タスク絞り込み",
   "filter_active": "進行中",

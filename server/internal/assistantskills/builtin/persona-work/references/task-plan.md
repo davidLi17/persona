@@ -13,6 +13,7 @@
 - `pool` is a pool id or alias; it picks the computer. `machine_policy` is `fixed` (default) or `flexible` (health-based moves for portable work).
 - `cwd` is an absolute or `~/` directory; omit it for scratch, backend or container workspaces.
 - `launcher` is a listed launcher; omit it for the Coding default. `host` is `agy` (companion) or an enabled engine.
+- Set `work_role` to `research`, `code` or `review` for investigation, implementation or code review. Keep `role` unchanged. Give the project slug when known. Leave machine, tier, model, effort and speed out unless requested. Project and role defaults come from `persona_settings` key `assistant.task_routes`.
 - `tier` is a preset shortcut; an explicit `launcher`, `model`, `effort` or `speed` overrides it. `model` is a model id or alias (empty: launcher default). `model_aliases` sets Claude Code IDs: `sonnet_model`, `haiku_model`, `opus_model`, `fable_model`, `subagent_model`. `effort`: omit for the tier or purpose default. `speed` applies to a new start: `standard`/omitted is the default; Codex takes `fast`/`ultrafast`, Claude Code `fast`.
 - `permission` (`default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`); empty is the writable default; TRAE and omp take none.
 

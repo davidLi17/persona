@@ -301,6 +301,8 @@ type Settings struct {
 	// relay to the main or a leader conversation (dispatch_policy.go). nil or expired: every conversation behaves as
 	// without it.
 	DispatchPolicy *DispatchPolicy `json:"dispatch_policy,omitempty"`
+	// TaskRoutes selects launch defaults for new work without changing the active profile.
+	TaskRoutes []TaskRoute `json:"task_routes,omitempty"`
 	// StartDefaults is the optional policy of what task Agents start with beyond what their caller named, by the kind
 	// of work (start_defaults.go). nil or expired: every task starts as without it.
 	StartDefaults *StartDefaultsPolicy `json:"start_defaults,omitempty"`
@@ -1507,6 +1509,7 @@ func (s *Service) profileRoutes() {
 			out.Conversations = slices.DeleteFunc(out.Conversations, func(c proto.Session) bool { return !hasTag(c, tag) })
 		}
 		if isExt {
+			out.TaskRoutes = nil
 			out.StartDefaults = nil // read with its own scope (GET /api/v1/assistant/start-defaults), not assistant.ask
 			out.Conversations = s.extensionViewConversations(r.Context(), out.Conversations)
 		}

@@ -1,4 +1,5 @@
 {
+  "signed_in_again": "执行器已重新登录，可以重试启动。",
   "title": "任务",
   "filter_label": "任务筛选",
   "filter_active": "活跃",

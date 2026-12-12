@@ -72,8 +72,9 @@ type PresetChoice struct {
 
 // StartFacts is what a rule is matched against: only the kind of work, never the task's words.
 type StartFacts struct {
-	Machine, Role string
-	Readonly      bool
+	Machine, Role      string
+	Direction, Project string
+	Readonly           bool
 	// Supervisor: the class of the conversation that follows the task up, as the dispatch policy names classes (main,
 	// leader, background_supervisor, scheduled, other); "" when no conversation does.
 	Supervisor string
@@ -183,6 +184,8 @@ func (r StartDefaultsRule) MarshalJSON() ([]byte, error) {
 
 // StartDefaultsMatch selects tasks; every set field has to fit and an empty one matches anything.
 type StartDefaultsMatch struct {
+	Directions []string `json:"directions,omitempty"`
+	Projects   []string `json:"projects,omitempty"`
 	Supervisor []string `json:"supervisor,omitempty"`
 	Role       string   `json:"role,omitempty"`
 	Readonly   *bool    `json:"readonly,omitempty"`
@@ -199,6 +202,8 @@ func (m *StartDefaultsMatch) UnmarshalJSON(data []byte) error {
 	}
 	*m = StartDefaultsMatch(raw)
 	m.Supervisor = distinctStrings(m.Supervisor)
+	m.Projects = distinctStrings(m.Projects)
+	m.Directions = distinctStrings(m.Directions)
 	return nil
 }
 
@@ -336,6 +341,16 @@ func (p *StartDefaultsPolicy) validate(allowNoExpiry bool, now time.Time) error 
 				return fmt.Errorf("%s.applies_when.supervisor has %q; allowed: %v", at, c, dispatchClasses)
 			}
 		}
+		for _, ids := range [][]string{r.When.Directions, r.When.Projects} {
+			if len(ids) > 16 {
+				return fmt.Errorf("%s: at most 16 directions or projects", at)
+			}
+			for _, id := range ids {
+				if len(id) > 128 || strings.TrimSpace(id) == "" || strings.ContainsAny(id, "\r\n\x00") {
+					return fmt.Errorf("%s: invalid direction or project", at)
+				}
+			}
+		}
 		if r.When.Role != "" && !slices.Contains(startDefaultsRoles, r.When.Role) {
 			return fmt.Errorf("%s.applies_when.role must be one of %v", at, startDefaultsRoles)
 		}
@@ -433,6 +448,9 @@ func matchStartDefaults(p *StartDefaultsPolicy, facts StartFacts) (StartDefaults
 
 // startDefaultsMatch says whether a rule's when fits a task's facts; every set field has to fit.
 func startDefaultsMatch(m StartDefaultsMatch, f StartFacts) bool {
+	if len(m.Projects) > 0 && !slices.Contains(m.Projects, f.Project) || len(m.Directions) > 0 && !slices.Contains(m.Directions, f.Direction) {
+		return false
+	}
 	if len(m.Supervisor) > 0 && !slices.Contains(m.Supervisor, f.Supervisor) {
 		return false
 	}
@@ -689,7 +707,9 @@ func (s *Service) taskStartFacts(ctx context.Context, t *PlanTask) StartFacts {
 			workMode = string(brief.WorkModeNow)
 		}
 	}
+	direction, project := s.taskDirectionAndProject(ctx, t)
 	return StartFacts{
+		Direction: direction, Project: project,
 		Machine:    t.Machine,
 		Role:       roleOf(t),
 		Readonly:   t.Readonly,

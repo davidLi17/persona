@@ -209,7 +209,7 @@ func (s *Service) handleChannelCommand(ctx context.Context, binding *threadBindi
 		}
 		return false, rest, nil // "/new help me…": the rest starts it
 	case "/stop", "/停":
-		rt, err := s.channelRoute(ctx, *binding, plugin())
+		rt, err := s.channelRoute(ctx, *binding, plugin(), channel.Message{})
 		if !s.threadBindingCurrent(*binding) {
 			return true, "", errChannelAdmissionChanged
 		}
@@ -255,7 +255,7 @@ func (s *Service) handleChannelCommand(ctx context.Context, binding *threadBindi
 func (s *Service) channelStatusText(ctx context.Context, binding threadBindingRef, v channel.View) string {
 	l := s.botLang(ctx)
 	where := i18n.T(l, "assistant-channels_plugin.main_chat")
-	if rt, err := s.channelRoute(ctx, binding, v); err == nil {
+	if rt, err := s.channelRoute(ctx, binding, v, channel.Message{}); err == nil {
 		switch {
 		case rt.isNew && !rt.main:
 			where = i18n.T(l, "assistant-channels_plugin.next_new_chat")
@@ -277,10 +277,10 @@ func (s *Service) channelStatusText(ctx context.Context, binding threadBindingRe
 // channelTarget is where channel id's messages go now.
 func (s *Service) channelTarget(ctx context.Context, id string) (resolvedTarget, error) {
 	v, _ := s.pluginChannel(ctx, id)
-	return s.channelTargetFor(ctx, id, v)
+	return s.channelTargetFor(ctx, id, v, channel.Message{})
 }
 
-func (s *Service) channelTargetFor(ctx context.Context, id string, v channel.View) (resolvedTarget, error) {
+func (s *Service) channelTargetFor(ctx context.Context, id string, v channel.View, m channel.Message) (resolvedTarget, error) {
 	c := &s.chans
 	c.mu.Lock()
 	s.loadChannelsLocked(ctx)
@@ -294,7 +294,7 @@ func (s *Service) channelTargetFor(ctx context.Context, id string, v channel.Vie
 	c.mu.Unlock()
 	switch t.Kind {
 	case channel.TargetNew:
-		return s.resolveBotTarget(ctx, botTarget{Kind: targetPersona})
+		return s.newChannelTarget(ctx, id, m)
 	case channel.TargetConversation:
 		d, ok := s.device(ctx, t.MachineID)
 		if !ok {
@@ -313,9 +313,9 @@ func (s *Service) channelTargetFor(ctx context.Context, id string, v channel.Vie
 
 // channelRoute is where the accepted message goes: its thread's conversation when the channel keeps one per thread
 // (a new one for the thread's first message, or when the thread's is gone), else the channel's target.
-func (s *Service) channelRoute(ctx context.Context, binding threadBindingRef, v channel.View) (resolvedTarget, error) {
+func (s *Service) channelRoute(ctx context.Context, binding threadBindingRef, v channel.View, m channel.Message) (resolvedTarget, error) {
 	if !binding.isThread() {
-		return s.channelTargetFor(ctx, binding.channel, v)
+		return s.channelTargetFor(ctx, binding.channel, v, m)
 	}
 	if t := s.lookupThreadBinding(binding); t != nil {
 		if d, ok := s.device(ctx, t.MachineID); ok {
@@ -336,7 +336,7 @@ func (s *Service) channelRoute(ctx context.Context, binding threadBindingRef, v 
 			}
 		}
 	}
-	return s.resolveBotTarget(ctx, botTarget{Kind: targetPersona})
+	return s.newChannelTarget(ctx, binding.channel, m)
 }
 
 // forwardChannelMessage pins the destination and rendered input before any node
@@ -373,7 +373,7 @@ func (s *Service) prepareChannelTurn(ctx context.Context, binding threadBindingR
 		return nil, errors.New(i18n.T(s.botLang(ctx), "assistant-channels_plugin.mention_owner_required"))
 	}
 	caps := v.Capabilities.Normalized()
-	rt, err := s.channelRoute(ctx, binding, v)
+	rt, err := s.channelRoute(ctx, binding, v, m)
 	if err != nil {
 		return nil, err
 	}
