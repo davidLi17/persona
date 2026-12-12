@@ -24,6 +24,8 @@ let host: HTMLDivElement;
 let root: Root;
 let response: Response;
 const requests: string[] = [];
+const updates: { path: string; manager: string; body: unknown }[] = [];
+let updateStatus: number;
 const decision = {
   id: "d1", scope: "项目 Example", quote: "以后开发者自测就够了", change: "自测后不另派验收", previous: "合并后另派验收",
   source: { kind: "conversation", conversation_id: "chat1", item_id: "i12#0", machine_id: "node", label: "侧边问答" },
@@ -46,10 +48,16 @@ beforeEach(async () => {
   document.body.append(host);
   root = createRoot(host);
   requests.length = 0;
+  updates.length = 0;
+  updateStatus = 200;
   response = Response.json({ items: [] });
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split("?")[0];
     const manager = new Headers(init?.headers).get("X-Persona-Manager")!;
+    if (init?.method === "PATCH" && path.includes("/assistant/memory/improvements/")) {
+      updates.push({ path, manager, body: JSON.parse(String(init.body)) });
+      return Response.json(updateStatus === 200 ? { id: "v2" } : { error: "changed" }, { status: updateStatus });
+    }
     if (path.endsWith("/assistant/memory/improvements")) { requests.push(manager); return response; }
     if (path.endsWith("/assistant")) return Response.json({ manager, memory_dreaming: false });
     if (path.endsWith("/memory")) return Response.json({ files: [{ name: "note.md", content: "未确认的推断" }] });
@@ -57,6 +65,69 @@ beforeEach(async () => {
   }));
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+
+const editable = {
+  ...decision, id: "v1", usage: "decision", choice: decision.change, reason: "旧理由",
+  condition: "示例项目", alternative: "有要求时另派验收", review_when: "下次发布",
+};
+const field = (name: string) => [...panel().querySelectorAll("label")].find(l => l.textContent?.startsWith(name))!.querySelector("textarea")!;
+const typeText = (el: HTMLTextAreaElement, text: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, text);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
+it("cancels locally, then saves only the selected reason and reloads the current record with its source", async () => {
+  const other = { ...editable, id: "other", choice: "另一项", change: "另一项" };
+  response = Response.json({ items: [other, editable] });
+  await render(true, "work");
+  const edit = () => click(panel().querySelectorAll("article")[1].querySelector("button")!);
+  await edit();
+  await typeText(field("选择理由"), "取消的内容");
+  await click(button("取消"));
+  expect(updates).toHaveLength(0);
+  await edit();
+  expect(field("选择理由").value).toBe("旧理由");
+  await typeText(field("选择理由"), "减少等待");
+  response = Response.json({ items: [{ ...editable, id: "v2", reason: "减少等待", correction: "本人在改进页面保存",
+    score_pending: true, score: 88, score_reason: "过时的评分" }, other] });
+  await click(button("保存"));
+  expect(updates).toEqual([{ path: expect.stringMatching(/\/assistant\/memory\/improvements\/v1$/), manager: "work", body: { reason: "减少等待" } }]);
+  expect(requests).toEqual(["work", "work"]);
+  const cards = panel().querySelectorAll("article");
+  expect(cards).toHaveLength(2);
+  for (const value of [editable.choice, "减少等待", editable.alternative, editable.condition, "本人在改进页面保存", "待重新评估"]) {
+    expect(cards[0].textContent).toContain(value);
+  }
+  expect(cards[0].textContent).not.toContain("过时的评分");
+  expect(cards[1].textContent).toContain(other.choice);
+  expect(cards[0].querySelector("details")!.open).toBe(false);
+  await click(cards[0].querySelector("summary")!);
+  expect(cards[0].querySelector("details")!.open).toBe(true);
+  expect(cards[0].querySelector("blockquote")!.textContent).toBe(editable.quote);
+  expect(routeAt(cards[0].querySelector("a")!.href)).toMatchObject({ sid: "chat1", at: "i12#0", manager: "work" });
+});
+
+it("retains a stale draft without retrying and reloads only on request", async () => {
+  response = Response.json({ items: [editable] });
+  await render();
+  await click(button("编辑"));
+  await typeText(field("选择理由"), "草稿");
+  await typeText(field("适用条件"), "");
+  updateStatus = 409;
+  await click(button("保存"));
+  expect(updates.map(u => u.body)).toEqual([{ reason: "草稿", condition: "" }]);
+  expect(field("选择理由").value).toBe("草稿");
+  expect(panel().querySelector('[role="alert"]')?.textContent).toContain("未覆盖");
+  expect(button("保存")).toBeUndefined();
+  expect(requests).toHaveLength(1);
+  response = Response.json({ items: [{ ...editable, id: "v3", reason: "另一端的更正",
+    correction: "补充说明", correction_conversation: "aside", correction_message_id: "client-id" }] });
+  await click(button("读取最新记录"));
+  expect(panel().textContent).toContain("另一端的更正");
+  expect(routeAt(panel().querySelector("a")!.href)).toMatchObject({ sid: "aside" });
+  expect(routeAt(panel().querySelector("a")!.href)).not.toHaveProperty("at");
+  expect(updates).toHaveLength(1);
+});
 
 it("loads only on opening, independent of dreaming and inferred memory cards", async () => {
   await render(false);
