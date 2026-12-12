@@ -7,7 +7,6 @@ import (
 	"errors"
 	"github.com/nwverse/persona/server/internal/codexws"
 	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/identity"
 	"os"
 	"path/filepath"
 	"runtime"
