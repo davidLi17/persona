@@ -119,7 +119,7 @@ func TestTaskExecutionDefaultRunsOnAnOlderNode(t *testing.T) {
 				s.runDue(t.Context(), task.At)
 				s.sched.inflight.Wait()
 				got := waitRuns(t, s, i)[i-1]
-				if got.Status != runOK || got.SessionID == "" || i > 1 && (got.SessionID != session || got.Conversation != "resumed") {
+				if got.Status != runRunning || got.SessionID == "" || i > 1 && (got.SessionID != session || got.Conversation != "resumed") {
 					t.Fatalf("default scheduled run %d: %+v", i, got)
 				}
 				sent := f.lastSend(t)

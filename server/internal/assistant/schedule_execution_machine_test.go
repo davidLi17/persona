@@ -29,7 +29,7 @@ func TestRecurringTaskKeepsItsConversationDuringLauncherDiscoveryFailure(t *test
 		s.runDue(t.Context(), task.At)
 		s.sched.inflight.Wait()
 		got := waitRuns(t, s, number)[number-1]
-		if got.Manual || got.Status != runOK || got.Execution == nil || got.SessionID == "" {
+		if got.Manual || got.Status != runRunning || got.Execution == nil || got.SessionID == "" {
 			t.Fatalf("scheduled run %d did not dispatch: %+v", number, got)
 		}
 		return got

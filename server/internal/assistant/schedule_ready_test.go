@@ -115,7 +115,7 @@ func TestRoutineWaitsUntilTheMainConversationIsReady(t *testing.T) {
 	}
 	s2.runDue(ctx, day(4))
 	s2.sched.inflight.Wait()
-	if r := lastRunOf(t, s2, "morning"); r.Status != runOK || r.SessionID == "" || r.NotReady {
+	if r := lastRunOf(t, s2, "morning"); r.Status != runRunning || r.SessionID == "" || r.NotReady {
 		t.Fatalf("ready, the run goes: %+v", r)
 	}
 	if len(f2.sends) != 1 {
@@ -151,7 +151,7 @@ func TestRoutineOnAWorkingSetupRunsAsBefore(t *testing.T) {
 	setTasks(s, Task{ID: "morning", Title: "早报", Prompt: "x", Repeat: repeatDaily, Time: "09:00", Enabled: true, LastRun: at.Add(-24 * time.Hour)})
 	s.runDue(ctx, at)
 	s.sched.inflight.Wait()
-	if r := lastRunOf(t, s, "morning"); r.Status != runOK || len(f.sends) != 1 {
+	if r := lastRunOf(t, s, "morning"); r.Status != runRunning || len(f.sends) != 1 {
 		t.Fatalf("run %+v, sent %v", r, f.sends)
 	}
 	if n := notices(t, s, main); len(n) != 0 || storedWaiting(t, st) != nil {
@@ -230,7 +230,7 @@ func TestRoutineWaitsOnlyForWhatItNeeds(t *testing.T) {
 		Task{ID: "own", Title: "巡检", Prompt: "w", Repeat: repeatInterval, EveryMinutes: 30, At: at.Add(-30 * time.Second), Enabled: true})
 	s.runDue(ctx, at)
 	s.sched.inflight.Wait()
-	if r := lastRunOf(t, s, "fu"); r.Status != runOK || r.SessionID != "c1" {
+	if r := lastRunOf(t, s, "fu"); r.Status != runRunning || r.SessionID != "c1" {
 		t.Fatalf("the follow-up on the other computer goes: %+v", r)
 	}
 	if r := lastRunOf(t, s, "own"); r.Status != runSkipped || r.Error != "还没接好电脑或模型，这次跳过" {
@@ -296,7 +296,7 @@ func TestRoutineGoesOnceANewerHealthCheckAnswers(t *testing.T) {
 	s.recordHealth(ctx, "server", s.launcherNow(ctx), healthResult{ok: true, model: "m", source: "check"})
 	s.runDue(ctx, at.Add(24*time.Hour))
 	s.sched.inflight.Wait()
-	if r := lastRunOf(t, s, "morning"); r.Status != runOK || len(f.sends) != 1 {
+	if r := lastRunOf(t, s, "morning"); r.Status != runRunning || len(f.sends) != 1 {
 		t.Fatalf("the newer health check lets it go: %+v, sent %v", r, f.sends)
 	}
 }

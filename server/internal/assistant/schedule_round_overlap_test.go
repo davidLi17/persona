@@ -54,8 +54,8 @@ func TestRoundRefusedForItsPreviousRoundsTaskIsRecordedSkipped(t *testing.T) {
 	if run.Status != runSkipped || !strings.Contains(run.Error, "Update dependencies") {
 		t.Fatalf("the refused round's run = %+v, want skipped with the previous round's task named", run)
 	}
-	if first := newestRun(t, g.s, "deps", session); first.Status != runOK {
-		t.Fatalf("the previous round's run = %+v, want it left ok", first)
+	if first := newestRun(t, g.s, "deps", session); first.Status != runRunning {
+		t.Fatalf("the previous round's run = %+v, want it left running", first)
 	}
 	if task, _ := taskByID(g.s, "deps"); task.LastStatus != runSkipped {
 		t.Fatalf("the schedule's last status = %q, want skipped", task.LastStatus)
@@ -77,7 +77,7 @@ func TestRoundRefusedForItsOwnTaskKeepsItsRun(t *testing.T) {
 	if _, err := roundTaskPlan(g, machine, session, "/wt/app/deps-1"); err == nil || !strings.Contains(err.Error(), "matches this request") {
 		t.Fatalf("the round's same task planned again: %v", err)
 	}
-	if run := newestRun(t, g.s, "deps", session); run.Status != runOK || run.Error != "" {
+	if run := newestRun(t, g.s, "deps", session); run.Status != runRunning || run.Error != "" {
 		t.Fatalf("the round's run = %+v, want it left as it was", run)
 	}
 }

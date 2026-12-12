@@ -20,7 +20,7 @@ const streakLimit = 3
 // was intentional and does not count either. Any run that went
 // through, a retry or a "Run now" included, ends the streak: the task works.
 func counted(r ScheduleRun) bool {
-	return r.Status == runOK || !r.Manual && !r.Retried && !r.NotReady && !r.ConditionSkipped && !r.OwnerSkipped
+	return r.Status == runOK || (r.Status == runFailed || r.Status == runSkipped) && !r.Manual && !r.Retried && !r.NotReady && !r.ConditionSkipped && !r.OwnerSkipped
 }
 
 // runStreak counts ref's runs in a row that did not go through, newest first, and says whether one of them was

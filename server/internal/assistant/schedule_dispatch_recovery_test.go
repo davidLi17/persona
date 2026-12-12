@@ -141,7 +141,7 @@ func TestRunDueRestartBetweenStartedAndDispatch(t *testing.T) {
 				waitFor(t, "recovered one-off run to be recorded", func() bool {
 					_, runs := scheduleState(second)
 					return slices.ContainsFunc(runs, func(r ScheduleRun) bool {
-						return r.RefID == task.ID && r.Status == runOK && r.Due.Equal(due)
+						return r.RefID == task.ID && r.Status == runRunning && r.Due.Equal(due)
 					})
 				})
 				waitFor(t, "watchScheduledRun to observe the running one-off session", func() bool {
@@ -196,7 +196,7 @@ func TestRunDueRestartBetweenStartedAndDispatch(t *testing.T) {
 				waitFor(t, "timely daily run to be recorded", func() bool {
 					_, runs := scheduleState(second)
 					return slices.ContainsFunc(runs, func(r ScheduleRun) bool {
-						return r.RefID == task.ID && r.Status == runOK && r.Due.Equal(due)
+						return r.RefID == task.ID && r.Status == runRunning && r.Due.Equal(due)
 					})
 				})
 			})
@@ -277,7 +277,7 @@ func TestRunDueRestartBetweenStartedAndDispatch(t *testing.T) {
 				waitFor(t, "recovered interval run to be recorded", func() bool {
 					_, runs := scheduleState(second)
 					return slices.ContainsFunc(runs, func(r ScheduleRun) bool {
-						return r.RefID == task.ID && r.Status == runOK && r.Due.Equal(due)
+						return r.RefID == task.ID && r.Status == runRunning && r.Due.Equal(due)
 					})
 				})
 			})
@@ -312,7 +312,7 @@ func TestRunDueRestartBetweenStartedAndDispatch(t *testing.T) {
 						return r.RefID == task.ID && r.Status == runSkipped && r.Due.Equal(due)
 					})
 					hasCurrent := slices.ContainsFunc(runs, func(r ScheduleRun) bool {
-						return r.RefID == task.ID && r.Status == runOK && !r.Due.Equal(due)
+						return r.RefID == task.ID && r.Status == runRunning && !r.Due.Equal(due)
 					})
 					return hasSkip && hasCurrent
 				})
@@ -354,7 +354,7 @@ func TestRunDueUncommittedPendingDispatchDropsWithoutDoubleSend(t *testing.T) {
 	go second.Run(runCtx)
 	waitFor(t, "replacement manager to run the uncommitted task once", func() bool {
 		_, runs := scheduleState(second)
-		return len(runs) == 1 && runs[0].RefID == task.ID && runs[0].Status == runOK
+		return len(runs) == 1 && runs[0].RefID == task.ID && runs[0].Status == runRunning
 	})
 	if got := n.sent(); got != 1 {
 		t.Fatalf("uncommitted dispatch produced %d sends, want 1", got)

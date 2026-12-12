@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // A run in progress, and one a hub restart cut short, never shows its own start time with an earlier run's outcome
@@ -302,4 +303,89 @@ func TestAnOutcomeKeepsItsOwnRunsTime(t *testing.T) {
 	shown("the retry succeeded", at(15, 10, 5), runOK)
 	start(at(16, 8, 45))
 	shown("the next day's run starting", at(15, 10, 5), runOK)
+}
+
+// Hold polling back so only the turn-end callback can finish these runs.
+func TestScheduledTurnOutcome(t *testing.T) {
+	ctx := t.Context()
+	loc := mustZone(t, "Asia/Shanghai")
+	start := time.Date(2026, 11, 16, 10, 0, 5, 0, loc)
+	for _, tc := range []struct {
+		name, code, message, status, label string
+	}{
+		{"not_logged_in", proto.TurnErrorNotLoggedIn, "Sign in required", runFailed, "失败"},
+		{"execution error", "", "Execution failed", runFailed, "失败"},
+		{"completed", "", "", runOK, "成功"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := readyHub()
+			f.settings = &Settings{Timezone: loc.String()}
+			h := newStorelessService(t, f)
+			h.turnPoll = time.Hour
+			task := inProgressTask(start.AddDate(0, 0, -1))
+			task.Time, task.FreshEachRun = "10:00", true
+			setTasks(h, task)
+			launch := func(at time.Time, count int) ScheduleRun {
+				t.Helper()
+				h.runDue(ctx, at)
+				h.sched.inflight.Wait()
+				run := waitRuns(t, h, count)[count-1]
+				if run.SessionID == "" || run.Status != runRunning || run.Error != "" || counted(run) {
+					t.Fatalf("dispatch must be pending: %+v", run)
+				}
+				return run
+			}
+			check := func(at time.Time, status, label, why string) {
+				t.Helper()
+				list := h.describeSchedule(ctx, "")
+				snap, text := snapshotShown(t, h, loc, at)
+				app, _ := appShown(t, h, "tasks")
+				when := at.Format("01-02 15:04")
+				if !strings.Contains(list, "last run "+when+" "+status) || !strings.Contains(text, "上次"+when+" "+label) ||
+					snap.status != status || app.status != status || snap.reason != why || app.reason != why ||
+					!strings.Contains(list, why) || !strings.Contains(text, why) {
+					t.Fatalf("want %s %q, got %+v %+v\n%s\n%s", status, why, snap, app, list, text)
+				}
+				t.Logf("list_followups %s, snapshot %s, reason %q", status, label, snap.reason)
+			}
+			settle := func(run ScheduleRun, code, message string) {
+				t.Helper()
+				row := proto.Session{SessionID: run.SessionID, MachineID: run.MachineID, Assistant: true,
+					Status: proto.StatusDone, State: proto.StateIdle, UpdatedAt: time.Now(), TurnErrorCode: code, TurnError: message}
+				if message == "" {
+					row.LastText = "Report complete"
+					f.setItems(proto.Item{ID: "reply", Role: "assistant", Kind: proto.KindText, Text: row.LastText})
+				}
+				f.setSessions(run.MachineID, row)
+				h.assistantTurnSettled(ctx, run.MachineID, run.SessionID)
+				waitFor(t, "scheduled turn outcome", func() bool { return runByID(t, h, run.ID).Status != runRunning })
+			}
+			run := launch(start, 1)
+			check(start, runRunning, "进行中", "")
+			at := start
+			if tc.status == runOK {
+				// A delayed failure for yesterday's conversation must not settle today's run.
+				at = start.AddDate(0, 0, 1)
+				newer := launch(at, 2)
+				if newer.SessionID == run.SessionID {
+					t.Fatal("expected a fresh session")
+				}
+				settle(run, proto.TurnErrorNotLoggedIn, "Sign in required")
+				if old := runByID(t, h, run.ID); old.Status != runFailed || !strings.Contains(old.Error, "not_logged_in") {
+					t.Fatalf("old run lost its failure: %+v", old)
+				}
+				check(at, runRunning, "进行中", "")
+				run = newer
+			}
+			settle(run, tc.code, tc.message)
+			why := tc.message
+			if tc.code != "" {
+				why = tc.code + ": " + why
+			}
+			if got := runByID(t, h, run.ID); got.Status != tc.status || got.Error != why {
+				t.Fatalf("history: %+v", got)
+			}
+			check(at, tc.status, tc.label, why)
+		})
+	}
 }

@@ -565,7 +565,7 @@ func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
 			t.Fatalf("run used stale pre-run_if model: sent=%v", sent)
 		}
 		r := lastRunOf(t, s, task.ID)
-		if r.Status != runOK || r.Execution == nil || r.Execution.Launcher != "codex" || r.Execution.Model != "new-model" || r.Execution.Effort != "high" {
+		if r.Status != runRunning || r.Execution == nil || r.Execution.Launcher != "codex" || r.Execution.Model != "new-model" || r.Execution.Effort != "high" {
 			t.Fatalf("unexpected run execution evidence: %+v", r)
 		}
 	})
@@ -619,7 +619,7 @@ func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
 			t.Fatalf("unexpected send params after run_if model change: %v", sent)
 		}
 		r := lastRunOf(t, s, task.ID)
-		if r.Status != runOK || r.Conversation != "new" || r.ConversationReason != "execution_changed" ||
+		if r.Status != runRunning || r.Conversation != "new" || r.ConversationReason != "execution_changed" ||
 			r.Execution == nil || r.Execution.Launcher != "codex" || r.Execution.Model != "new-model" {
 			t.Fatalf("unexpected run record: %+v", r)
 		}
@@ -663,7 +663,7 @@ func TestRoutineCheckModelReloadAppliesToCurrentRun(t *testing.T) {
 			t.Fatalf("unexpected send params for fresh_each_run after run_if model change: %v", sent)
 		}
 		r := lastRunOf(t, s, task.ID)
-		if r.Status != runOK || r.Conversation != "new" || r.Execution == nil ||
+		if r.Status != runRunning || r.Conversation != "new" || r.Execution == nil ||
 			r.Execution.Launcher != "codex" || r.Execution.Model != "new-model" {
 			t.Fatalf("unexpected run record: %+v", r)
 		}

@@ -63,7 +63,7 @@ func TestATaskRunsInItsOwnConversation(t *testing.T) {
 		t.Fatalf("a continued run says so and still has the task's prompt: %q", text)
 	}
 	runs := waitRuns(t, h, 2)
-	if runs[0].SessionID != first.SessionID || runs[1].SessionID != first.SessionID || runs[1].Status != runOK {
+	if runs[0].SessionID != first.SessionID || runs[1].SessionID != first.SessionID || runs[1].Status != runRunning {
 		t.Fatalf("both runs are recorded in that conversation: %+v", runs)
 	}
 	// The hub has its node keep listing the task's conversation however quiet (the profile's keep).

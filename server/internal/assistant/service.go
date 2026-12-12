@@ -1583,7 +1583,11 @@ func (s *Service) turnEnded(ctx context.Context, r SessionRef, meeting bool) {
 	s.afterSettle(context.WithoutCancel(ctx), s.lastGoodTurnSettled, r.MachineID, r.SessionID)
 	if !meeting {
 		// An assistant turn that failed is logged; a conversation conversation_new opened tells its parent (spawned.go).
-		s.afterSettle(context.WithoutCancel(ctx), s.assistantTurnSettled, r.MachineID, r.SessionID)
+		// Bind the callback now: the session may have been reused by the time the timer fires.
+		turn := s.scheduledTurnFor(r.MachineID, r.SessionID)
+		s.afterSettle(context.WithoutCancel(ctx), func(ctx context.Context, machine, sid string) {
+			s.assistantTurnSettledFor(ctx, machine, sid, turn)
+		}, r.MachineID, r.SessionID)
 		s.afterSettle(context.WithoutCancel(ctx), s.conversationTopicsTurnSettled, r.MachineID, r.SessionID)
 		s.turnSettledHooks(context.WithoutCancel(ctx), r) // the modules' (the Inbox's Agents; seam_slots.go)
 		// What the turn said is tagged with its information categories (info_tag.go).

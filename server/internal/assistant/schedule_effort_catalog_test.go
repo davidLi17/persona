@@ -85,7 +85,7 @@ func TestScheduledAssistantUsesExecutionCatalog(t *testing.T) {
 					s.runDue(t.Context(), time.Now().Add(time.Second))
 				}
 				runs := waitRuns(t, s, 1)
-				if len(runs) != 1 || runs[0].RefID != task.ID || runs[0].Status != runOK || f.sent() != 1 {
+				if len(runs) != 1 || runs[0].RefID != task.ID || runs[0].Status != runRunning || f.sent() != 1 {
 					t.Fatalf("scheduled dispatch: runs=%+v sends=%d", runs, f.sent())
 				}
 				got := f.lastSend(t)

@@ -41,7 +41,7 @@ func TestScheduledCatalogWorkoutDoesNotDispatchDefaultRoutine(t *testing.T) {
 				s.runDue(t.Context(), time.Now().Add(time.Second))
 				synctest.Wait()
 				runs := waitRuns(t, s, 1)
-				if len(runs) != 1 || runs[0].RefID != "workout-"+v.ID || runs[0].Status != runOK || f.sent() != 1 {
+				if len(runs) != 1 || runs[0].RefID != "workout-"+v.ID || runs[0].Status != runRunning || f.sent() != 1 {
 					t.Fatalf("workout dispatch: runs=%+v sends=%d", runs, f.sent())
 				}
 				got := f.lastSend(t)

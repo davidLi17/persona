@@ -61,6 +61,7 @@ func (d *scheduledRunDispatch) setWatching(run ScheduleRun, machineName, promptR
 
 // scheduledRunWatch carries in-memory tracking options for an active or rebuilt watchScheduledRun goroutine.
 type scheduledRunWatch struct {
+	turn    *scheduledTurnWatch
 	waitID  string
 	token   string
 	rebuilt bool
@@ -432,7 +433,7 @@ func (s *Service) recordRecoveredDispatchRun(ctx context.Context, r ScheduleRun,
 			sc.runs[i].Ended = true
 		}
 	}
-	if j := sc.indexLocked(r.RefID); j >= 0 && (r.of.IsZero() || !sc.tasks[j].LastRun.After(r.of)) {
+	if j := sc.indexLocked(r.RefID); j >= 0 && sc.tasks[j].acceptsRun(r) {
 		if disableTask {
 			sc.tasks[j].Enabled = false
 			sc.tasks[j].DisabledAt = r.At.UTC()
@@ -479,7 +480,7 @@ func (s *Service) recoverClaimedScheduledDispatch(ctx context.Context, w delayed
 	sc.mu.Unlock()
 
 	if foundRun {
-		if existing.Status == runOK && existing.MachineID != "" && existing.SessionID != "" {
+		if (existing.Status == runRunning || existing.Status == runOK) && existing.MachineID != "" && existing.SessionID != "" {
 			existing.of = d.StartedAt
 			machineName := ""
 			if m, ok := s.device(ctx, existing.MachineID); ok {
@@ -603,7 +604,8 @@ func (s *Service) recoverScheduledDispatchWatch(ctx context.Context, w delayedWa
 	}
 	sc.mu.Unlock()
 
-	if runFound && run.Status != runOK {
+	// Older hubs stored ok while the turn was still in flight.
+	if runFound && run.Status != runRunning && run.Status != runOK {
 		if err := s.completeScheduledDispatchWatch(context.Background(), w.ID, w.Claim, d.RunID); err != nil {
 			s.logf("clear completed scheduled watcher %s: %v", w.ID, err)
 			return false
@@ -618,7 +620,7 @@ func (s *Service) recoverScheduledDispatchWatch(ctx context.Context, w delayedWa
 			Title:        task.label(),
 			Due:          d.Due,
 			At:           d.RunAt,
-			Status:       runOK,
+			Status:       runRunning,
 			MachineID:    d.RunMachineID,
 			SessionID:    d.RunSessionID,
 			Conversation: d.RunConversation,
@@ -637,6 +639,7 @@ func (s *Service) recoverScheduledDispatchWatch(ctx context.Context, w delayedWa
 		remaining = runWatchTimeout - s.scheduleNow().Sub(run.At)
 	}
 	if remaining <= 0 || run.MachineID == "" || run.SessionID == "" {
+		s.updateRun(run, runUnknown, "")
 		s.abandonFailureNoticeRun(task, run)
 		if err := s.completeScheduledDispatchWatch(context.Background(), w.ID, w.Claim, run.ID); err != nil {
 			s.logf("clear expired scheduled watcher %s: %v", w.ID, err)
@@ -657,6 +660,7 @@ func (s *Service) recoverScheduledDispatchWatch(ctx context.Context, w delayedWa
 		task.stateRunKey = d.StateRunKey
 	}
 	go s.watchScheduledRun(run, task, dev, scheduledRunWatch{
+		turn:    s.trackScheduledTurn(run),
 		waitID:  w.ID,
 		token:   w.Claim,
 		rebuilt: true,

@@ -246,7 +246,7 @@ func TestTaskExecutionLegacyEditMergesConcurrentRun(t *testing.T) {
 			case "runs while editing":
 				s.runDue(t.Context(), now)
 				s.sched.inflight.Wait()
-				if run := waitRuns(t, s, 1)[0]; run.Status != runOK || run.Manual || run.SessionID == "" {
+				if run := waitRuns(t, s, 1)[0]; run.Status != runRunning || run.Manual || run.SessionID == "" {
 					t.Fatalf("concurrent due run: %+v", run)
 				}
 			case "deleted while editing":

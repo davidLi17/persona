@@ -98,6 +98,10 @@ func (s *Service) spawnReported(from, to string) {
 // assistantTurnSettled: a turn of machine's session sid ended and stayed still. For an assistant conversation, a
 // failed turn is logged, and a spawned conversation's parent is told when it should be (spawnedTurnSettled).
 func (s *Service) assistantTurnSettled(ctx context.Context, machine, sid string) {
+	s.assistantTurnSettledFor(ctx, machine, sid, s.scheduledTurnFor(machine, sid))
+}
+
+func (s *Service) assistantTurnSettledFor(ctx context.Context, machine, sid string, turn *scheduledTurnWatch) {
 	sess, ok := s.decoratedSession(machine, sid)
 	if !ok { // not in the node's held list (yet): as its machine lists it
 		sess, ok = s.session(ctx, machine, sid)
@@ -107,6 +111,12 @@ func (s *Service) assistantTurnSettled(ctx context.Context, machine, sid string)
 	}
 	// The node's word, else its last words when they are the error (an older node, fleet.go).
 	sess.TurnError, sess.TurnErrorKind = latestTurnError(sess)
+	if turn != nil {
+		select {
+		case turn.settled <- sess:
+		default: // duplicate turn-end event
+		}
+	}
 	s.rememberMainReadinessSuccess(ctx, machine, sess)
 	failed := strings.TrimSpace(sess.TurnError) != ""
 	if failed {

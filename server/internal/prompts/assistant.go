@@ -254,7 +254,7 @@ type SnapshotAsked struct {
 }
 
 // SnapshotRoutine is a daily scheduled task (morning brief, evening brief…): its rule, and how its last run went (LastAt zero: it never
-// ran). LastStatus is the run's status (ok / failed / skipped), LastWhy why it failed or was skipped, in short.
+// ran). LastStatus is the run's status (running / ok / failed / skipped / unknown), LastWhy why it failed or was skipped, in short.
 type SnapshotRoutine struct {
 	Label, Rule         string
 	LastAt              time.Time // in the user's zone
