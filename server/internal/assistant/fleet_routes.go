@@ -302,6 +302,7 @@ func (s *Service) localFleetDeviceCall(ctx context.Context, p DeviceCall) (json.
 			if d, found := s.decoratedSession(m.ID, a.SessionID); found {
 				sess.State, sess.PendingInteractions, sess.StateSince = d.State, d.PendingInteractions, d.StateSince
 			}
+			clearStoppedAgentFromAssistant(&sess)
 			s.applyAssistantRewindSwitch(ctx, &sess)
 		}
 		out, err := json.Marshal(map[string]any{"session": sess, "ok": ok})
