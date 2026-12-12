@@ -1,4 +1,6 @@
 {
+  "title_phone_control": "スマートフォンの遠隔操作を許可",
+  "change_phone_control": "許可した拡張機能によるペアリング済み Android 端末の閲覧と操作を許可（{before} → {after}）",
   "title_dashboards": "Persona にダッシュボードを作らせる",
   "title_modules": "内蔵モジュール",
   "change_modules": "内蔵モジュール：{before} → {after}。次回の manager 起動時に適用され、実行中のプロセスは変わりません。",

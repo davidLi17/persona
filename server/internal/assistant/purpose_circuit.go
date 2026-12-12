@@ -472,7 +472,7 @@ func (b *purposeHealthBook) record(key purposeHealthKey, err error, isProbe bool
 	if key.Purpose == "" || key.Provider == "" {
 		return
 	}
-	if errors.Is(err, context.Canceled) || ai.IsNotConfigured(err) {
+	if errors.Is(err, context.Canceled) || ai.IsNotConfigured(err) || ai.IsImageInputUnsupported(err) {
 		if isProbe {
 			b.releaseProbe(key, probeToken)
 		}
@@ -724,6 +724,10 @@ func (s *Service) resolvePurposeClient(ctx context.Context, id, operation string
 	return s.resolvePurposeClientMode(ctx, id, operation, purposeNormal)
 }
 
+func (s *Service) resolvePurposeClientForImages(ctx context.Context, id, operation string) (*ai.Client, ai.Config, error) {
+	return s.resolvePurposeClientMode(ctx, id, operation, purposeImages)
+}
+
 // resolveDirectPurposeClient resolves a strictly direct-API client for purpose id (never CLI model.run) from a
 // single model/config snapshot. Unconfigured or launcher-backed bindings return (nil, zero, nil) BEFORE acquiring
 // any circuit-breaker half-open probe, avoiding TOCTOU races and leaked probes.
@@ -741,6 +745,7 @@ type purposeClientMode uint8
 
 const (
 	purposeNormal purposeClientMode = iota
+	purposeImages
 	purposeDirect
 	purposeDirectFailFast
 	// Do not send private pending inputs to a fallback or bypass a cooldown.
@@ -748,6 +753,7 @@ const (
 )
 
 func (s *Service) resolvePurposeClientMode(ctx context.Context, id, operation string, mode purposeClientMode) (*ai.Client, ai.Config, error) {
+	requireImages := mode == purposeImages
 	b, err := s.resolveModel(ctx, id)
 	if err != nil {
 		return nil, ai.Config{}, err
@@ -763,6 +769,11 @@ func (s *Service) resolvePurposeClientMode(ctx context.Context, id, operation st
 	primaryKey := purposeHealthKey{Purpose: id, Provider: b.Provider, Model: primaryModel}
 	if !c.Configured() {
 		return s.countedClientWithHealth(id, operation, b.Provider, c, primaryKey, false, 0, false), c, nil
+	}
+	if requireImages {
+		if imgErr := s.checkModelImageSupport(ctx, b.Provider, c, true); imgErr != nil {
+			return nil, c, imgErr
+		}
 	}
 	decision, probeToken := s.purposeHealth.acquire(primaryKey)
 	if decision == purposeRouteProbe {
@@ -781,7 +792,7 @@ func (s *Service) resolvePurposeClientMode(ctx context.Context, id, operation st
 		if mode == purposePrimaryOnly {
 			return nil, ai.Config{}, errPurposeCircuitOpen
 		}
-		if fbProvider, fbCfg, fbProbe, fbToken, ok := s.resolveHealthyPurposeFallback(ctx, id, b, c); ok {
+		if fbProvider, fbCfg, fbProbe, fbToken, ok := s.resolveHealthyPurposeFallback(ctx, id, b, c, requireImages); ok {
 			fbModel := cmp.Or(fbCfg.Model, "")
 			fbLabel := fbProvider
 			if fbModel != "" {
@@ -806,7 +817,7 @@ func (s *Service) resolvePurposeClientMode(ctx context.Context, id, operation st
 // resolveHealthyPurposeFallback picks the first explicitly configured, direct-API, healthy (or half-open probe-eligible)
 // fallback binding for purpose. Policy invariant: never silently falls back to CLI model.run (RunLauncher != "") or
 // unconfigured providers.
-func (s *Service) resolveHealthyPurposeFallback(ctx context.Context, purpose string, primary ModelBinding, primaryCfg ai.Config) (string, ai.Config, bool, uint64, bool) {
+func (s *Service) resolveHealthyPurposeFallback(ctx context.Context, purpose string, primary ModelBinding, primaryCfg ai.Config, requireImages bool) (string, ai.Config, bool, uint64, bool) {
 	var candidates []ModelBinding
 	fallbacks := s.purposeFallbacks(ctx)
 	candidates = append(candidates, toModelBindings(fallbacks[purpose])...)
@@ -857,8 +868,8 @@ func (s *Service) resolveHealthyPurposeFallback(ctx context.Context, purpose str
 		if err != nil {
 			continue
 		}
-		// Never silently fall back to CLI model.run or burn local CLI quota.
-		if cfg.RunLauncher != "" || !cfg.Configured() {
+		// Never silently fall back to CLI model.run or burn local CLI quota; skip text-only fallbacks for image calls.
+		if cfg.RunLauncher != "" || !cfg.Configured() || (requireImages && cfg.ModelNoImageInput) {
 			continue
 		}
 		model := cmp.Or(cfg.Model, cand.Model)

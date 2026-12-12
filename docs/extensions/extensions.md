@@ -683,6 +683,7 @@ To call the hub's HTTP API, an extension lists the scopes it uses in `permission
 | `transcription` | Turn its own audio into text with the transcription you chose for meetings (never the key, never other audio) | No HTTP route: the `transcription.*` RPC (see "Transcription for extensions"). Not covered by the legacy `hub_api` full access |
 | `market.refresh_own` | Refresh the extension marketplace it was installed from | `POST /api/v1/extensions/-/self/market/refresh` only. Not covered by an all-scope token or the legacy `hub_api` grant: the manifest must name it and the owner must approve it |
 | `extensions.call:<extension id>` | Call the API of extension "…" | That extension's own HTTP: `/api/v1/extensions/<id>/…` (excluding the hub's `/-/` endpoints) |
+| `device.relay:<channel>` | Communicate with paired devices over channel "…" | No HTTP route: the `device.relay.devices`, `device.relay.call`, and `device.relay.cancel` RPCs for `<channel>` only (see "Device relay channels"). Granted by exact channel name only, never covered by legacy `hub_api` or every-scope grants |
 
 The to-do's owner bounds all three repository routes to the extension's manager. `{repo_id}` identifies an association within that to-do; it never selects another manager.
 
@@ -749,7 +750,7 @@ Scopes cover what an extension calls with its token. The owner's own answers tha
 - **Compatibility**: old extensions with `hub_api: true` still get the hub's full token (only in env vars), with an extra warning on install and upgrade, "hub_api is the legacy form"; extensions in manager.json still get the full token. On a manager other than the built-in one, both get a token of every scope instead (none of the routes open to full credentials only): that manager has no token of the hub's to hand on. Every other extension's token there opens the scopes it asked for and no more.
   An attached package ("Attaching an installed package") granted `hub_api` gets a token of every scope too, on any manager, in `initialize` only: its program is not the manager's child, so it never gets the hub's own token.
   One installed from `remote:` and granted `hub_api` gets no hub token (one granted scopes gets a token of those).
-  A token of every scope (`agents.attention` included) has every scope but `agents.archive_idle`, `agents.permission_mode`, `assistant.entries.write`, `assistant.start_defaults`, `bots.feishu.handoff`, `browser.run`, `decisions.raise`, `dispatch.guard`, `health.archive.read`, `kb.import_status`, `launchers.read`, `lark.messages.read`, `machines.pair`, `push.grading`, `spaces`, `tasks.schedule` and `market.refresh_own`, which an extension gets only by naming them in `permissions.hub` (`extension.EveryScope`). A manifest that names any scope gets a token of exactly the named scopes, even with `hub_api` set (`Permissions.FullHub`), so an extension that needs one of them lists every scope it uses.
+  A token of every scope (`agents.attention` included) has every scope but `agents.archive_idle`, `agents.permission_mode`, `assistant.entries.write`, `assistant.start_defaults`, `bots.feishu.handoff`, `browser.run`, `decisions.raise`, `device.relay:<channel>`, `dispatch.guard`, `health.archive.read`, `kb.import_status`, `launchers.read`, `lark.messages.read`, `machines.pair`, `push.grading`, `spaces`, `tasks.schedule` and `market.refresh_own`, which an extension gets only by naming them in `permissions.hub` (`extension.EveryScope`). A manifest that names any scope gets a token of exactly the named scopes, even with `hub_api` set (`Permissions.FullHub`), so an extension that needs one of them lists every scope it uses.
   The `hub_api` grant covers every scope but those named-only scopes: upgrading from `hub_api` to a new version that asks for only a few scopes needs no new consent, unless one of them is one of those named-only scopes (which `added_permissions` then lists); the reverse does.
 - The permission summary includes the scopes (normalized: sorted, deduplicated); for extensions without `hub` the summary is the same as before. An upgrade that adds scopes needs consent again, and `added_permissions` shows "Use more of the hub's features".
 
@@ -873,10 +874,11 @@ which follows "Knowledge base" (`kb`) until the user picks another connection or
 
 | Method | Parameters | Returns | Scope |
 | --- | --- | --- | --- |
-| `model.complete` | `{system?, messages: [{role: user\|assistant, content}], max_tokens?, json_schema?, timeout_seconds?, label?, models?}` | `{text, json?, model, stop_reason, usage, candidate?, attempts?}` | `models` |
+| `model.complete` | `{system?, messages: [{role: user\|assistant, content?, parts?}], max_tokens?, json_schema?, timeout_seconds?, label?, models?}` | `{text, json?, model, stop_reason, usage, candidate?, attempts?}` | `models` |
 
 The schema is `schema/extension/models.schema.json`; the Go SDK has it as `ext.Hub.ModelComplete`.
 
+- **Multimodal messages**: each message carries plain `content`, structured `parts` (`{type: "text", text}` or `{type: "image", mime_type, image_base64}` with `image/jpeg`, `image/png`, `image/webp` or `image/gif`), or both (`content` is prepended as text). Image parts are allowed only on `user` turns and bounded by the hub (at most 16 parts per message, 8 images per request, 4 MiB decoded per image, 8 MiB decoded total), with decoded image magic bytes checked against `mime_type`. When the selected model's metadata explicitly marks `image_input: false`, execution uses a headless CLI launcher (`model.run`), or the upstream rejects image parts, the hub returns `image_input_unsupported` (`{model, reason?}`) without inlining base64 into text prompts; with candidate `models`, an unsupported candidate is skipped to the next one.
 - **Messages** start and end with the user's turn and alternate; `max_tokens` defaults to 4096, at most 64000 (connections speaking the Responses API are sent none, as for the hub's own calls);
   `timeout_seconds` bounds the whole call (default 120, at most 600). Params are strict: an unknown field (`model`, `temperature`…) is `invalid_params`.
 - **Structured output**: with `json_schema` the hub appends the schema to the system prompt (`prompts/tools/json_schema.md`), takes the JSON value out of the reply (a code fence or a sentence around it is fine),
@@ -886,7 +888,7 @@ The schema is `schema/extension/models.schema.json`; the Go SDK has it as `ext.H
 - **No budget and no cap** (the user's decision): there is no daily limit. Without `models` there is no fallback model. `usage` is what the call spent, every request of it together (`input_tokens`, `output_tokens`,
   `cache_read_input_tokens`, `cache_creation_input_tokens`, `requests`); the manager logs one line per call with the extension, `label`, model and usage. Keep it in the extension's own report if the user should see it.
 - **Candidate models** (#10398): `models` is an optional ordered list of 1 to 8 distinct model IDs. Each candidate is a whole call of its own (the same prompt, `max_tokens` and
-  `json_schema` with its one retry); the next one is tried when a candidate fails (`model_failed`, `model_refused`, `model_paused`), runs past `timeout_seconds` (which then bounds
+  `json_schema` with its one retry); the next one is tried when a candidate fails (`model_failed`, `model_refused`, `model_paused`, `image_input_unsupported`), runs past `timeout_seconds` (which then bounds
   each candidate; the whole call stops at 600 seconds), answers with no text (`model_failed`, "the reply was empty") or still does not match `json_schema` (`invalid_output`).
   The extension only names models: each runs on a provider the user configured in Settings › Model providers that the hub calls directly (a direct API provider, or a Persona-managed
   Messages launcher with an address and a key; not hidden) that offers it (#10657): first the purpose's own provider when it lists the model (its default, tier, small, subagent or custom model,
@@ -903,7 +905,7 @@ The schema is `schema/extension/models.schema.json`; the Go SDK has it as `ext.H
   Without `models` (and without a list of the user's) the call is exactly as before. A hub older than this field answers `invalid_params` (`unknown field "models"`): send the call again without it.
 - **A held connection**: when the connection is out of quota or busy (docs/assistant/model-config.md "Upstream rate limits") nothing is sent and the answer is `model_paused` with `{reason, until}`; try again after `until`.
 - **Errors**: `permission_denied` (`{scope: "models"}`), `invalid_params`, `assistant_offline`, `model_unavailable` (nothing callable for this extension: the user sets one up in Settings › Model configuration),
-  `model_paused`, `model_failed` (the upstream failed: an error status, a dropped connection, a selected model that is missing / unavailable to this key, or input over the model's context; the message distinguishes the cause), `model_refused`, `timeout`, `invalid_output`,
+  `model_paused`, `model_failed` (the upstream failed: an error status, a dropped connection, a selected model that is missing / unavailable to this key, or input over the model's context; the message distinguishes the cause), `model_refused`, `timeout`, `invalid_output`, `image_input_unsupported` (`{model, reason?}`),
   `model_candidates_failed` (with candidates, every one failed).
 - **A declined input**: when the model declines to answer (the Messages API's `stop_reason: "refusal"`, a Responses API refusal part, a Chat Completions refusal, or a response stopped by a `content_filter`)
   the answer is `model_refused` with `{stop_reason, usage}`; `usage` is what the declined call spent. Sending the same input again gets the same answer: split it into smaller pieces, drop
@@ -956,6 +958,23 @@ gets anyone else's audio: this is the other direction from meetings, its audio h
 - **Privacy**: the audio is never kept: it goes to the contribution as it comes. The text goes back to the calling extension only. The manager logs one
   line a job (the extension, its label cut to 40 characters, the seconds, the outcome, the upstream's billed seconds), never the text or the audio.
 - An extension that asks for the scope needs a hub that knows it in `engines.persona` (an older hub refuses the manifest).
+
+### Device relay channels
+
+An extension granted `device.relay:<channel>` in `permissions.hub` can discover online paired full-access devices that registered `<channel>` over `/api/v1/ws` (`device_relay_register`) and relay opaque JSON calls to one specific device without cross-device fallback. The scope is granted by exact channel name only (`^[a-z0-9][a-z0-9_-]{0,31}$`) and is never covered by legacy `hub_api` or another channel's grant.
+
+| Method | Parameters | Returns | Scope |
+| --- | --- | --- | --- |
+| `device.relay.devices` | `{channel}` | `{devices: [{device_id, credential_id?, name, platform, app_version?, online, primary, channel, protocol_version, meta?, connected_since?, last_seen?}]}` | `device.relay:<channel>` |
+| `device.relay.call` | `{device_id, channel, call_id?, timeout_ms?, payload?}` | `{call_id, device_id, channel, ok, result?, error?}` | `device.relay:<channel>` |
+| `device.relay.cancel` | `{device_id, channel, call_id, reason?}` | `{cancelled}` | `device.relay:<channel>` |
+
+The schema is `schema/extension/device_relay.schema.json`; the Go SDK exposes `ext.Hub.DeviceRelayDevices`, `ext.Hub.DeviceRelayCall`, and `ext.Hub.DeviceRelayCancel`.
+
+- **Targeted single-device routing**: the hub forwards `device_relay_call` only to the requested online `device_id` on `channel` (never broadcasts, never falls back to another device). Disconnecting mid-call fails immediately with `device_disconnected`; unregistering the channel fails in-flight calls on that channel with `channel_unavailable`.
+- **Bounds and isolation**: channel registrations stay strictly in memory (up to 16 channels per connection, `meta` <= 16 KiB) and never enter `register_phone` tools. Requests enforce `payload` <= 512 KiB, `result` <= 4 MiB, `timeout_ms` in `[1000, 60000]` (default 15000), and concurrency caps of 8 in-flight calls per device, 16 per extension, and 128 globally (`busy`).
+- **Ownership**: only the manager/extension pair that initiated `call_id` may cancel it via `device.relay.cancel`; another caller receives `permission_denied`.
+- **Errors**: `permission_denied` (`{scope}`), `invalid_params`, `assistant_offline`, `device_not_found`, `device_offline`, `channel_unavailable`, `device_disconnected`, `response_too_large`, `busy`, `timeout`, `cancelled`.
 
 ```json
 {"permissions":{"hub":["transcription"]}}
@@ -2636,7 +2655,7 @@ An extension installed from a package (a marketplace, `file:`, `dir:`, …) can 
   `data_dir` in the details (`personad extension show <id>`) says where that data directory is, so a program run on its own on the same machine can keep using it in place.
 - **What is checked**: the sockets must be the ones the package's runtime uses (`rpc` for one that speaks the protocol, `http` when it serves HTTP), and the program on them must answer `manifest` (`GET /manifest` for an HTTP-only one) with the package's id and version, so attaching grants nothing the package did not have. Each connection asks again before `initialize` ("Refused" above), so a program swapped for another one or version later gets nothing either.
   A package with no program, or a source runtime one, cannot be attached; one installed from `remote:` has no package and is attached already.
-- **Its program**: `initialize` gives it no path on the hub machine (`extension.dir` and `extension.data_dir` are empty). It gets its settings and secrets as usual, and a hub token of its granted scopes, or of every scope except the named-only `agents.archive_idle`, `agents.permission_mode`, `assistant.entries.write`, `assistant.start_defaults`, `bots.feishu.handoff`, `browser.run`, `decisions.raise`, `dispatch.guard`, `health.archive.read`, `kb.import_status`, `launchers.read`, `lark.messages.read`, `machines.pair`, `push.grading`, `spaces`, `tasks.schedule` and `market.refresh_own` when it was granted `hub_api`: never the hub's own token ("Hub API: scopes").
+- **Its program**: `initialize` gives it no path on the hub machine (`extension.dir` and `extension.data_dir` are empty). It gets its settings and secrets as usual, and a hub token of its granted scopes, or of every scope except the named-only `agents.archive_idle`, `agents.permission_mode`, `assistant.entries.write`, `assistant.start_defaults`, `bots.feishu.handoff`, `browser.run`, `decisions.raise`, `device.relay:<channel>`, `dispatch.guard`, `health.archive.read`, `kb.import_status`, `launchers.read`, `lark.messages.read`, `machines.pair`, `push.grading`, `spaces`, `tasks.schedule` and `market.refresh_own` when it was granted `hub_api`: never the hub's own token ("Hub API: scopes").
 - **No upgrade or rollback while attached**: both are refused, and it never upgrades itself. Detach it, upgrade the package, and attach the new version's program.
 - **Audit**: `attach` (version and sockets) and `detach` (version) go to the extension's audit log, and the manager switches the extension's connection at once.
 
@@ -2871,6 +2890,10 @@ manifest can ask for four things. A hub from before them refuses the manifest, s
   extension's id, an extra path/query/fragment, malformed JSON or more than 2 KiB decoded are refused. This is only a
   prefill: the saved configuration stays the base and nothing is written until the owner presses Save. Apple and Android
   do not apply this prefill in this slice; the host-drawn confirmation sheet remains the broader follow-up.
+- **`open_url: "persona://settings/connectors/phone"`** from an action of any extension (`extension.PhoneSettingsURL`):
+  the phone's own settings, where the user manages what Persona may do on that phone. Matched exactly: a trailing slash,
+  query, fragment, extra path or other case is refused like any non-https link. The web has no such page, so it shows a
+  localized note to open it on the Android phone instead of opening anything.
 - **`open_url: "persona://compose?prompt=<quick prompt id>&text=<url-encoded prompt text>"`** from an action: the web
   and Android put that prompt's `text` in the assistant's main composer without sending it; Android opens the
   new-chat page when there is no main conversation yet. The id and text must be exactly one of this extension's own
@@ -3608,6 +3631,7 @@ When the app draws a slot, it states in `context` whom it is drawing for and whe
 | `tz` | The user's time zone (IANA name, `Asia/Shanghai`) | Passed on only if it loads; if not sent or invalid, the user time zone the hub knows (reported by the app, or from assistant settings), empty if neither. "Today" is computed in it |
 | `locale` | The app's language (`zh-Hans-CN`) | Passed on only if it looks like a language tag, otherwise empty |
 | `platform` | `ios` / `mac` / `android` / `web` | Pages with platform declarations and routed fallbacks receive the negotiated value. Other pages keep their original render context, with unknown values dropped |
+| `viewer_device_id` | — (hub-supplied from authenticated device credential) | Authenticated viewing device credential id (`dev_<12hex>`, matching `device.relay.devices`) for signed-in full-access devices; omitted for master tokens, pairing tokens, answer-only/scoped/extension callers, or unidentified clients |
 | `machine` | `machine_section`: machine id (machine name also accepted) | `{id, name, os, online}`; `machine_section` without it returns 404 |
 | `launcher` | `launcher_section`: launcher name (`machine` is the computer it is on) | `{name, base_url, query_id}`, see "Declarative UI" above |
 | `item` | `inbox_item`: the Inbox item's id | `{id, title, summary?, tier?, reason?, done, meta, extra?}`, see "Inbox items" below; `inbox_item` without it returns 404 |

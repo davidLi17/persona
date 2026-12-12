@@ -505,6 +505,7 @@ func (s *Service) apiConfig(ctx context.Context, b ModelBinding) (ai.Config, err
 		return c, i18n.Err("assistant-models.err_api_protocol")
 	}
 	c.ModelEfforts, c.ModelNoEffort = providerModelCapabilities(providerModels, c.Model)
+	c.ModelNoImageInput = ai.ProviderModelNoImageInput(providerModels, c.Model)
 	if c.API == "chat" {
 		c.ReasoningEffort = chatEffortForModel(providerModels, c.Model, c.ReasoningEffort)
 	} else if messagesAPI(c.API) {

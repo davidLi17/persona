@@ -810,6 +810,11 @@ func (s *Service) allOwnSettings() []ownSetting {
 				return fmt.Sprint(s.settings(ctx).MainHandoffSkipsBackground), nil
 			},
 			set: s.setMainHandoffSkipsBackground},
+		{Setting: Setting{Key: "assistant.phone_control", Title: "Allow remote phone control", Actions: getSet,
+			About: "Allow extensions granted device.relay:phone_control to operate paired Android phones. Off by default. The owner must also enable remote control and grant accessibility on each phone.",
+			Value: "true or false"},
+			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.phoneControlEnabled(ctx)), nil },
+			set: s.setPhoneControl},
 		{Setting: Setting{Key: "assistant.chat_reply_relay", Title: "Tell chats where it wrote as me about new replies", Actions: getSet,
 			About: "off (the default): nothing is passed on. on: after a conversation wrote into a Lark chat as the user, other " +
 				"people's new messages in that chat are told to that conversation (once, at most every 10 minutes per chat), until " +
@@ -1271,6 +1276,7 @@ var settingTitles = map[string]string{modulesKey: "title_modules", standingAutho
 	"assistant.idle_auto_compact": "title_idle_auto_compact", "assistant.idle_auto_compact_minutes": "title_idle_auto_compact_minutes", "assistant.idle_auto_compact_tokens": "title_idle_auto_compact_tokens",
 	"assistant.main_auto_compact_tokens": "title_main_auto_compact_tokens",
 	"assistant.agy_idle_auto_compact":    "title_agy_idle_auto_compact", "assistant.agy_idle_auto_compact_minutes": "title_agy_idle_auto_compact_minutes", "assistant.agy_idle_auto_compact_tokens": "title_agy_idle_auto_compact_tokens",
+	"assistant.phone_control":             "title_phone_control",
 	"assistant.idle_release_minutes":      "title_idle_release_minutes",
 	readonlyModeKey:                       "title_readonly_mode",
 	orchestrationPolicyKey:                "title_orchestration_policy",
@@ -2130,6 +2136,18 @@ func (s *Service) setMainHandoffSkipsBackground(ctx context.Context, v json.RawM
 			return i18n.T(l, "assistant-settings_tool.change_main_handoff_skips_background", i18n.Args{"before": before, "after": after})
 		}, func(v *Settings, on bool) { v.MainHandoffSkipsBackground = on },
 		"assistant.main_handoff_skips_background is %v from the next new main conversation (the current one is unchanged).")
+}
+
+func (s *Service) phoneControlEnabled(ctx context.Context) bool {
+	v := s.settings(ctx).PhoneControl
+	return v != nil && *v
+}
+
+func (s *Service) setPhoneControl(ctx context.Context, v json.RawMessage) (*ownChange, error) {
+	return s.setBoolSetting(ctx, v, s.phoneControlEnabled, "assistant.phone_control is unchanged",
+		func(l i18n.Lang, before, after string) string {
+			return i18n.T(l, "assistant-settings_tool.change_phone_control", i18n.Args{"before": before, "after": after})
+		}, func(v *Settings) **bool { return &v.PhoneControl }, "assistant.phone_control is %v from now on.")
 }
 
 func (s *Service) setChatReplyRelay(ctx context.Context, v json.RawMessage) (*ownChange, error) {

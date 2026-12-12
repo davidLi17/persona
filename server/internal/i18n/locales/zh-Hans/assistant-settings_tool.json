@@ -1,4 +1,6 @@
 {
+  "title_phone_control": "允许远程操控手机",
+  "change_phone_control": "允许获授权的扩展查看和操作已配对的安卓手机（{before} → {after}）",
   "title_dashboards": "让 Persona 做仪表盘",
   "title_modules": "内置模块",
   "change_modules": "内置模块：{before} → {after}。下次 manager 启动时生效，当前进程不变。",

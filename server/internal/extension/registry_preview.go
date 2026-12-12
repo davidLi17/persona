@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -528,7 +529,9 @@ func checkProgram(root, at, cmd string) error {
 		return fmt.Errorf("%s %s 跳出了包", at, cmd)
 	}
 	fi, err := os.Stat(resolved)
-	if err != nil || !fi.Mode().IsRegular() || fi.Mode()&0o111 == 0 {
+	// Windows does not expose Unix execute bits. Only accept native .exe files there.
+	windowsExe := runtime.GOOS == "windows" && strings.EqualFold(filepath.Ext(resolved), ".exe")
+	if err != nil || !fi.Mode().IsRegular() || (!windowsExe && fi.Mode()&0o111 == 0) {
 		return fmt.Errorf("%s %s 不是可执行文件", at, cmd)
 	}
 	return nil

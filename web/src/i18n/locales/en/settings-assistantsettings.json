@@ -1,4 +1,6 @@
 {
+  "phone_control": "Allow remote phone control",
+  "phone_control_footer": "Authorized extensions can view and operate paired Android phones. Enable remote control and grant accessibility on the phone too.",
   "idle_auto_rotate": "Auto-rotate main chat",
   "idle_auto_rotate_hint": "When the main chat is idle and has reached its turn or age limit, Persona archives it and carries the available summary and recent messages into a new main chat.",
   "idle_auto_rotate_clear": "Use /clear when you want to start from scratch.",
