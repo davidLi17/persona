@@ -46,6 +46,19 @@ func (ps *extensions) extensionDeviceRelayCall(ctx context.Context, id, method s
 	if ps.h == nil {
 		return nil, &rpc.Error{Code: assistantwire.CodeAssistantOffline, Message: errAssistantOffline.Error()}
 	}
+	// The owner's assistant setting is independent of both the extension grant and
+	// the phone's local consent. Keep cancellation available after switching off.
+	if target.Channel == "phone_control" && method != "device.relay.cancel" {
+		var settings struct {
+			PhoneControl bool `json:"phone_control"`
+		}
+		if ps.h.store == nil {
+			return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: "phone control settings unavailable"}
+		}
+		if _, err := ps.h.store.Setting(ctx, "assistant", &settings); err != nil || !settings.PhoneControl {
+			return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: "phone control disabled; enable assistant.phone_control in Assistant settings"}
+		}
+	}
 	req := struct {
 		Extension wireids.ExtensionID `json:"extension"`
 		Request   json.RawMessage     `json:"request,omitempty"`

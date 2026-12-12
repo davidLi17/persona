@@ -353,7 +353,8 @@ type Settings struct {
 	LoadAllTools *bool `json:"load_all_tools,omitempty"`
 	// CLITools keeps only the core assistant definitions on MCP. Default on in
 	// this self-deploy build; CLI discovery always retains the authorized catalog.
-	CLITools *bool `json:"cli_tools,omitempty"`
+	CLITools     *bool `json:"cli_tools,omitempty"`
+	PhoneControl *bool `json:"phone_control,omitempty"`
 	// NextSuggestions: chats that have no suggestion of their own (Persona's conversations, Codex and the other
 	// runtimes) get the next message suggested by the suggest.next model after a turn (#4644, suggest_next.go). nil is
 	// off (the default).
@@ -1255,6 +1256,7 @@ type assistantView struct {
 	InboxTodoForward bool `json:"inbox_todo_forward"`
 	// PREventsRouteToAgent is in effect, like InboxSignals (false by default).
 	PREventsRouteToAgent bool `json:"pr_events_route_to_agent"`
+	PhoneControl         bool `json:"phone_control"`
 	// NextSuggestions is in effect, like DoneNeedsDelivery.
 	NextSuggestions bool `json:"next_suggestions"`
 	// MainSupervisesOwnTasks is in effect, like DoneNeedsDelivery: false means the background supervisor follows up
@@ -1369,6 +1371,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		AutoSupervisionMessages:      autoSupervisionOf(v),
 		AutoSupervisionMode:          supervisionModeOf(v),
 		SupervisionTriage:            v.supervisionTriageOn(),
+		PhoneControl:                 v.PhoneControl != nil && *v.PhoneControl,
 		NextSuggestions:              v.NextSuggestions != nil && *v.NextSuggestions}
 	if d, ok := s.device(ctx, v.MachineID); ok {
 		out.Cwd = s.spaceCwd(ctx, d, sp)

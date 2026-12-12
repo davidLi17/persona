@@ -71,9 +71,9 @@ func TestPutSettings(t *testing.T) {
 			t.Fatalf("%s: %d %v", bad, code, out)
 		}
 	}
-	code, out := put(`{"launcher":"codex-l","timezone":"Asia/Shanghai","main":"m1","main_tasks_quiet":false,"approval_mirror_main":false,"notes":"关于我"}`)
+	code, out := put(`{"launcher":"codex-l","timezone":"Asia/Shanghai","main":"m1","main_tasks_quiet":false,"approval_mirror_main":false,"phone_control":true,"notes":"关于我"}`)
 	if code != http.StatusOK || out["launcher"] != "codex-l" || out["timezone"] != "Asia/Shanghai" || out["main"] != "m1" ||
-		out["main_tasks_quiet"] != false || out["approval_mirror_main"] != false || out["notes_effective"] != "关于我" || out["cwd"] != "/home/me/.persona/assistant" {
+		out["phone_control"] != true || out["main_tasks_quiet"] != false || out["approval_mirror_main"] != false || out["notes_effective"] != "关于我" || out["cwd"] != "/home/me/.persona/assistant" {
 		t.Fatalf("PUT: %d %v", code, out)
 	}
 	if r := modelRecordOf(t, s, "assistant"); r.Binding.Provider != "launcher.codex-l" {
@@ -454,7 +454,7 @@ func TestBoolSettingsSet(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		def  bool
-	}{{"main_tasks_quiet", true}, {"approval_mirror_main", true}, {"start_requested_tasks", true}, {"interject_background", false}, {"agent_tasks", false}, {"task_lessons", false}, {"memory_dreaming", false}, {"close_ended_terminals", false}, {"main_background_folded", true}, {"fold_routine_relay_replies", false}, {"recent_task_chats", false}, {"inbox_signals", false}, {"main_supervises_own_tasks", false}} {
+	}{{"phone_control", false}, {"main_tasks_quiet", true}, {"approval_mirror_main", true}, {"start_requested_tasks", true}, {"interject_background", false}, {"agent_tasks", false}, {"task_lessons", false}, {"memory_dreaming", false}, {"close_ended_terminals", false}, {"main_background_folded", true}, {"fold_routine_relay_replies", false}, {"recent_task_chats", false}, {"inbox_signals", false}, {"main_supervises_own_tasks", false}} {
 		key := "assistant." + c.name
 		get := func() string { out, _ := tool(`{"action":"get","key":"` + key + `"}`); return out }
 		set := func(value string) (string, bool) {

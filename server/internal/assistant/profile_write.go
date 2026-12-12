@@ -704,6 +704,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.InboxPost != nil {
 			v.InboxPost = in.InboxPost
 		}
+		if in.PhoneControl != nil {
+			v.PhoneControl = in.PhoneControl
+		}
 		if in.NextSuggestions != nil {
 			v.NextSuggestions = in.NextSuggestions
 		}

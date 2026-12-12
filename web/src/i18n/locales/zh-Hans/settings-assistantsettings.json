@@ -1,4 +1,6 @@
 {
+  "phone_control": "允许远程操控手机",
+  "phone_control_footer": "允许获授权的扩展查看和操作已配对的安卓手机。还需在手机上开启远程屏幕控制并授予无障碍权限。",
   "idle_auto_rotate": "自动轮转主对话",
   "idle_auto_rotate_hint": "主对话空闲且达到轮数或天数限制时，Persona 会归档旧对话，并把已有摘要和最近的消息带入新主对话。",
   "idle_auto_rotate_clear": "想从头开始时，可以手动使用 /clear。",

@@ -151,6 +151,7 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile {
   archive_closed_days?: number;
   /** "Suggest the next message" (#4644, docs/assistant/assistant.md "Next-message suggestions"): off by default; unset
    *  from a hub before it. */
+  phone_control?: boolean;
   next_suggestions?: boolean;
   /** "Let Persona make dashboards" (#15017): off by default (absent is off); the switch is shown only when the hub
    *  announces `assistant_pages`, and only for the default manager, which alone has Dashboards. */
@@ -500,6 +501,19 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
     } catch (e) {
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally { setRetentionBusy(false); setRetentionTries((n) => n + 1); }
+  };
+
+  const [phoneControlBusy, setPhoneControlBusy] = useState(false);
+  const setPhoneControl = async (on: boolean) => {
+    setPhoneControlBusy(true);
+    try {
+      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { phone_control: on } });
+      setInfo((i) => (i ? { ...i, phone_control: r.phone_control === true } : i));
+    } catch (e) {
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally {
+      setPhoneControlBusy(false);
+    }
   };
 
   const [suggestBusy, setSuggestBusy] = useState(false);
@@ -907,6 +921,14 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
         <Group title={t("settings-assistantsettings.recent_task_chats_title")} footer={t("settings-assistantsettings.recent_task_chats_footer")} anchor="recent-task-chats">
           <Row label={t("settings-assistantsettings.recent_task_chats")}>
             <Switch on={info.recent_task_chats} onChange={(on) => void setRecentTaskChats(on)} disabled={recentBusy} label={t("settings-assistantsettings.recent_task_chats")} />
+          </Row>
+        </Group>
+      )}
+
+      {typeof info?.phone_control === "boolean" && (
+        <Group anchor="phone-control" footer={t("settings-assistantsettings.phone_control_footer")}>
+          <Row label={t("settings-assistantsettings.phone_control")}>
+            <Switch on={info.phone_control} onChange={(on) => void setPhoneControl(on)} disabled={phoneControlBusy} label={t("settings-assistantsettings.phone_control")} />
           </Row>
         </Group>
       )}

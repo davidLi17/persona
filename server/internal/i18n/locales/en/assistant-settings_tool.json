@@ -1,4 +1,6 @@
 {
+  "title_phone_control": "Allow remote phone control",
+  "change_phone_control": "Allow authorized extensions to view and operate paired Android phones ({before} → {after})",
   "title_dashboards": "Let Persona make dashboards",
   "title_modules": "Built-in modules",
   "change_modules": "Built-in modules: {before} → {after}. Applies at the next manager start; the running process is unchanged.",
