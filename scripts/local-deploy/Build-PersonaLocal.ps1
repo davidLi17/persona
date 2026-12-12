@@ -1,9 +1,11 @@
-﻿#Requires -Version 7.0
+#Requires -Version 7.0
 param(
     [string]$Source,
     [string]$Stage,
     [string]$Version,
     [string]$Commit,
+    [switch]$AllowAdditiveMigrations,
+    [string]$MigrationProof,
     [switch]$RebuildWeb,
     [ValidateSet('production', 'development-update')][string]$WebMode = 'production',
     [switch]$VerifyOnly,
@@ -65,7 +67,13 @@ if ($LASTEXITCODE -ne 0 -or $sourceBranch -cne 'self-deploy/main') {
 }
 $baseline = Invoke-RestMethod 'http://127.0.0.1:18660/api/v1/health' -NoProxy
 if (!$baseline.ok) { throw 'Running Hub is unhealthy.' }
-Assert-PersonaSourceLine $Source $Commit $baseline.commit
+$files = @(Assert-PersonaSourceLine $Source $Commit $baseline.commit -AllowAdditiveMigrations:$AllowAdditiveMigrations)
+$proof = $null
+if ($files.Count) {
+    if (!$MigrationProof) { throw '请用 -MigrationProof 指定隔离库验证记录。' }
+    $proof = Get-Content -LiteralPath $MigrationProof -Raw -Encoding utf8 | ConvertFrom-Json -DateKind String
+    Assert-PersonaCompatibility $Source $Commit $baseline $proof
+}
 $liveWeb = 'C:\Users\Administrator\AppData\Local\PersonaLocal\hub\web'
 $webHash = (Get-FileHash -LiteralPath "$liveWeb\index.html").Hash
 $dist = Join-Path $Source 'server\internal\hub\webdist'
@@ -111,7 +119,7 @@ $after = Invoke-RestMethod 'http://127.0.0.1:18660/api/v1/health' -NoProxy
 if ($after.version -cne $baseline.version -or $after.commit -cne $baseline.commit -or [string]$after.build -cne [string]$baseline.build -or (Get-FileHash -LiteralPath "$liveWeb\index.html").Hash -cne $webHash) { throw 'Running release or UI changed during build; do not deploy.' }
 $hub = Get-Item -LiteralPath 'E:\tools\persona-local\bin\personad.exe'
 $node = Get-Item -LiteralPath 'C:\Users\Administrator\.persona\bin\personad.exe'
-[ordered]@{schema=1;version=$Version;channel='release';build=$build;commit=$Commit;sha256=(Get-FileHash -LiteralPath $exe).Hash;bytes=(Get-Item -LiteralPath $exe).Length;web_index_sha256=$candidateWebHash;baseline=$baseline;baseline_hub_hash=(Get-FileHash -LiteralPath $hub.FullName).Hash;baseline_hub_bytes=$hub.Length;baseline_node_hash=(Get-FileHash -LiteralPath $node.FullName).Hash;baseline_node_bytes=$node.Length;database_migrations=@();web_rebuilt=[bool]$RebuildWeb;web_mode=$(if ($RebuildWeb) { $WebMode } else { $null });web_reused_from_running_version=$(if ($RebuildWeb) { $null } else { $baseline.version });runtime_dist=(Join-Path $Source 'server\internal\runtimepkg\dist')} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Stage\manifest.json" -Encoding utf8
+[ordered]@{schema=1;version=$Version;channel='release';build=$build;commit=$Commit;sha256=(Get-FileHash -LiteralPath $exe).Hash;bytes=(Get-Item -LiteralPath $exe).Length;web_index_sha256=$candidateWebHash;baseline=$baseline;baseline_hub_hash=(Get-FileHash -LiteralPath $hub.FullName).Hash;baseline_hub_bytes=$hub.Length;baseline_node_hash=(Get-FileHash -LiteralPath $node.FullName).Hash;baseline_node_bytes=$node.Length;database_migrations=$files;migration_compatibility=$proof;web_rebuilt=[bool]$RebuildWeb;web_mode=$(if ($RebuildWeb) { $WebMode } else { $null });web_reused_from_running_version=$(if ($RebuildWeb) { $null } else { $baseline.version });runtime_dist=(Join-Path $Source 'server\internal\runtimepkg\dist')} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Stage\manifest.json" -Encoding utf8
 & $exe version -v
 if ($LASTEXITCODE -ne 0) { throw 'Built personad version check failed.' }
 Write-Host "Verified build ready: $Stage"

@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.5
+#Requires -Version 7.5
 $script:PersonaPwsh = 'E:\tools\pwsh-7.7.0\pwsh.exe'
 $script:PersonaPg = 'E:\tools\persona-local\postgresql-18.7\pgsql\bin'
 $script:PersonaUtf8 = [Text.UTF8Encoding]::new($false, $true)
@@ -105,7 +105,50 @@ function Open-PersonaDeploymentLock([string]$Path, [string]$Purpose, [string]$Ru
     } catch { $handle.Dispose(); throw }
 }
 
-function Assert-PersonaSourceLine([string]$Repository, [string]$Commit, [string]$LiveCommit) {
+function Get-PersonaAdditions([string]$Repository, [string]$Commit, [string]$LiveCommit) {
+    $changes = @(& git -C $Repository diff --no-renames --name-status $LiveCommit $Commit -- server/internal/db/migrations)
+    if ($LASTEXITCODE) { throw '无法核对迁移文件。' }
+    $tables = @{}
+    # Small SQL subset: simple columns, literal IN checks, primary keys and plain indexes on new tables.
+    $id = '[a-z_][a-z0-9_]*'
+    $names = "$id(?:\s*,\s*$id)*"
+    $values = "'[a-z0-9_-]+'(?:\s*,\s*'[a-z0-9_-]+')*"
+    $column = "$id\s+(?:text|bigint|integer|boolean|date|timestamptz|uuid|jsonb)(?:\s+NOT\s+NULL)?(?:\s+CHECK\s*\(\s*$id\s+IN\s*\(\s*$values\s*\)\s*\))?"
+    $item = "(?:$column|PRIMARY\s+KEY\s*\(\s*$names\s*\))"
+    foreach ($change in $changes) {
+        if ($change -cnotmatch '^A\t(server/internal/db/migrations/(manager|hub)/[0-9]+_[a-z0-9_]+\.sql)$') {
+            throw "仅允许增加迁移文件：$change"
+        }
+        $file = $Matches[1]
+        $part = $Matches[2]
+        $sql = (& git -C $Repository show "$Commit`:$file") -join "`n"
+        if ($LASTEXITCODE -or !$sql.Trim()) { throw "迁移为空或不可读：$file" }
+        foreach ($statement in ($sql.Trim() -replace ';\s*$','') -split ';') {
+            if ($statement -match "^\s*CREATE\s+TABLE\s+($id)\s*\(\s*$item(?:\s*,\s*$item)*\s*\)\s*$") {
+                $tables["$part/$($Matches[1])"] = $true
+            } elseif ($statement -match "^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+$id\s+ON\s+($id)\s*\(\s*$names\s*\)\s*$" -and $tables["$part/$($Matches[1])"]) {
+                continue
+            } else { throw "仅允许新建表及其普通索引：$file" }
+        }
+        $file
+    }
+}
+
+function Assert-PersonaCompatibility($Repository, $Commit, $Live, $Proof) {
+    if ($Proof.candidate.ok -ne $true -or $Proof.candidate.commit -cnotmatch '^[a-f0-9]{40}$' -or
+        $Proof.candidate.table_and_ledger -cne '1|1' -or $Proof.baseline.table_and_ledger -cne '0|0') {
+        throw '缺少隔离库迁移验证记录。'
+    }
+    & git -C $Repository diff --quiet $Proof.candidate.commit $Commit -- server
+    if ($LASTEXITCODE) { throw '服务端代码与隔离验证版本不同。' }
+    $verified = @($Proof.rollbacks | Where-Object {
+        $_.ok -eq $true -and $_.commit -ceq $Live.commit -and $_.version -ceq $Live.version -and
+        $_.table_and_ledger -ceq '1|1' -and $_.assistant_connected -eq $true
+    })
+    if (!$verified.Count) { throw '缺少当前线上版本在迁移后正常启动的验证记录。' }
+}
+
+function Assert-PersonaSourceLine([string]$Repository, [string]$Commit, [string]$LiveCommit, [switch]$AllowAdditiveMigrations) {
     foreach ($hash in @($Commit,$LiveCommit)) {
         if ($hash -cnotmatch '^[a-fA-F0-9]{40}$') { throw '提交号缺失或不是完整提交号，拒绝部署。' }
         & git -C $Repository cat-file -e "$hash^{commit}" 2>$null
@@ -115,18 +158,17 @@ function Assert-PersonaSourceLine([string]$Repository, [string]$Commit, [string]
     if ($LASTEXITCODE -ne 0) { throw '会退回线上已有提交：线上提交不是待部署提交的祖先，拒绝部署。' }
     & git -C $Repository merge-base --is-ancestor $Commit refs/heads/self-deploy/main
     if ($LASTEXITCODE -ne 0) { throw '待部署提交不在 self-deploy/main 上，拒绝部署。' }
-    # Generic binary rollback cannot undo a schema/data migration safely.
-    $migrations = @(& git -C $Repository diff --name-only $LiveCommit $Commit -- server/internal/db/migrations)
-    if ($LASTEXITCODE -ne 0 -or $migrations.Count) {
-        throw '包含数据库迁移，固定入口拒绝停服；需要单独制定迁移恢复方案。'
-    }
+    $files = @(Get-PersonaAdditions $Repository $Commit $LiveCommit)
+    if ($files.Count -and !$AllowAdditiveMigrations) { throw '包含数据库迁移，默认拒绝。' }
+    return $files
 }
 
-function Assert-PersonaCandidate($Layout, $Candidate, [string]$Stage, [string]$Repository) {
-    if (@($Candidate.database_migrations).Count -ne 0) { throw '清单包含数据库迁移，拒绝部署。' }
+function Assert-PersonaCandidate($Layout, $Candidate, [string]$Stage, [string]$Repository, [switch]$AllowAdditiveMigrations) {
     $live = Get-PersonaHealth $Layout
     if (!$live.ok) { throw '线上健康检查失败，拒绝部署。' }
-    Assert-PersonaSourceLine $Repository $Candidate.commit $live.commit
+    $files = @(Assert-PersonaSourceLine $Repository $Candidate.commit $live.commit -AllowAdditiveMigrations:$AllowAdditiveMigrations)
+    if (($files -join "`n") -cne ($Candidate.database_migrations -join "`n")) { throw '清单与实际迁移不同。' }
+    if ($files.Count) { Assert-PersonaCompatibility $Repository $Candidate.commit $live $Candidate.migration_compatibility }
     if (!(Test-PersonaBuild $live $Candidate.baseline)) { throw '构建时基线与当前线上不同，请重新构建。' }
     Assert-PersonaHash $Layout.HubExe $Candidate.baseline_hub_hash $Candidate.baseline_hub_bytes
     Assert-PersonaHash $Layout.NodeExe $Candidate.baseline_node_hash $Candidate.baseline_node_bytes
@@ -258,7 +300,7 @@ function Invoke-PersonaStoppedOperation($Context, [scriptblock]$Operation) {
     }
 }
 
-function Invoke-PersonaDeployment([string]$Stage, [string]$Repository, [string]$Root, [switch]$PreflightOnly) {
+function Invoke-PersonaDeployment([string]$Stage, [string]$Repository, [string]$Root, [switch]$PreflightOnly, [switch]$AllowAdditiveMigrations) {
     $run = Join-Path $Root ('deployment-runs\' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8))
     New-PersonaPrivateDirectory $run
     $script:PersonaRun = $run
@@ -276,7 +318,11 @@ function Invoke-PersonaDeployment([string]$Stage, [string]$Repository, [string]$
         $Stage = (Get-Item -LiteralPath $Stage).FullName
         $layout = Get-PersonaLayout
         $candidate = Read-PersonaStage $layout "$Stage\personad.exe"
-        Assert-PersonaCandidate $layout $candidate $Stage $Repository
+        Assert-PersonaCandidate $layout $candidate $Stage $Repository -AllowAdditiveMigrations:$AllowAdditiveMigrations
+        $result['commit']=$candidate.commit
+        $result['version']=$candidate.version
+        $result['database_migrations']=@($candidate.database_migrations)
+        if ($result.database_migrations.Count) { $result['migration_compatibility']=$candidate.migration_compatibility }
         $services = Get-PersonaServices @(Get-PersonaInventory $layout) -Required
         if (!$PreflightOnly) { Assert-PersonaIndependentCaller $services }
         $baseline = $candidate.baseline
@@ -287,7 +333,7 @@ function Invoke-PersonaDeployment([string]$Stage, [string]$Repository, [string]$
         Invoke-PersonaSnapshot "$run\online-preflight"
         New-PersonaRestorePoint $context "$run\restore-point"
         # Validate the immutable restore point again after shutdown.
-        Assert-PersonaCandidate $layout $candidate $Stage $Repository
+        Assert-PersonaCandidate $layout $candidate $Stage $Repository -AllowAdditiveMigrations:$AllowAdditiveMigrations
         Assert-PersonaReady $layout $baseline
         $swaps = @(New-PersonaSwap "$Stage\personad.exe" $layout.HubExe $candidate;
             New-PersonaSwap "$Stage\personad.exe" $layout.NodeExe $candidate)
