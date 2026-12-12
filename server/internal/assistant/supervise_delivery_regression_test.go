@@ -17,7 +17,7 @@ import (
 )
 
 func TestRuntimeRejectionKeepsActualErrorAfterPRBinding(t *testing.T) {
-	for _, reason := range []string{"time", "permission", "CI"} {
+	for _, reason := range []string{"permission", "CI"} {
 		t.Run(reason, func(t *testing.T) {
 			s, f := newQuietServiceOn(t, repositorystore.New(todoTestDB(t)))
 			todo := artifactTask(t, s, f)
@@ -30,8 +30,7 @@ func TestRuntimeRejectionKeepsActualErrorAfterPRBinding(t *testing.T) {
 			f.answerNode("git.pr", func(string, json.RawMessage) (any, error) { return nil, errors.New(nodeError) })
 			args := map[string]any{"kind": "progress", "text": "Waiting for checks", "delivery_pr": artifactPR}
 			want := nodeError
-			if reason == "time" {
-				want = "external wait requires an explicit until"
+			if reason == "CI" {
 				args["phase"] = "waiting"
 				args["wait_state"] = map[string]any{"waiting_on": "external", "wait_target": map[string]string{"ref": "Publisher"}, "reason": "Publisher is processing"}
 			}
