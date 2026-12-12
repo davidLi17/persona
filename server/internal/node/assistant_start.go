@@ -321,7 +321,14 @@ func (n *Node) assistantCLICommand(shell, launcher, cwd string, itself bool, arg
 	}
 	argv := append([]string{shell, shellFlag(shell), `echo ` + assistantShellReady + `; ` + command + ` "$@"`, "persona"}, args...)
 	if runtime.GOOS == "windows" {
-		argv = shellCLICommand(context.Background(), shell, "[Console]::Out.WriteLine("+powerShellQuote(assistantShellReady)+"); "+command, args).Args
+		env = osproc.PowerShellEnvironment(shell, env)
+		env = append(withoutEnv(env, []string{claudePowerShellToolEnv}), claudePowerShellToolEnv+"=1")
+		// Profiles may replace PATH after startup. Restore the assistant's managed commands.
+		prefix := ""
+		if bin := envValue(env, "PERSONA_ASSISTANT_BIN"); bin != "" && envValue(env, "PERSONA_ASSISTANT") == "1" {
+			prefix = "$env:PATH = " + powerShellQuote(bin+string(os.PathListSeparator)) + " + $env:PATH; "
+		}
+		argv = shellCLICommand(context.Background(), shell, prefix+"[Console]::Out.WriteLine("+powerShellQuote(assistantShellReady)+"); "+command, args).Args
 	}
 	if _, managed := n.managedLauncher(launcher); !managed {
 		base := env
