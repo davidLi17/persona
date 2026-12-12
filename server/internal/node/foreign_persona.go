@@ -54,9 +54,11 @@ func ownPersonaFor(home string, dataDirs ...string) ownPersona {
 	if home != "" {
 		add(filepath.Join(home, ".persona"))
 		add(filepath.Join(home, compat.StateDir))
-		real := realHome(home)
-		if real == "" && proto.WindowsPath(home) {
-			real = openWorkspaceDirectory(home)
+		// EvalSymlinks may expand a short Windows name but leave a junction
+		// unresolved. Ask Windows for the physical home first.
+		real := openWorkspaceDirectory(home)
+		if real == "" {
+			real = realHome(home)
 		}
 		if real != "" {
 			add(filepath.Join(real, ".persona"))
