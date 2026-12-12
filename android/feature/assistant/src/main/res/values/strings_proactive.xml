@@ -149,10 +149,13 @@
     </plurals>
 
     <!-- Runs and failures -->
-    <string name="assistant_proactive_outcome_ran">Ran</string>
+    <string name="assistant_proactive_outcome_accepted">Accepted</string>
+    <string name="assistant_proactive_outcome_running">Running</string>
+    <string name="assistant_proactive_outcome_unconfirmed">Result unconfirmed</string>
+    <string name="assistant_proactive_outcome_ran">Completed</string>
     <string name="assistant_proactive_outcome_failed">Didn\'t run</string>
     <string name="assistant_proactive_outcome_skipped">Skipped</string>
-    <string name="assistant_proactive_outcome_unknown">No result recorded</string>
+    <string name="assistant_proactive_outcome_unknown">Unknown</string>
     <string name="assistant_proactive_run_manually">Run manually</string>
     <string name="assistant_proactive_failed_because">Didn\'t run: %1$s</string>
     <string name="assistant_proactive_run_manually_suffix">%1$s (run manually)</string>

@@ -140,10 +140,13 @@
     </plurals>
 
     <!-- Runs and failures -->
-    <string name="assistant_proactive_outcome_ran">実行済み</string>
+    <string name="assistant_proactive_outcome_accepted">受付済み</string>
+    <string name="assistant_proactive_outcome_running">実行中</string>
+    <string name="assistant_proactive_outcome_unconfirmed">結果未確認</string>
+    <string name="assistant_proactive_outcome_ran">完了</string>
     <string name="assistant_proactive_outcome_failed">実行できませんでした</string>
     <string name="assistant_proactive_outcome_skipped">スキップ済み</string>
-    <string name="assistant_proactive_outcome_unknown">結果の記録なし</string>
+    <string name="assistant_proactive_outcome_unknown">不明</string>
     <string name="assistant_proactive_run_manually">手動で実行</string>
     <string name="assistant_proactive_failed_because">実行できませんでした：%1$s</string>
     <string name="assistant_proactive_run_manually_suffix">%1$s（手動で実行）</string>

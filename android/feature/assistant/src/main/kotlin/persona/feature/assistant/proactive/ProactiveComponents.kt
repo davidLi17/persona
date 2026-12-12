@@ -165,12 +165,14 @@ internal fun RunRow(
     val (icon, tint) = when (outcome) {
         RunOutcome.Ran -> PhIcons.CheckCircle to palette.done.dot
         RunOutcome.Failed -> PhIcons.WarningCircle to palette.danger.dot
-        RunOutcome.Skipped -> PhIcons.ClockCountdown to palette.ink3
+        RunOutcome.Accepted, RunOutcome.Running, RunOutcome.Unconfirmed, RunOutcome.Skipped -> PhIcons.ClockCountdown to palette.ink3
         RunOutcome.Unknown -> PhIcons.Question to palette.ink3
     }
     JGroupItem(position) {
         JRow(
-            title, subtitle = listOf(time, run.detail(say)).filter { it.isNotBlank() && it != title }.joinToString("\n"), subtitleLines = 3,
+            title, subtitle = listOf(time, if (outcome == RunOutcome.Ran) {
+                listOf(say.string(outcome.word), run.detail(say)).distinct().joinToString(" · ")
+            } else run.detail(say)).filter { it.isNotBlank() && it != title }.joinToString("\n"), subtitleLines = 3,
             leading = { JIcon(icon, stringResource(outcome.word), size = Tokens.Space.xl, tint = tint, selected = true) },
             onClick = conversation?.let { key -> { onOpen(key) } },
         )
