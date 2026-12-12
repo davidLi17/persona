@@ -7,7 +7,7 @@ import (
 )
 
 func init() {
-	Routes = append(Routes, "PATCH /api/v1/assistant/memory/{name}")
+	Routes = append(Routes, "PATCH /api/v1/assistant/memory/{name}", "GET /api/v1/assistant/memory/improvements")
 }
 
 // MemoryCard is the app's structured view of one memory on the assistant's computer.

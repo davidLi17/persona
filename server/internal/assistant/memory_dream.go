@@ -44,6 +44,11 @@ func (s *Service) memoryDreamLoop(ctx context.Context) {
 // and separate durable progress keys, so an early return in main-chat memory dreaming (e.g.
 // no new main-session user text) never blocks communication_style distillation.
 func (s *Service) memoryDreamTick(ctx context.Context) {
+	// Owner decisions are already active. Only check their evidence here,
+	// independently of the two opt-in model passes below.
+	review, stop := context.WithTimeout(ctx, 12*time.Second)
+	s.reviewImprovements(review)
+	stop()
 	run, cancel := context.WithTimeout(ctx, 90*time.Second)
 	s.memoryDream(run)
 	cancel()

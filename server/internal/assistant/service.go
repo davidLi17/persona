@@ -358,6 +358,7 @@ type Service struct {
 	main             mainBook               // start.go
 	mainAutoCompact  mainAutoCompactBook    // main_auto_compact.go
 	memoryDreamQuiet atomic.Bool            // memory_dream.go: coalesces no-input logs
+	memoryReview     atomic.Pointer[improvementCache]
 	archived         archiveBook            // conversations.go
 	tags             conversationTagsBook   // conversation_tags.go
 	directionFilings directionSessionsBook  // direction_sessions.go
