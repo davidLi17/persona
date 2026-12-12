@@ -215,8 +215,12 @@ func turnsOf(items []proto.Item, from, to time.Time, idle bool) []turn {
 			}
 		}
 	}
-	if idle && reply != nil {
-		end(reply.TS)
+	if idle {
+		if reply != nil {
+			end(reply.TS)
+		} else if narration != nil {
+			end(narration.TS)
+		}
 	}
 	return out
 }
@@ -237,7 +241,11 @@ func lineOf(reply string) string {
 // agentName is the session's own title, "" when it has none (the node then gives the directory's name or Claude
 // Code's default).
 func agentName(c proto.Session) string {
-	if t := strings.TrimSpace(c.Title); t != "" && t != "Claude Code" && t != proto.NodeBase(c.Cwd) {
+	t := strings.TrimSpace(c.Title)
+	if t == "\\" && proto.WindowsPath(c.Cwd) && strings.HasSuffix(proto.NodeClean(c.Cwd), "\\") {
+		return ""
+	}
+	if t != "" && t != "Claude Code" && t != proto.NodeBase(c.Cwd) {
 		return t
 	}
 	return ""
