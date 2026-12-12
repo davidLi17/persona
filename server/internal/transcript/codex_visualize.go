@@ -3,6 +3,8 @@ package transcript
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Codex's bundled visualize plugin references a self-contained HTML fragment in its final reply with a private-use
@@ -90,24 +92,6 @@ func splitVisualizations(text string) (string, []VisualizationRef) {
 	return clean, refs
 }
 
-// isAbsVisualizationPath reports whether p is an absolute path on either Unix (/...) or Windows (drive C:\... / C:/...
-// or UNC \\server\share\...), independent of the host OS parsing the transcript.
-func isAbsVisualizationPath(p string) bool {
-	if strings.HasPrefix(p, "/") {
-		return true
-	}
-	if len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
-		c := p[0] | 0x20
-		return 'a' <= c && c <= 'z'
-	}
-	tail, ok := strings.CutPrefix(p, `\\`)
-	if !ok {
-		return false
-	}
-	parts := strings.FieldsFunc(tail, func(r rune) bool { return r == '\\' || r == '/' })
-	return len(parts) >= 2 && !strings.ContainsAny(tail[:1], `\/`)
-}
-
 // parseVisualizationRef decodes one marker's JSON object. It accepts only an absolute path and the known modes.
 func parseVisualizationRef(raw string) (VisualizationRef, bool) {
 	var v struct {
@@ -118,7 +102,7 @@ func parseVisualizationRef(raw string) (VisualizationRef, bool) {
 	if err := json.Unmarshal([]byte(raw), &v); err != nil {
 		return VisualizationRef{}, false
 	}
-	if v.Path == "" || !isAbsVisualizationPath(v.Path) {
+	if v.Path == "" || !proto.NodeAbs(v.Path) {
 		return VisualizationRef{}, false
 	}
 	if v.Mode != "" && v.Mode != VisualizationModeWide {
