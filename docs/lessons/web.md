@@ -1,5 +1,13 @@
 # Lessons: web UI and interactions
 
+## Resolve source references before sending file paths to a node (#28699)
+
+Markdown encodes Windows backslashes as `%5C` before the URL transform runs. Test the rendered link, not only the
+path helper. Decode a supported Windows file URI into a drive path, remove a literal `:line[:column]` before URL
+decoding, and carry the line separately through the file panel and its nested Markdown links. An encoded colon in
+a filename is not a source suffix. Keep `file:` acceptance scoped to a known machine or file viewer, and reject
+remote URI authorities; a file on a remote node must never launch an editor on the browser's computer.
+
 ## Queue acceptance must not drop pre-echo handoff continuity (#22388)
 
 Deleting local `pending`, outbox, and `message_send` tracking when `QueuePanel.onAccepted` sees a queued send leaves a

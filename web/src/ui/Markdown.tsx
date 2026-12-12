@@ -5,7 +5,7 @@ import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import type { PluggableList } from "unified";
 import { clickLink, linkHref, linkRoute, prefetchLink } from "../lib/links";
 import { fileDownloadURL } from "../lib/api";
-import { isMachineRef, isWindowsDrivePath, linkLine, resolveRef } from "../lib/files";
+import { isMachineRef, isWindowsDrivePath, linkLine, resolveRef, windowsFilePath } from "../lib/files";
 import { useLinkManager } from "../lib/manager-choice";
 import { openPanel, useReadOnlyFile } from "../lib/panel";
 import remarkMath from "remark-math";
@@ -342,6 +342,10 @@ export function markdownUrl(url: string): string {
   if (isWindowsDrivePath(url)) return url;
   const kind = linkRoute(url).kind;
   return kind === "session" || kind === "app" ? url : defaultUrlTransform(url);
+}
+
+function machineMarkdownUrl(url: string): string {
+  return windowsFilePath(url) ? url : markdownUrl(url);
 }
 
 export const MarkdownFileLinks = createContext<((ref: string) => void) | null>(null);
@@ -838,6 +842,8 @@ function LongMarkdown({ text, ...props }: RenderProps) {
 
 function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, lineBreaks, askImages, readOnly, replyItem, over }: RenderProps) {
   const inheritedReadOnly = useReadOnlyFile();
+  const openFile = useContext(MarkdownFileLinks);
+  const urlTransform = mid || openFile ? machineMarkdownUrl : markdownUrl;
   const ro = Boolean(readOnly || inheritedReadOnly);
   const components = useMemo<Components>(() => {
     const base = mid ? componentsFor(mid, cwd, ro) : markdownComponents;
@@ -880,8 +886,8 @@ function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, lineBre
     () =>
       chunks || !markdownCache.on
         ? null
-        : cachedMarkdown(markdownKey(md, `${katex ? "katex" : ""}|${highlight ? "highlight" : ""}|${images ? (mid ? "images:local" : "images") : ""}|${mid && ro ? "ro" : ""}|${key}${over ? over.key : ""}`, mid, cwd), { children: md, remarkPlugins, rehypePlugins, components, urlTransform: markdownUrl }),
-    [chunks, md, katex, highlight, images, ro, key, mid, cwd, remarkPlugins, rehypePlugins, components],
+        : cachedMarkdown(markdownKey(md, `${openFile ? "file" : ""}|${katex ? "katex" : ""}|${highlight ? "highlight" : ""}|${images ? (mid ? "images:local" : "images") : ""}|${mid && ro ? "ro" : ""}|${key}${over ? over.key : ""}`, mid, cwd), { children: md, remarkPlugins, rehypePlugins, components, urlTransform }),
+    [chunks, md, katex, highlight, images, ro, key, mid, cwd, remarkPlugins, rehypePlugins, components, openFile, urlTransform],
   );
   return (
     <HighlightWanted.Provider value={fenced && inBlock}>
@@ -903,12 +909,12 @@ function RichMarkdown({ text, small, compact, mid, cwd, streaming, fade, lineBre
       >
         {chunks ? (
           chunks.map((c) => (
-            <StreamChunk key={c.start} start={c.start} content={c.content} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={markdownUrl} fade={wordFade} plain={!streaming} wholeDocument={chunks.length === 1} />
+            <StreamChunk key={c.start} start={c.start} content={c.content} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={urlTransform} fade={wordFade} plain={!streaming} wholeDocument={chunks.length === 1} />
           ))
         ) : tree ? (
           tree
         ) : (
-          <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={markdownUrl}>
+          <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={urlTransform}>
             {md}
           </ReactMarkdown>
         )}
