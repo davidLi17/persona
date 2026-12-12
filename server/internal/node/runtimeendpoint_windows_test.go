@@ -173,7 +173,7 @@ func TestRuntimeEndpointPublishFailurePreservesPrevious(t *testing.T) {
 
 func TestRuntimeEndpointListenerLifecycle(t *testing.T) {
 	dir := t.TempDir()
-	rh := NewRuntimeHost("test", dir, filepath.Join(dir, "runtime.sock"))
+	rh := NewRuntimeHost("test", filepath.Join(dir, "runtime.sock"))
 	rh.logger = log.New(io.Discard, "", 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -188,7 +188,7 @@ func TestRuntimeEndpointListenerLifecycle(t *testing.T) {
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("shutdown left endpoint: %v", err)
 	}
-	next := NewRuntimeHost("test", dir, filepath.Join(dir, "runtime.sock"))
+	next := NewRuntimeHost("test", filepath.Join(dir, "runtime.sock"))
 	next.logger = rh.logger
 	next.SetHandoverPipe(rh.PipeName())
 	nextCtx, nextCancel := context.WithCancel(context.Background())
