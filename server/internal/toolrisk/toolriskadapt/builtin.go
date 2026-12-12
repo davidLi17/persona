@@ -124,9 +124,11 @@ var builtinTools = map[string]toolrisk.Class{
 	"dispatch_start": localWrite,
 
 	// entries/
-	"decision_record": localWrite,
-	"decisions_query": readOnly,
-	"rulebook_read":   readOnly,
+	"decision_record":       localWrite,
+	"decisions_query":       readOnly,
+	"owner_decisions_query": readOnly,
+	"owner_decision_edit":   localWrite,
+	"rulebook_read":         readOnly,
 
 	// files/
 	"file_transfer": localWrite, // overwrite replaces files on the owner's own computer, as an Agent's Write does (no card)

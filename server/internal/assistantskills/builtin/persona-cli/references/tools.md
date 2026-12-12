@@ -26,13 +26,20 @@
 | `repository_add` | Save a repository for this assistant with owner approval. | `personad tool repository_add --help` |
 | `repository_get` | Read this assistant's saved reference by id from repositories_list. | `personad tool repository_get --help` |
 
+## 记忆页「改进」和本人决定
+
+| 工具 | 用途 | 查参入口 |
+|---|---|---|
+| `owner_decisions_query` | 按关键词找现行决定、按编号读取正文和出处。 | `personad tool owner_decisions_query --help` |
+| `owner_decision_edit` | 本人在这里明确纠正后，按现行编号只更正指定字段。 | `personad tool owner_decision_edit --help` |
+
 ## 任务与督办
 
 | 工具 | 一行用途（取自工具说明） | 查参入口 |
 |---|---|---|
 | `concern_report` | Report the outcome of one of the user's concerns (a to-do of kind concern, see todo_list kind concern) and close it: main conversation only. | `personad tool concern_report --help` |
-| `decision_record` | Record {text,scope?,decision:{options[],selected[],rejected[],reason,reversible:bool\|null}}. | `personad tool decision_record --help` |
-| `decisions_query` | memory[] scan: tag ranks hits; project excludes other projects and boosts matches (globals stay). | `personad tool decisions_query --help` |
+| `decision_record` | 向普通决策账本新增结构化选择。要改「改进」请用上面的本人决定工具。 | `personad tool decision_record --help` |
+| `decisions_query` | 查普通决策账本和记忆扩展。查「改进」用 `owner_decisions_query`。 | `personad tool decisions_query --help` |
 | `direction_name` | Name a direction (a leader conversation, one of assistant.leaders, current or ended): main conversation only. | `personad tool direction_name --help` |
 | `leader_progress` | Report your direction's progress to the user's work log: leader conversations only (assistant.leaders). | `personad tool leader_progress --help` |
 | `rulebook_read` | Read the owner's managed rulebooks (read-only). | `personad tool rulebook_read --help` |
