@@ -508,6 +508,13 @@ func (s *Service) keepsPickOn(ctx context.Context, sid, machine string) bool {
 // read refuses nothing.
 func (s *Service) modelPickRefusal(ctx context.Context, machine, name string, lang i18n.Lang, sending bool) error {
 	if proto.IsExternalLauncher(name) {
+		if ctx.Value(inboxAssistantFitKey{}) == true {
+			err := s.inboxLauncherRefusal(ctx, name)
+			if !sending {
+				return refusePick(http.StatusBadRequest, err)
+			}
+			return err
+		}
 		_, err := s.externalTarget(ctx, machine, name)
 		if err != nil && !sending {
 			return refusePick(http.StatusBadRequest, err)
@@ -519,6 +526,9 @@ func (s *Service) modelPickRefusal(ctx context.Context, machine, name string, la
 	case mainChatFits:
 		return nil
 	case mainChatRefused:
+		if !sending && errors.Is(refusal, errInboxLauncherIncompatible) {
+			return refusePick(http.StatusBadRequest, refusal)
+		}
 		if sending {
 			return refusal
 		}

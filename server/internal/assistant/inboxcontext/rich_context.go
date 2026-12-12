@@ -41,7 +41,7 @@ type ItemSnapshot struct {
 	updatedAt    time.Time
 }
 
-// (including a 1-day pad for sent-as-user ledger queries).
+// DraftHistorySince includes one extra day for sent-as-user ledger queries.
 func (s ItemSnapshot) DraftHistorySince(now time.Time) time.Time {
 	anchor := s.updatedAt
 	if anchor.IsZero() {
@@ -267,6 +267,7 @@ func resolveSenderPerson(store *kb.Store, snap ItemSnapshot, chat *kb.Chat) *kb.
 	}
 	return nil
 }
+
 func defaultTaskStateLabel(open bool, language string) string {
 	switch language {
 	case "日本語": // i18n-ignore: matches prompts language selector for Japanese
@@ -318,20 +319,6 @@ func parseKBSinceEntries(raw string) []kbChatEntry {
 		}
 	}
 	return out
-}
-
-func isBroadWorkQuery(s string) bool {
-	lower := strings.ToLower(s)
-	for _, cue := range []string{
-		"progress", "status", "update", "weekly", "sync", "roadmap", "todo", "tasks",
-		"进展", "进度", "同步", "周报", "待办", "近况", "排期", "汇总", // i18n-ignore: matches broad status/progress query cues in Chinese
-		"進捗", "状況", "共有", "週報", "タスク", // i18n-ignore: matches broad status/progress query cues in Japanese
-	} {
-		if strings.Contains(lower, cue) {
-			return true
-		}
-	}
-	return false
 }
 
 func isCJKRune(r rune) bool {
@@ -502,6 +489,7 @@ func clipLines(s string, maxRunes int) string {
 	}
 	return out + "\n…"
 }
+
 func clipRunes(s string, limit int) string {
 	if limit <= 0 || utf8.RuneCountInString(s) <= limit {
 		return s
@@ -515,6 +503,7 @@ func clipRunes(s string, limit int) string {
 	}
 	return s
 }
+
 func BuildRichTaskInputs[T any](raw []T, cancelled func(T) bool, convert func(T) TaskInput) []TaskInput {
 	tasks := make([]TaskInput, 0, len(raw))
 	for _, t := range raw {

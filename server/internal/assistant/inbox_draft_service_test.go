@@ -1,4 +1,6 @@
-package inboxcontext_test
+//go:build !assistant_shard || assistant_inbox
+
+package assistant
 
 import (
 	"context"
@@ -14,7 +16,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/aiwire"
-	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -83,9 +84,6 @@ func (s *draftServiceNoLedgerStore) InboxItem(_ context.Context, id string) ([]b
 func (s *draftServiceNoLedgerStore) StoredInboxSources(context.Context) ([]string, error) {
 	return nil, nil
 }
-func (s *draftServiceNoLedgerStore) StoredInboxSourceLabels(context.Context) ([]db.InboxSourceLabel, error) {
-	return nil, nil
-}
 func (s *draftServiceNoLedgerStore) DeleteInboxSource(context.Context, string, []string) ([]string, error) {
 	return nil, nil
 }
@@ -150,9 +148,6 @@ func (s *draftServiceMemStore) InboxItem(_ context.Context, id string) ([]byte, 
 }
 
 func (s *draftServiceMemStore) StoredInboxSources(context.Context) ([]string, error) { return nil, nil }
-func (s *draftServiceMemStore) StoredInboxSourceLabels(context.Context) ([]db.InboxSourceLabel, error) {
-	return nil, nil
-}
 func (s *draftServiceMemStore) DeleteInboxSource(context.Context, string, []string) ([]string, error) {
 	return nil, nil
 }
@@ -182,17 +177,17 @@ func (s *draftServiceMemStore) SentAsUsersForArchive(_ context.Context, _ string
 
 type draftServiceHub struct {
 	mu    sync.Mutex
-	hello assistant.Hello
+	hello Hello
 	cfg   w.InboxConfig
 }
 
-func (h *draftServiceHub) Hello(context.Context) (assistant.Hello, error) {
+func (h *draftServiceHub) Hello(context.Context) (Hello, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.hello, nil
 }
 
-func (h *draftServiceHub) AppCall(_ context.Context, call assistant.AppCall) (json.RawMessage, error) {
+func (h *draftServiceHub) AppCall(_ context.Context, call AppCall) (json.RawMessage, error) {
 	if call.Method == w.InboxConfigMethod {
 		h.mu.Lock()
 		cfg := h.cfg
@@ -202,20 +197,20 @@ func (h *draftServiceHub) AppCall(_ context.Context, call assistant.AppCall) (js
 	return json.RawMessage(`{}`), nil
 }
 
-func (h *draftServiceHub) DeviceCall(context.Context, assistant.DeviceCall) (json.RawMessage, error) {
+func (h *draftServiceHub) DeviceCall(context.Context, DeviceCall) (json.RawMessage, error) {
 	return json.RawMessage(`{}`), nil
 }
-func (h *draftServiceHub) Tell(string, any) error                         { return nil }
-func (h *draftServiceHub) Broadcast(context.Context, assistant.Broadcast) {}
-func (h *draftServiceHub) InboxChanged(context.Context, w.InboxChanged)   {}
+func (h *draftServiceHub) Tell(string, any) error                       { return nil }
+func (h *draftServiceHub) Broadcast(context.Context, Broadcast)         {}
+func (h *draftServiceHub) InboxChanged(context.Context, w.InboxChanged) {}
 func (h *draftServiceHub) CredentialRevoked(context.Context, string) (bool, error) {
 	return false, nil
 }
-func (h *draftServiceHub) Snapshot(context.Context, assistant.Snapshot) (assistant.SnapshotResult, error) {
-	return assistant.SnapshotResult{}, nil
+func (h *draftServiceHub) Snapshot(context.Context, Snapshot) (SnapshotResult, error) {
+	return SnapshotResult{}, nil
 }
-func (h *draftServiceHub) NotifyRequest(context.Context, assistant.NotifyRequest) (assistant.NotifyResult, error) {
-	return assistant.NotifyResult{}, nil
+func (h *draftServiceHub) NotifyRequest(context.Context, NotifyRequest) (NotifyResult, error) {
+	return NotifyResult{}, nil
 }
 
 type capturedDraftLLM struct {
@@ -226,7 +221,7 @@ type capturedDraftLLM struct {
 	calls     int
 }
 
-func newDraftServiceHarness(t *testing.T, owner, locale, reply string, cfg w.InboxConfig) (*assistant.Service, *kb.Store, *draftServiceMemStore, *capturedDraftLLM) {
+func newDraftServiceHarness(t *testing.T, owner, locale, reply string, cfg w.InboxConfig) (*Service, *kb.Store, *draftServiceMemStore, *capturedDraftLLM) {
 	t.Helper()
 	capLLM := &capturedDraftLLM{}
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -267,7 +262,7 @@ func newDraftServiceHarness(t *testing.T, owner, locale, reply string, cfg w.Inb
 	}
 	st := newDraftServiceMemStore()
 	hub := &draftServiceHub{
-		hello: assistant.Hello{
+		hello: Hello{
 			Owner:  owner,
 			Locale: locale,
 			KB:     &w.KBSettings{},
@@ -275,17 +270,18 @@ func newDraftServiceHarness(t *testing.T, owner, locale, reply string, cfg w.Inb
 		},
 		cfg: cfg,
 	}
-	svc := assistant.New(assistant.Options{
+	svc := New(Options{
 		Hub:     hub,
-		Store:   func() assistant.Store { return st },
+		Store:   func() Store { return st },
 		KB:      &knowledge.Options{Dir: kbDir},
 		Modules: []modapi.Module{},
 		Logf:    func(string, ...any) {},
 	})
+	t.Cleanup(svc.knowledge.End)
 	return svc, kbStore, st, capLLM
 }
 
-func seedInboxItem(t *testing.T, st *draftServiceMemStore, it *assistant.InboxItem) {
+func seedInboxItem(t *testing.T, st *draftServiceMemStore, it *InboxItem) {
 	t.Helper()
 	raw, err := json.Marshal(it)
 	if err != nil {
@@ -296,12 +292,12 @@ func seedInboxItem(t *testing.T, st *draftServiceMemStore, it *assistant.InboxIt
 	}
 }
 
-func seedAndDraft(t *testing.T, svc *assistant.Service, st *draftServiceMemStore, timezone string, it *assistant.InboxItem, instruction string) (int, string) {
+func seedAndDraft(t *testing.T, svc *Service, st *draftServiceMemStore, timezone string, it *InboxItem, instruction string) (int, string) {
 	t.Helper()
 	seedInboxItem(t, st, it)
 	if timezone != "" {
 		tzReq := httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(`{"timezone":"`+timezone+`"}`))
-		tzReq.Header.Set(assistant.RoleHeader, "full")
+		tzReq.Header.Set(RoleHeader, "full")
 		tzRec := httptest.NewRecorder()
 		svc.ServeHTTP(tzRec, tzReq)
 		if tzRec.Code != http.StatusOK {
@@ -310,13 +306,13 @@ func seedAndDraft(t *testing.T, svc *assistant.Service, st *draftServiceMemStore
 	}
 	body, _ := json.Marshal(map[string]string{"instruction": instruction})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/inbox/"+it.ID+"/draft", strings.NewReader(string(body)))
-	req.Header.Set(assistant.RoleHeader, "full")
+	req.Header.Set(RoleHeader, "full")
 	rec := httptest.NewRecorder()
 	svc.ServeHTTP(rec, req)
 	return rec.Code, rec.Body.String()
 }
 
-func createTodoViaAPI(t *testing.T, svc *assistant.Service, title, notes, project string, markDone bool) {
+func createTodoViaAPI(t *testing.T, svc *Service, title, notes, project string, markDone bool) {
 	t.Helper()
 	payload := map[string]any{"title": title, "notes": notes}
 	if project != "" {
@@ -324,7 +320,7 @@ func createTodoViaAPI(t *testing.T, svc *assistant.Service, title, notes, projec
 	}
 	raw, _ := json.Marshal(payload)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/todos", strings.NewReader(string(raw)))
-	req.Header.Set(assistant.RoleHeader, "full")
+	req.Header.Set(RoleHeader, "full")
 	rec := httptest.NewRecorder()
 	svc.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
@@ -348,7 +344,7 @@ func createTodoViaAPI(t *testing.T, svc *assistant.Service, title, notes, projec
 		t.Fatalf("POST /api/v1/todos returned no id: %s", rec.Body.String())
 	}
 	patchReq := httptest.NewRequest(http.MethodPatch, "/api/v1/todos/"+id, strings.NewReader(`{"done":true}`))
-	patchReq.Header.Set(assistant.RoleHeader, "full")
+	patchReq.Header.Set(RoleHeader, "full")
 	patchRec := httptest.NewRecorder()
 	svc.ServeHTTP(patchRec, patchReq)
 	if patchRec.Code != http.StatusOK {
@@ -401,18 +397,18 @@ func TestServiceDraftEnrichesWithKBPersonProjectsTasksTimezoneAndStyle(t *testin
 		{At: now.Add(-24 * time.Hour), Sender: "我", Text: "目前主要在推进数据构建和图谱导出"},
 	})
 
-	it := &assistant.InboxItem{
+	it := &InboxItem{
 		ID:        "chatconn:item_101",
 		Source:    "chatconn",
-		Kind:      assistant.KindDM,
+		Kind:      KindDM,
 		Title:     "Jordan",
 		Sender:    "Jordan",
 		Preview:   "你最近在做什么工作？我记得你有一个文档？",
 		Context:   "飞书会话：Jordan\n[11-19 03:30] Jordan：我正在让 bot-1 去查\n[11-24 22:21] Jordan：你最近在做什么工作？我记得你有一个文档？",
 		Last:      "m1",
 		UpdatedAt: now,
-		Tier:      assistant.TierAction,
-		Connector: &assistant.InboxConnector{
+		Tier:      TierAction,
+		Connector: &InboxConnector{
 			Thread:   "dm:chat_1001",
 			ReplyTo:  "以你的身份回复 Jordan",
 			CanReply: true,
@@ -500,18 +496,18 @@ func TestServiceDraftSupplementsSameChatHistoryAndIsolatesOtherChats(t *testing.
 		{At: now.Add(-10 * 24 * time.Hour), Sender: "Casey", Text: "Morgan 的 ray 表全是糊涂账"},
 	})
 
-	code, body := seedAndDraft(t, svc, st, "UTC", &assistant.InboxItem{
+	code, body := seedAndDraft(t, svc, st, "UTC", &InboxItem{
 		ID:        "chatconn:item_102",
 		Source:    "chatconn",
-		Kind:      assistant.KindDM,
+		Kind:      KindDM,
 		Title:     "Morgan",
 		Sender:    "Morgan",
 		Preview:   "hi ray有推荐的skill吗",
 		Context:   "飞书会话：Morgan\n[11-12 03:00] Morgan：现在只有 cluster-a 可以用\n[11-12 03:04] 我：代理文档链接\n[11-23 08:14] Morgan：hi ray有推荐的skill吗",
 		Last:      "m2",
 		UpdatedAt: now,
-		Tier:      assistant.TierAction,
-		Connector: &assistant.InboxConnector{Thread: "dm:chat_1002", CanReply: true},
+		Tier:      TierAction,
+		Connector: &InboxConnector{Thread: "dm:chat_1002", CanReply: true},
 	}, "")
 	if code != http.StatusOK {
 		t.Fatalf("POST /draft = %d: %s", code, body)
@@ -557,7 +553,7 @@ func TestServiceDraftSparseGroupNoDMLeakAndCasualGroupSuppression(t *testing.T) 
 			{At: now.Add(-20 * time.Minute), Sender: "我", Text: "@Riley 拆分的建议我们在 dc-1 实测了，吞吐没有提高"},
 		})
 
-		code, body := seedAndDraft(t, svc, st, "UTC", &assistant.InboxItem{
+		code, body := seedAndDraft(t, svc, st, "UTC", &InboxItem{
 			ID:        "chatconn:item_103",
 			Source:    "chatconn",
 			Kind:      "reply",
@@ -567,8 +563,8 @@ func TestServiceDraftSparseGroupNoDMLeakAndCasualGroupSuppression(t *testing.T) 
 			Context:   "飞书会话：search-index 压测\n[11-12 05:00] Taylor：@Riley 感觉可能是网关单连接的问题，本地的读延迟很低，但是 connector 延迟很高",
 			Last:      "m3",
 			UpdatedAt: now,
-			Tier:      assistant.TierAction,
-			Connector: &assistant.InboxConnector{
+			Tier:      TierAction,
+			Connector: &InboxConnector{
 				Thread: "group:chat_3001:user_3001",
 				Tags: []connector.Tag{
 					{Key: connector.TagSender, Value: "user_3001", Name: "Taylor"},
@@ -617,18 +613,18 @@ func TestServiceDraftSparseGroupNoDMLeakAndCasualGroupSuppression(t *testing.T) 
 
 		createTodoViaAPI(t, svc, "申请生产白名单", "", "proj-a", false)
 
-		code, body := seedAndDraft(t, svc, st, "UTC", &assistant.InboxItem{
+		code, body := seedAndDraft(t, svc, st, "UTC", &InboxItem{
 			ID:        "chatconn:item_104",
 			Source:    "chatconn",
-			Kind:      assistant.KindMention,
+			Kind:      KindMention,
 			Title:     "团队闲聊群",
 			Sender:    "Jamie",
 			Preview:   "借我 1100 充个 max 会员",
 			Context:   "飞书会话：团队闲聊群\n[11-25 04:26] Pat：活动日 今天有人活动么？\n[11-25 04:27] Jamie：借我 1100 充个 max 会员",
 			Last:      "m4",
 			UpdatedAt: now,
-			Tier:      assistant.TierAction,
-			Connector: &assistant.InboxConnector{Thread: "group:chat_4001:user_4001", CanReply: true},
+			Tier:      TierAction,
+			Connector: &InboxConnector{Thread: "group:chat_4001:user_4001", CanReply: true},
 		}, "")
 		if code != http.StatusOK {
 			t.Fatalf("POST /draft = %d: %s", code, body)
@@ -666,18 +662,18 @@ func TestServiceDraftVisibilityExcludedFailsClosed(t *testing.T) {
 	_ = kbStore.PutChat(&kb.Chat{ID: chatID, Source: "chatconn", SourceID: "chat_secret", Kind: "dm", Name: "Confidential", LastAt: now})
 	_ = kbStore.PutSummary(kb.KindChat, chatID, "TOP_SECRET_EXCLUDED_CHAT")
 
-	code, body := seedAndDraft(t, svc, st, "UTC", &assistant.InboxItem{
+	code, body := seedAndDraft(t, svc, st, "UTC", &InboxItem{
 		ID:        "chatconn:item_105",
 		Source:    "chatconn",
-		Kind:      assistant.KindDM,
+		Kind:      KindDM,
 		Title:     "Confidential",
 		Sender:    "Pat",
 		Preview:   "Top secret ping",
 		Context:   "Pat: Top secret ping",
 		Last:      "m5",
 		UpdatedAt: now,
-		Tier:      assistant.TierAction,
-		Connector: &assistant.InboxConnector{
+		Tier:      TierAction,
+		Connector: &InboxConnector{
 			Thread:   "dm:chat_secret",
 			CanReply: true,
 			Tags:     []connector.Tag{{Key: connector.TagChat, Value: "chat_secret", Name: "Confidential"}},
@@ -709,18 +705,18 @@ func TestServiceDraftUnreadSentLedgerFailsClosedOnHistoryAndStyle(t *testing.T) 
 		{At: now.Add(-2 * time.Hour), Sender: "我", Text: "Potentially AI-sent turn that cannot be verified"},
 	})
 
-	code, body := seedAndDraft(t, svc, st, "UTC", &assistant.InboxItem{
+	code, body := seedAndDraft(t, svc, st, "UTC", &InboxItem{
 		ID:        "chatconn:item_106",
 		Source:    "chatconn",
-		Kind:      assistant.KindDM,
+		Kind:      KindDM,
 		Title:     "Sam",
 		Sender:    "Sam",
 		Preview:   "Quick check?",
 		Context:   "[10:00] Sam: Quick check?",
 		Last:      "m6",
 		UpdatedAt: now,
-		Tier:      assistant.TierAction,
-		Connector: &assistant.InboxConnector{Thread: "dm:chat_ledger_err", CanReply: true},
+		Tier:      TierAction,
+		Connector: &InboxConnector{Thread: "dm:chat_ledger_err", CanReply: true},
 	}, "")
 	if code != http.StatusOK {
 		t.Fatalf("POST /draft = %d: %s", code, body)
@@ -776,39 +772,40 @@ func TestServiceDraftFallbackOwnerStyleWithoutLedger(t *testing.T) {
 	})
 
 	st := &draftServiceNoLedgerStore{inbox: map[string][]byte{}, done: map[string]*time.Time{}}
-	it := &assistant.InboxItem{
+	it := &InboxItem{
 		ID:        "chatconn:item_fallback",
 		Source:    "chatconn",
-		Kind:      assistant.KindDM,
+		Kind:      KindDM,
 		Title:     "Pat",
 		Sender:    "Pat",
 		Preview:   "有空看下吗",
 		Context:   "[10:00] Pat：有空看下吗",
 		Last:      "m7",
 		UpdatedAt: now,
-		Tier:      assistant.TierAction,
-		Connector: &assistant.InboxConnector{Thread: "dm:chat_fallback", CanReply: true},
+		Tier:      TierAction,
+		Connector: &InboxConnector{Thread: "dm:chat_fallback", CanReply: true},
 	}
 	raw, _ := json.Marshal(it)
 	_ = st.PutInboxItem(t.Context(), it.ID, raw, now, nil)
 
 	hub := &draftServiceHub{
-		hello: assistant.Hello{
+		hello: Hello{
 			Owner:  "Alex",
 			Locale: "zh-Hans",
 			KB:     &w.KBSettings{},
 			Models: w.HubModels{AI: aiwire.Config{BaseURL: srv.URL, APIKeyFile: keyFile, Model: "synthetic-model"}},
 		},
 	}
-	svc := assistant.New(assistant.Options{
+	svc := New(Options{
 		Hub:     hub,
-		Store:   func() assistant.Store { return st },
+		Store:   func() Store { return st },
 		KB:      &knowledge.Options{Dir: kbDir},
 		Modules: []modapi.Module{},
 		Logf:    func(string, ...any) {},
 	})
+	t.Cleanup(svc.knowledge.End)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/inbox/"+it.ID+"/draft", strings.NewReader(`{}`))
-	req.Header.Set(assistant.RoleHeader, "full")
+	req.Header.Set(RoleHeader, "full")
 	rec := httptest.NewRecorder()
 	svc.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
