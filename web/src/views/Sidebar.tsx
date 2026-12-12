@@ -1,3 +1,4 @@
+import { endSplitDrag, startSplitDrag } from "../lib/split-drag";
 import { pendingPlanCounts } from "../lib/pending-plan-counts";
 import { loadFeed, useFeed } from "../lib/feed";
 import { chooseAgentRowStyle, chooseAgentSort, useAgentRowStyle, type AgentRowStyle, shareGrouping, useAgentSort, useAgentsDisplay, useAgentsDisplayEditable, useBotmuxHidden, useBotmuxShown, useHideAgentIntroducedUnread, useHubGrouping, type AgentSort, type AgentsDisplay } from "../lib/agents-display";
@@ -623,6 +624,25 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
           {!hideCollapse && (
             <button type="button" onClick={onSearch} aria-label={t("sidebar.search_sessions")} title={`${t("sidebar.search_sessions")} ${searchHint}`} className="touch-hit flex size-7 shrink-0 items-center justify-center rounded-control text-ink-2 transition-[background-color,transform] duration-150 hover:bg-hover hover:text-ink active:scale-[0.96]">
               <Icon name="search" size={16} stroke={1.8} />
+            </button>
+          )}
+          {!narrow && !hideCollapse && (
+            <button
+              type="button"
+              data-sidebar-split-btn
+              aria-label={t("sidebar.open_split")}
+              aria-current={route.name === "split" ? "page" : undefined}
+              title={t("sidebar.open_split")}
+              onClick={() => {
+                navigate({ name: "split" });
+                onNavigate?.();
+              }}
+              className={cx(
+                "touch-hit flex size-7 shrink-0 items-center justify-center rounded-control transition-[background-color,transform] duration-150 hover:bg-hover hover:text-ink active:scale-[0.96]",
+                route.name === "split" ? "bg-hover text-ink" : "text-ink-2",
+              )}
+            >
+              <Icon name="grid" size={15} stroke={1.8} />
             </button>
           )}
           {(narrow || !chats) && <PersonaRow {...mainChat} />}
@@ -2249,7 +2269,7 @@ function PinnedRows({ sessions, movable, render }: { sessions: Session[]; movabl
         data-pin-row={key}
         draggable
         onDragStart={(e) => {
-          e.dataTransfer.effectAllowed = "move";
+          startSplitDrag({ kind: "session", mid: s.machine_id, sid: s.session_id, title: s.title }, e.dataTransfer);
           e.dataTransfer.setData("text/plain", key);
           setDrop({ key, over: key, after: false });
         }}
@@ -2266,7 +2286,7 @@ function PinnedRows({ sessions, movable, render }: { sessions: Session[]; movabl
           if (drop && drop.key !== key) void import("../lib/agent-actions").then((m) => m.movePin(drop.key, key, drop.after));
           setDrop(null);
         }}
-        onDragEnd={() => setDrop(null)}
+        onDragEnd={() => { setDrop(null); endSplitDrag(); }}
         style={{ position: "relative", opacity: drop?.key === key ? 0.5 : undefined }}
       >
         {line !== undefined && <span aria-hidden data-pin-line style={{ ...PIN_LINE, [line ? "bottom" : "top"]: -1.5 }} />}

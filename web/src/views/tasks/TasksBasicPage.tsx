@@ -42,6 +42,7 @@ import {
   type TaskSummary,
 } from "../../features/tasks";
 import { TaskDetailView } from "./TaskDetailView";
+import { clearShownTaskAgents, useTaskPaneLayout } from "./tasks-session-layout";
 import { useTasksSplitWidth } from "./tasks-split-layout";
 import { TasksViewSwitcher, type TasksViewMode } from "./TasksViewSwitcher";
 import "./tasks-core.css";
@@ -161,6 +162,9 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
   const quickInputRef = useRef<HTMLInputElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const detailHostRef = useRef<HTMLDivElement>(null);
+  const panes = useTaskPaneLayout(detailHostRef, narrow, Boolean(selectedId));
+  useEffect(() => clearShownTaskAgents, []);
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const loadingMoreRef = useRef(false);
@@ -533,6 +537,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
 
   const detailPaneElement = selectedId ? (
     <TaskDetailView
+      panes={panes}
       taskId={selectedId}
       manager={routeManager || listManager}
       canWrite={!detailCapability.known || detailCapability.canWrite}
@@ -888,7 +893,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
         />
 
         {showDetailPane && selectedId && (
-          <div key="tasks-shared-detail" className="tasks-core-detail-host">
+          <div ref={detailHostRef} key="tasks-shared-detail" className="tasks-core-detail-host">
             {detailPaneElement}
           </div>
         )}

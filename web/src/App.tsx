@@ -28,6 +28,8 @@ import { resolveSessionLink, sessionLinkRoute, type SessionLink } from "./lib/se
 import { engineSwitchHome } from "./lib/engine-switch";
 import { askSubagentPanel, followChildSession, splitSubagentLink } from "./lib/subagent-link";
 import { href, inWorkView, navigate, onLinkClick, type Route, routePath, stripExtensionState, useRoute, withWorkView } from "./lib/router";
+import { mainConversationMachine } from "./lib/feed-cache";
+import { endSplitDrag, readSplitDragPayload, useActiveSplitDrag } from "./lib/split-drag";
 import { agentChatKey, noteChatShown, personaChatKey } from "./lib/recent-chats";
 import { ago, sessionTitle, shortPath } from "./lib/format";
 import type { Session } from "./lib/types";
@@ -107,6 +109,7 @@ const SidebarPeek = lazyPage(() => import("./views/SidebarPeek").then((m) => m.d
 const AgentsView = lazyPage(() => import("./views/agents/AgentsView").then((m) => m.AgentsView), { routes: ["agents"] });
 const AgentArchives = lazyPage(() => import("./views/agents/AgentArchives").then((m) => m.AgentArchives), { routes: ["agent-archives"] });
 const CompareRuns = lazyPage(() => import("./views/CompareRuns").then((m) => m.CompareRuns), { routes: ["compare"] });
+const SplitStage = lazyPage(() => import("./views/SplitStage").then((m) => m.SplitStage), { routes: ["split"] });
 const RequestPage = lazyPage(() => import("./views/RequestPage").then((m) => m.RequestPage), { routes: ["request"] });
 const WorkspaceBoard = lazyPage(() => import("./views/WorkspaceBoard").then((m) => m.WorkspaceBoard), { routes: ["workspace-board"] });
 const Machines = lazyPage(() => import("./views/Machines").then((m) => m.Machines), { routes: ["machines", "machine"] });
@@ -631,6 +634,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   // the conversation on the page goes first among the recently opened ones, ⌘K's first group (#2191): an Agent's, or a
   // Persona conversation (the main one when the page names none); any other page shows none
   const personaMain = useStore((s) => s.assistant?.main ?? "");
+  const mainMachine = useStore((s) => mainConversationMachine(s.assistant));
   const personaShown = route.name === "persona" ? (route.sid || personaMain) : "";
   const shownChat = pane ? agentChatKey(pane.mid, pane.sid) : personaShown ? personaChatKey(personaShown) : "";
   useEffect(() => noteChatShown(shownChat), [shownChat]);
@@ -651,7 +655,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   const title =
     inWorkView(route) || route.name === "terminal" ? t("work-entry.title") : pane ? agentTitle || "Agent" : route.name === "persona" ? "Persona" : route.name === "persona-new" ? t("app.title_new_chat") : route.name === "history" ? t("app.title_history") : route.name === "module" ? moduleTitle(route) ?? t("app.title_home") : route.name === "track" ? trackTitle || t("app.title_space") : route.name === "track-new" ? t("app.title_new_space") : route.name === "profile" ? t("app.title_profile") : route.name === "inbox" ? t("app.title_inbox") : route.name === "messages" ? t("app.title_messages") : route.name === "starred" ? t("starred.title")
       : route.name === "request" ? t("app.title_request") : route.name === "routines" ? t("app.title_routines") : route.name === "kb" ? t("app.title_kb") : route.name === "workspace-board" ? t("app.title_workspace_board") : route.name === "todos" ? t("app.title_todos") : route.name === "tasks" ? t("sidebar.nav_tasks") : route.name === "machines" || route.name === "machine" ? t("app.title_machines") : route.name === "space" ? route.space : route.name === "settings" || route.name === "lark-oauth" ? t("app.title_settings") : route.name === "authorize-browser" ? t("app.title_authorize_browser")
-      : route.name === "agents" ? t("app.title_agents") : route.name === "agent-list" ? "Agents" : route.name === "agent-archives" ? t("app.title_agent_archives") : route.name === "compare" ? t("app.title_compare_runs") : route.name === "extension" ? extensionTitle || t("app.title_extension") : route.name === "subscriptions" ? t("app.title_subscriptions") : route.name === "not-found" ? t("app.title_not_found") : t("app.title_home");
+      : route.name === "agents" ? t("app.title_agents") : route.name === "agent-list" ? "Agents" : route.name === "agent-archives" ? t("app.title_agent_archives") : route.name === "compare" ? t("app.title_compare_runs") : route.name === "split" ? t("app.title_split") : route.name === "extension" ? extensionTitle || t("app.title_extension") : route.name === "subscriptions" ? t("app.title_subscriptions") : route.name === "not-found" ? t("app.title_not_found") : t("app.title_home");
 
   // never reached the hub: say so with a way to try again, instead of pages loading forever (kept through a retry); the
   // Agents list reads the same flag, so the two always agree
@@ -738,6 +742,9 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
       break;
     case "compare":
       main = <CompareRuns id={route.id} onToggleSidebar={toggle} />;
+      break;
+    case "split":
+      main = <SplitStage onToggleSidebar={toggle} />;
       break;
     case "machine":
     case "machines":
@@ -888,6 +895,8 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
         </Collapse>
         <div className="relative min-h-0 flex-1">
           <PageBoundary page={href(route)}><Suspense fallback={<PageLoading />}><PerAssistant route={route}>{main}</PerAssistant></Suspense></PageBoundary>
+          {!narrow && route.name === "session" && <SingleChatSplitDropDock mid={route.mid} sid={route.sid} />}
+          {!narrow && route.name === "persona" && personaShown && personaShown === personaMain && mainMachine && <SingleChatSplitDropDock mid={mainMachine} sid={personaMain} />}
         </div>
         {/* Settings › Advanced › Appearance › Phone navigation: Tab bar puts the four main places along the bottom (#16761) */}
         {narrow && phoneNav === "tabs" && <Suspense fallback={null}><PhoneTabBar route={route} /></Suspense>}
@@ -924,6 +933,80 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
       {window.personaDesktop?.setIslandState && <DesktopIslandSignals />}
       <TextLookupHost />
       <NodePrompt />
+    </div>
+  );
+}
+
+/** Edge drop dock shown ONLY while dragging a sidebar session over a single chat page so users can drag straight into Split Stage. */
+function SingleChatSplitDropDock({ mid, sid }: { mid: string; sid: string }) {
+  const drag = useActiveSplitDrag();
+  const [zone, setZone] = useState<"right" | "bottom" | null>(null);
+
+  useEffect(() => {
+    if (!drag) setZone(null);
+  }, [drag]);
+
+  if (!drag || drag.kind !== "session" || (drag.mid === mid && drag.sid === sid)) return null;
+
+  const dropTo = (region: "right" | "bottom") => (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const payload = readSplitDragPayload(e.dataTransfer);
+    setZone(null);
+    endSplitDrag();
+    if (!payload || payload.kind !== "session") return;
+    void import("./lib/split-stage")
+      .then((m) => {
+        m.splitWithTwoSessions({ mid, sid }, { mid: payload.mid, sid: payload.sid }, region);
+        navigate({ name: "split" });
+      })
+      .catch(() => {
+        navigate({ name: "split" });
+      });
+  };
+
+  return (
+    <div data-chat-split-drop-dock className="pointer-events-none absolute inset-0 z-30">
+      <div
+        data-chat-split-drop="right"
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          setZone("right");
+        }}
+        onDragLeave={() => setZone((z) => (z === "right" ? null : z))}
+        onDrop={dropTo("right")}
+        className={cx(
+          "pointer-events-auto absolute inset-y-3 right-3 flex items-center justify-center rounded-card border-2 border-dashed transition-all",
+          zone === "right"
+            ? "w-1/2 border-accent-ink bg-ai-tint backdrop-blur-sm"
+            : "w-32 border-accent-ink/60 bg-surface/90 backdrop-blur-sm",
+        )}
+      >
+        <span className="rounded-control border border-line bg-surface px-2.5 py-1 text-center text-xs font-medium text-ink shadow-card">
+          {t("app.split_drop_right")}
+        </span>
+      </div>
+      <div
+        data-chat-split-drop="bottom"
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          setZone("bottom");
+        }}
+        onDragLeave={() => setZone((z) => (z === "bottom" ? null : z))}
+        onDrop={dropTo("bottom")}
+        className={cx(
+          "pointer-events-auto absolute bottom-3 left-3 flex items-center justify-center rounded-card border-2 border-dashed transition-all",
+          zone === "bottom"
+            ? "right-3 h-1/2 border-accent-ink bg-ai-tint backdrop-blur-sm"
+            : "right-40 h-24 border-accent-ink/60 bg-surface/90 backdrop-blur-sm",
+        )}
+      >
+        <span className="rounded-control border border-line bg-surface px-2.5 py-1 text-center text-xs font-medium text-ink shadow-card">
+          {t("app.split_drop_bottom")}
+        </span>
+      </div>
     </div>
   );
 }

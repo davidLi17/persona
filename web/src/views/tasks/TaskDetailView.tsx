@@ -25,6 +25,10 @@ import {
 import { itemRoute } from "../../lib/inbox";
 import { href, navigate, onLinkClick } from "../../lib/router";
 import { composing } from "../../lib/send-history";
+import { useTodoLookup } from "../../lib/todo-owner-needs";
+import { agentRefOf, paneAgentOf, paneDotState, primaryActiveAgent as primaryOf, splitLinkedAgents } from "./task-linked-agents";
+import { TaskPanes, TaskSessionPane, TasksSessionToggle } from "./TaskSessionPane";
+import { setTaskSessionFolded, showTaskAgent, useShownTaskAgentRef, type TaskPaneLayout } from "./tasks-session-layout";
 import { todoStageIndex } from "../../lib/todo-stage";
 import { askOptions, askTake, openAsk, type AskResponse, type TodoAgent, type TodoImage } from "../../lib/todos";
 import { Button, cx, Dialog, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
@@ -68,6 +72,7 @@ import {
   setTaskQuiet,
   TASK_EXTERNAL_RUN_STATUSES,
   TASK_LINK_ROLES,
+  taskCompositeKey,
   taskExternalRunID,
   taskExternalRunSource,
   taskImagePath,
@@ -109,6 +114,7 @@ import {
 const TaskImageViewer = lazyPage(() => import("../chat/ImageViewer").then((m) => m.ImageViewer));
 
 export interface TaskDetailViewProps {
+  panes?: TaskPaneLayout;
   taskId: string;
   manager?: string;
   /** Whether the owning manager supports write routes (`tasks_write_routes_v1`). */
@@ -481,6 +487,7 @@ function TaskImagesStrip({
 }
 
 export function TaskDetailView({
+  panes,
   taskId,
   manager: requestedManager,
   canWrite = true,
@@ -1346,7 +1353,19 @@ export function TaskDetailView({
     () => (task?.agents ?? []).filter((ag) => Boolean(ag.released_at || ag.dismissed_at)),
     [task?.agents],
   );
-  const primaryActiveAgent = activeAgents[0];
+  const lookup = useTodoLookup();
+  const linked = useMemo(() => splitLinkedAgents(task?.agents, task?.done_at, lookup), [task?.agents, task?.done_at, lookup]);
+  const primaryActiveAgent = primaryOf(linked.activeAgents) ?? activeAgents[0];
+  const detailPaneId = useId();
+  const sessionPaneId = useId();
+  const paneTaskKey = taskCompositeKey(task?.manager || effectiveManager, taskId);
+  const pickedAgent = useShownTaskAgentRef(paneTaskKey);
+  const paneAgent = panes?.available ? paneAgentOf(linked, pickedAgent) : undefined;
+  const paneDot = paneDotState(linked.activeAgents.find(({ agent }) => agent === paneAgent)?.state);
+  const showAgentHere = (agent: TodoAgent) => {
+    showTaskAgent(paneTaskKey, agentRefOf(agent));
+    setTaskSessionFolded(false);
+  };
 
   const externalSources = useMemo(
     () => partitionExternalSources(detail?.links ?? [], boundRepositories, externalBindings),
@@ -1500,7 +1519,7 @@ export function TaskDetailView({
       (totalExternalSourceCount === 0 && boundRepositories.length === 0 && !linkFormOpen) ||
       (!task.external_run && !extRunFormOpen));
 
-  return (
+  const detailNode = (
     <TaskDetailHeaderContext.Provider value={headerBridge}>
       <div
         className="tasks-core-detail-pane @container"
@@ -1589,6 +1608,9 @@ export function TaskDetailView({
           </div>
 
           <div data-testid="task-detail-sticky-actions" className="ml-auto flex shrink-0 items-center gap-1.5">
+            {panes && paneAgent && (
+              <TasksSessionToggle folded={!panes.session} onToggle={() => setTaskSessionFolded(panes.session)} dot={paneDot} controls={sessionPaneId} />
+            )}
             {!terminal && primaryActiveAgent ? (
               <>
                 <Button
@@ -2632,6 +2654,9 @@ export function TaskDetailView({
                           </span>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
+                          {paneAgent && (
+                            <Button tone="quiet" size="sm" onClick={() => showAgentHere(ag)}>{t("tasks-core.agent_show_here")}</Button>
+                          )}
                           <Button
                             tone="secondary"
                             size="sm"
@@ -2706,6 +2731,9 @@ export function TaskDetailView({
                               </span>
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
+                              {paneAgent && (
+                                <Button tone="quiet" size="sm" onClick={() => showAgentHere(ag)}>{t("tasks-core.agent_show_here")}</Button>
+                              )}
                               <Button
                                 tone="quiet"
                                 size="sm"
@@ -3288,5 +3316,16 @@ export function TaskDetailView({
         </Dialog>
       </div>
     </TaskDetailHeaderContext.Provider>
+  );
+
+  if (!panes || !paneAgent) return detailNode;
+  return (
+    <TaskPanes
+      panes={panes}
+      detailId={detailPaneId}
+      sessionId={sessionPaneId}
+      detail={detailNode}
+      session={<TaskSessionPane panes={panes} taskTitle={task.title} agent={paneAgent} detailId={detailPaneId} />}
+    />
   );
 }

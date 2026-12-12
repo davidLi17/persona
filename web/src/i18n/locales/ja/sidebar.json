@@ -200,6 +200,7 @@
   "module_screen_share_hint": "「リソース」のコンピューターのページからライブ画面を開き、ブラウザで操作します。",
   "subagents_running": "{count} 件が実行中",
   "subagents_need_you": "{count} 件が確認待ち",
+  "open_split": "分割表示",
   "sort_title": "並び順",
   "sort_priority": "優先度",
   "sort_updated": "最近の更新",

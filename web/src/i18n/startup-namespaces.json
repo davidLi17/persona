@@ -12,6 +12,7 @@
   "agentmenus.move_to_direction",
   "agentmenus.move_to_other_todo",
   "agentmenus.mute",
+  "agentmenus.open_in_split",
   "agentmenus.open_spatial_window",
   "agentmenus.pin",
   "agentmenus.rename",
