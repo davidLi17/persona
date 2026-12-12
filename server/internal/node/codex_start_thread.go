@@ -339,6 +339,10 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 	// The app-server accepts even efforts outside its model catalog in thread/start
 	// and settings/update. Validate the selected model when the catalog knows it.
 	var models map[string]codexModelEfforts
+	cfg, _ := params["config"].(map[string]any)
+	if cfg == nil {
+		cfg = map[string]any{}
+	}
 	if e.Effort != "" {
 		models = c.startEffortModels(ctx)
 		if model, _ := params["model"].(string); model != "" {
@@ -346,12 +350,17 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 				return nil, err
 			}
 		}
-		cfg, _ := params["config"].(map[string]any)
-		if cfg == nil {
-			cfg = map[string]any{}
-			params["config"] = cfg
-		}
 		cfg["model_reasoning_effort"] = e.Effort
+	}
+	// The shared app-server runs tools outside the new PowerShell process. Set only
+	// this thread's ports, leaving the daemon and other worktrees untouched.
+	if runtime.GOOS == "windows" {
+		for name, value := range envListToMap(worktreePortEnv(ctx, cwd)) {
+			cfg["shell_environment_policy.set."+name] = value
+		}
+	}
+	if len(cfg) != 0 {
+		params["config"] = cfg
 	}
 	var reply struct {
 		Thread      remoteThreadData
