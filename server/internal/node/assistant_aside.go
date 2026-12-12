@@ -10,7 +10,7 @@ import (
 // Side chats of assistant conversations (docs/assistant/assistant.md "Side chats"; the manager's aside.go). The owner
 // asks a question beside an assistant conversation (the main chat, a direction's lead, an ordinary chat) without
 // interrupting it. Its history stays separate while its model, permission mode and tools match the source. The manager
-// attributes its Persona tool calls to the source; the prompt requests read-only behavior unless the user asks to act.
+// keeps its Persona tool calls in the side; the prompt requests read-only behavior unless the user asks to act.
 //
 // The node makes the side's starting point; the manager starts and names it:
 //   - a Claude Code conversation is copied as a Branch is (fork.go), up to its last finished turn when one is running,

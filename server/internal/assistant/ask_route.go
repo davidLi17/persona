@@ -1300,7 +1300,7 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 	for _, ix := range rung {
 		s.recordAskEscalation(ix, self, t.ID, recommend, esc)
 	}
-	if !main {
+	if !main && !s.isAside(ctx, self) {
 		// The main conversation knows the user was asked, and what this leader recommends: it does not ask again.
 		cfg := s.settings(ctx)
 		s.signal(superviseSignal{Todo: t.ID, Kind: sigEscalated, To: cfg.Main, Key: "ask@" + rung[0].ID,

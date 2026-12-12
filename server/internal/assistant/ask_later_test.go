@@ -103,6 +103,34 @@ func TestAskUserNoWaitReturnsAtOnceAndTheAnswerComesAsAMessage(t *testing.T) {
 	}
 }
 
+// A click resolves only the card's own conversation, even with the same question outstanding in both.
+func TestAsideOwnerAnswerWakesOnlyAsker(t *testing.T) {
+	e := newAskTodoEnv(t, nil)
+	ctx := t.Context()
+	e.s.originSet(ctx, "server", "c1x1x1", OriginAside, "m1", "")
+	for _, id := range []string{"m1", "c1x1x1"} {
+		out := e.s.mcpCall(ctx, "server", id, "ask_user", json.RawMessage(askLaterArgs), true)
+		if out.IsError {
+			t.Fatalf("%s ask: %v", id, out)
+		}
+	}
+	cards := map[string]string{}
+	for _, ix := range e.s.pendingQuestions() {
+		cards[ix.SessionID] = ix.ID
+	}
+	if len(cards) != 2 || len(e.told("m1"))+len(e.told("c1x1x1")) != 0 {
+		t.Fatalf("before click: %v", cards)
+	}
+	e.mustEnd(cards["c1x1x1"], `{"answers":{"Merge the release PR now?":"Wait"}}`)
+	if got := e.told("c1x1x1"); len(got) != 1 || !strings.Contains(got[0], "→ Wait") || len(e.told("m1")) != 0 {
+		t.Fatalf("side click: side=%v main=%v", got, e.told("m1"))
+	}
+	e.mustEnd(cards["m1"], `{"answers":{"Merge the release PR now?":"Merge"}}`)
+	if got := e.told("m1"); len(got) != 1 || !strings.Contains(got[0], "→ Merge") || len(e.told("c1x1x1")) != 1 {
+		t.Fatalf("main click: main=%v side=%v", got, e.told("c1x1x1"))
+	}
+}
+
 // wait true, like no wait at all, holds the call until the answer: the default did not change.
 func TestAskUserWaitTrueStillHoldsTheTurn(t *testing.T) {
 	e := newAskTodoEnv(t, nil)

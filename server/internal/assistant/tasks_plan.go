@@ -1097,6 +1097,17 @@ func (s *Service) hasPlanSupervisionRole(ctx context.Context, machine, sessionID
 	if s.isLeader(ctx, sessionID) {
 		return true
 	}
+	// Only the dispatch role is inherited. Capability checks below use the
+	// requesting side's own session and live permission proof.
+	if parent, aside, known := s.asideParent(ctx, machine, sessionID); known && aside {
+		if !s.liveSideSupervisor(ctx, sessionID) {
+			return false
+		}
+		if s.isLeader(ctx, parent) {
+			return true
+		}
+		sessionID = parent
+	}
 	if machine != "" {
 		if s.isMainOn(ctx, machine, sessionID) {
 			return !s.mainPlansWait

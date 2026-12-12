@@ -862,15 +862,12 @@ and its compaction, follow-ups, unread marks and counts do not change. The wire 
   directory and permission mode. Claude uses the same built-ins and configured MCP servers; Codex uses the same
   approval and sandbox settings. The prompt in `prompts/assistant/aside.md` asks the model to read, search and answer
   unless the user explicitly requests an action in the side chat. Copied instructions remain context.
-- **One supervisor.** Persona tool discovery and execution use the source conversation's authority recorded in
-  `origin_ref` (`aside_policy.go`), including its tool visibility restrictions. Task origins, Agent answers and
-  Persona approval cards therefore belong to the source. The side never becomes a second supervisor. An unreadable
-  origin book or invalid source refuses the call until recovery. A live permission proof remains bound to the exact
-  call when attributed to the source.
+- **One supervisor.** A side uses the tool restrictions of its recorded source and keeps its own caller identity.
+  Its permission proof stays bound to the exact session, tool and arguments. An unreadable origin book, unverified
+  source or different space refuses the call. The side receives its own approval cards and answers. It supervises
+  the work it dispatches, receives Agent questions, progress and results, and reviews that work itself.
 - **Separate history.** Questions, tool calls and replies stay in the side. **Send to main chat** puts a selected reply
-  in the source's composer for the owner to send. Explicitly dispatched tasks may produce their ordinary supervision
-  notices in the source, without copying the side's transcript there. A task brief retains the actual request and
-  message link from the side while the source remains its owner and supervisor.
+  in the source's composer for the owner to send. Main can inspect tasks without taking over their review.
 - **Roles and availability.** A side is never main and does not follow future changes to the main model setting.
   It cannot open another side, and Inbox chats, background supervisors, scheduled-task conversations, guests and
   meeting rooms cannot open one. Space conversations may open sides. `conversation_send` cannot target a side;

@@ -141,13 +141,8 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		return []proto.Tool{}, nil
 	}
 	if assistant {
-		parent, aside, err := s.asideAuthority(ctx, machine, session, "")
-		if err != nil {
+		if _, _, err := s.asideAuthority(ctx, machine, session, ""); err != nil {
 			return nil, err
-		}
-		if aside {
-			session = parent
-			ctx = context.WithValue(ctx, toolSetKey{}, "")
 		}
 	}
 	defer func() {
@@ -292,11 +287,12 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 		return proto.TextResult(i18n.T(s.lang(ctx), "assistant-privacy.assistant_denied"), true)
 	}
 
-	if assistant || origin == OriginAside {
-		if parent, aside, err := s.asideAuthority(ctx, machine, session, origin); err != nil {
+	if !assistant && origin == OriginAside {
+		return proto.TextResult(i18n.T(s.lang(ctx), "assistant-privacy.assistant_denied"), true)
+	}
+	if assistant {
+		if _, _, err := s.asideAuthority(ctx, machine, session, origin); err != nil {
 			return proto.TextResult(err.Error(), true)
-		} else if aside {
-			return s.mcpCall(asideSourceContext(ctx, session, parent, name, args), machine, parent, name, args, true)
 		}
 	}
 	if res, refused := s.inboxModelRefusal(ctx, machine, session, origin, name); refused {

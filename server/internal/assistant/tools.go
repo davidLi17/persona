@@ -98,13 +98,6 @@ func (s *Service) tool(ctx context.Context, call ToolCall) proto.ToolResult {
 		return proto.TextResult(err.Error(), true)
 	}
 
-	if parent, aside, err := s.asideAuthority(ctx, call.MachineID, call.SessionID, ""); err != nil {
-		return proto.TextResult(err.Error(), true)
-	} else if aside {
-		ctx = asideSourceContext(ctx, call.SessionID, parent, call.Name, call.Arguments)
-		call.SessionID = parent
-		return s.Tool(ctx, call)
-	}
 	call.Name = compat.MCPToolIdentity(call.Name)
 	if err := s.toolVisibilityRefusal(ctx, call.MachineID, call.SessionID, call.Name); err != nil {
 		return proto.TextResult(i18n.Localize(err, s.lang(ctx)), true)
@@ -144,6 +137,9 @@ func (s *Service) tool(ctx context.Context, call ToolCall) proto.ToolResult {
 	}
 	switch call.Name {
 	case "task_plan", "agent_start":
+		if s.isAside(ctx, call.SessionID) && !s.liveSideSupervisor(ctx, call.SessionID) {
+			return proto.TextResult(i18n.T(s.lang(ctx), "assistant-conversations.supervision_reviewer_required"), true)
+		}
 		// A task's agent does the work itself (supervise_leader.go); the hub's own starts (an inbox hand-off) are not
 		// a model's call and come through runTool.
 		if err := s.workerRefusal(ctx, call.MachineID, call.SessionID); err != nil {

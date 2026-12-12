@@ -148,6 +148,10 @@ func (s *Service) dispatchConversationClass(ctx context.Context, machine, sid st
 	if sid == "" {
 		return dispatchClassOther
 	}
+	// Inherit the source's dispatch restrictions without changing the tool caller.
+	if parent, aside, known := s.asideParent(ctx, machine, sid); known && aside {
+		sid = parent
+	}
 	cfg := s.settings(ctx)
 	if cfg.Main != "" && cfg.Main == sid {
 		return dispatchClassMain

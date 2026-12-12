@@ -37,17 +37,31 @@ func TestAsideInheritsSourceVisibility(t *testing.T) {
 }
 
 func TestAsidePermissionProofStaysBoundToCall(t *testing.T) {
-	args := json.RawMessage(`{"title":"test"}`)
-	proof := proto.SourcePermission{At: time.Now(), Session: "side", Generation: "proc-1", Class: "bypass", Digest: proto.SourceCallDigest("todo_create", args)}
+	s, _ := asideService(t)
+	s.mainPlansWait = false
+	args := planArgs(false)
+	proof := proto.SourcePermission{At: time.Now(), Session: "side1", Generation: "proc-1", Class: "prompting", Digest: proto.SourceCallDigest("task_plan", args)}
 	ctx := devicewire.WithSourcePermission(t.Context(), proof)
-	got := devicewire.SourcePermissionFrom(asideSourceContext(ctx, "side", "main", "todo_create", args))
-	if !got.Matches("main", "todo_create", args) || got.Class != "bypass" {
-		t.Fatalf("exact call lost permission proof: %+v", got)
+	if !s.hasPlanSupervisionRole(ctx, "server", "side1") || s.planCallerCapabilityCeiling(ctx, "server", "side1") != planCapWorkspace {
+		t.Fatal("side lost its dispatch role or permission limit")
 	}
-	for _, bad := range []struct{ side, tool string }{{"another", "todo_create"}, {"side", "agent_start"}} {
-		got = devicewire.SourcePermissionFrom(asideSourceContext(ctx, bad.side, "main", bad.tool, args))
-		if got.Valid() {
-			t.Fatal("unrelated call acquired permission proof")
-		}
+	if proof.Matches("main1", "task_plan", args) || proof.Matches("side1", "agent_start", args) || proof.Matches("side1", "task_plan", planArgs(true)) {
+		t.Fatal("unrelated call acquired permission proof")
+	}
+}
+
+func TestAsideRejectsUnverifiedCallerAndCrossSpace(t *testing.T) {
+	s, _ := asideService(t)
+	ctx := t.Context()
+	args := json.RawMessage(`{"title":"must not run"}`)
+	if res := s.mcpCallWithOrigin(ctx, "server", "side1", "todo_create", args, false, OriginAside); !res.IsError {
+		t.Fatal("origin hint elevated an Agent")
+	}
+	if _, _, err := s.asideAuthority(ctx, "other", "side1", ""); err == nil {
+		t.Fatal("wrong machine accepted")
+	}
+	s.originSet(ctx, "server", "side1", OriginAside, "health1", "")
+	if res := s.mcpCallWithOrigin(ctx, "server", "side1", "todo_create", args, true, OriginAside); !res.IsError || todoCount(s) != 0 {
+		t.Fatalf("cross-space call: %+v", res)
 	}
 }

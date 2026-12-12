@@ -33,8 +33,11 @@ func (s *Service) externalSourceToolCaller(ctx context.Context, machine, session
 	if machine == "" || session == "" {
 		return false
 	}
+	// Main's verified side may use the same tools. Keep the actual caller for
+	// the approval card and recheck this relationship when applying the change.
+	source, _, err := s.asideAuthority(ctx, machine, session, "")
 	saved, ok := s.savedSettings(ctx)
-	return ok && saved.Main == session && s.sameMachine(machine, s.effective(ctx, saved).mainRouteMachine())
+	return err == nil && ok && saved.Main == source && s.sameMachine(machine, s.effective(ctx, saved).mainRouteMachine())
 }
 
 func (s *Service) externalSourceTools(ctx context.Context, machine, session string) []proto.Tool {

@@ -20,12 +20,12 @@ import (
 // Side chats of assistant conversations (docs/assistant/assistant.md "Side chats"): the owner asks a question beside an
 // assistant conversation (the main chat, a direction's lead, an ordinary chat) without interrupting it or adding to it.
 // The side knows the conversation (a copy or a record) and inherits its execution permissions. The prompt asks it to
-// read and answer by default; explicitly requested actions use the source's authority (aside_policy.go).
+// read and answer by default; explicitly requested actions stay with this side (aside_policy.go).
 //
 // POST /api/v1/assistant/conversations/{id}/aside {text, lang?, client_msg_id?, machine_id?} → {session_id, send_error?}
 //
 // The side's origin is noted before anything exists on the node (the copy takes the id chosen here), so no moment
-// can lose the source identity used for task attribution. A node without side-chat support is refused (409
+// can lose the source used for tool restrictions. A node without side-chat support is refused (409
 // aside_unsupported) rather than given a plain branch.
 
 // DeviceAssistantAside and DeviceAssistantAsideLink are the node's side chat calls (node/assistant_aside.go).
