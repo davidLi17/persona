@@ -29,8 +29,9 @@ import { Icon } from "../ui/icons";
 import { OverviewArrangeButton } from "./extensions/ExtensionPlaces";
 import { OverviewBody, type OverviewSections } from "./OverviewBody";
 import { Rule } from "./overview/MorningParts";
-import { FollowUps, Today, Yesterday } from "./overview/MorningStory";
+// Keep the existing routines chunk in its original position in the first-screen preload map.
 import { Computers, Knowledge, PersonaRunning, Tokens } from "./overview/MorningSystem";
+import { FollowUps, Today, Yesterday } from "./overview/MorningStory";
 
 const OverviewNeedsYouDecisions = lazyPage(() => import("./OverviewNeedsYouDecisions").then((m) => m.default));
 
