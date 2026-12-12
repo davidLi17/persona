@@ -3211,9 +3211,7 @@ func (s *Service) resumeOwn(ctx context.Context, machine, sid string, params map
 	return err
 }
 
-// notifyScheduleFailed hands a failed non-briefing scheduled run to its supervisor or the main conversation
-// instead of pushing to the owner. Owner-subscribed briefings (Facts/Report) and environments with no
-// supervisor or main conversation keep pushing to the owner.
+// notifyScheduleFailed sends a scheduled failure with the task label and the reason.
 func (s *Service) notifyScheduleFailed(ctx context.Context, t Task, run ScheduleRun, m *Device, body string) {
 	if t.PageID != "" {
 		s.pageChanged(t.PageID, pageStatus)
@@ -3245,6 +3243,7 @@ func (s *Service) deliverScheduleFailure(ctx context.Context, t Task, run Schedu
 	}
 	l := s.lang(ctx)
 	name := t.labelIn(l)
+	alert := !run.Manual && (src == cardScheduleFailed || src == cardBriefFallback)
 	if !t.Facts && !t.Report {
 		if to, ok := s.scheduleFailureTarget(ctx, t); ok {
 			text := fmt.Sprintf("%s (task=%s run=%s)\n%s", title, t.ID, run.ID, body)
@@ -3256,9 +3255,12 @@ func (s *Service) deliverScheduleFailure(ctx context.Context, t Task, run Schedu
 				At:        time.Now().UTC(),
 			}); kept {
 				s.publish(ctx)
-				return true, nil
+				if !alert {
+					return true, nil
+				}
+			} else if !alert {
+				return false, errors.New("the failure notice could not be kept for its supervisor")
 			}
-			return false, errors.New("the failure notice could not be kept for its supervisor")
 		}
 	}
 	// the lock screen does not name a task whose push says something sensitive (usage.go, scene 4)
@@ -3281,12 +3283,15 @@ func (s *Service) deliverScheduleFailure(ctx context.Context, t Task, run Schedu
 	default:
 		n.Title = title
 	}
-	notifID := "ntf_" + randomHex(8)
-	n.ID = notifID
+	if alert {
+		scheduledFailurePush(&n, run)
+	} else {
+		n.ID = "ntf_" + randomHex(8)
+	}
 	res, err := s.pushResult(withCard(ctx, src), n)
 	if err == nil {
 		s.recordNotification(ctx, notificationEntry{
-			id:         notifID,
+			id:         n.ID,
 			kind:       assistantwire.NotificationKindRoutinePush,
 			source:     src,
 			title:      n.Title,
@@ -3540,9 +3545,10 @@ func (s *Service) startScheduledRunTracked(run ScheduleRun, t Task, m *Device, d
 		s.writeAgedDecisionBrief(run, t)
 		s.writeRoutineContributionNotice(run, t)
 	}
-	if !t.pushesOnlyAsked() {
-		s.noteReportTurn(run.SessionID) // its answer is pushed however quick it was (#3438)
-	}
+	s.noteTurnPush(run.SessionID, turnPush{
+		report:         !t.pushesOnlyAsked(),
+		watchedFailure: m != nil && !run.Manual && t.PageID == "" && !t.Facts && !t.Report,
+	})
 	run.ID = s.recordRun(run)
 	if m == nil || run.ID == "" {
 		s.endRound(run.MachineID, run.SessionID, t.ID) // no watcher to see its turn end: its plans ask

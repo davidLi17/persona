@@ -347,6 +347,47 @@ func TestPushGradingDedupWindowExpires(t *testing.T) {
 	f.calls(t, 2) // let both APNs goroutines finish before the fake server closes
 }
 
+// Exercise the manager bus twice with one scheduled failure ID, then check ordinary and muted traffic.
+func TestScheduledFailurePushGrading(t *testing.T) {
+	h, phone := gradingHub(t)
+	if err := h.push.setPushGrading(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	attempts := gradingAttempts(h)
+	n := assistantwire.Notification{ID: "ntf_schedule_failed_run_test", Kind: assistantwire.NotifyPush,
+		DeviceID: "m1", SessionID: "s1", Title: "Scheduled task failed: Patrol", Body: "not_logged_in",
+		Level: assistantwire.LevelP0, GateClass: assistantwire.PushGateUrgent}
+	for range 2 {
+		if res := gradingNotifyBusCall(t, h, n); res["held"] == true {
+			t.Fatalf("scheduled failure held: %v", res)
+		}
+	}
+	if *attempts != 1 {
+		t.Fatalf("same run reached the phone %d times", *attempts)
+	}
+	phone.calls(t, 1)
+
+	ordinary := assistantwire.Notification{ID: "ntf_done", Kind: assistantwire.NotifyDone,
+		DeviceID: "m1", SessionID: "s1", Title: n.Title, Body: n.Body, GateClass: assistantwire.PushGateSubscribed}
+	if res := gradingNotifyBusCall(t, h, ordinary); res["reason"] != interceptReasonP2 {
+		t.Fatalf("ordinary completion changed: %v", res)
+	}
+	h.mutes = &Pins{Sessions: []string{"m1/s1"}}
+	n.ID = "ntf_schedule_failed_run_muted"
+	if res := gradingNotifyBusCall(t, h, n); res["reason"] != interceptReasonMuted {
+		t.Fatalf("session mute ignored: %v", res)
+	}
+	h.mutes = &Pins{}
+	if err := h.push.setPrefs("phone", NotifyPrefs{Input: true, Done: DoneAlways, MutedManagers: []string{assistantwire.AssistantID}}); err != nil {
+		t.Fatal(err)
+	}
+	n.ID, n.DeviceID, n.SessionID = "ntf_schedule_failed_run_start", "", ""
+	gradingNotifyBusCall(t, h, n)
+	if *attempts != 1 {
+		t.Fatalf("ordinary completion or muted failure reached the phone: %d attempts", *attempts)
+	}
+}
+
 // P2 never alerts in ln mode; it is recorded as a silent intercept instead.
 func TestPushGradingP2IsSilentAndRecorded(t *testing.T) {
 	h, f := gradingHub(t)

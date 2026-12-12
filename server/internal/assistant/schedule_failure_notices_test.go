@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -32,6 +33,74 @@ func newFailureNoticeService(t *testing.T) (*Service, *fakeHub) {
 	s := newStorelessService(t, f)
 	setTasks(s, failureNoticeTask())
 	return s, f
+}
+
+func TestScheduledFailureOwnerPush(t *testing.T) {
+	for _, order := range []string{"finish first", "watcher first"} {
+		t.Run(order, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ft := newFleetTestNoStore(t)
+				s := ft.s
+				setSettings(t, s, func(v *Settings) { v.Main = "main" })
+				task := failureNoticeTask()
+				task.MachineID, task.FreshEachRun = "mac", true
+				setTasks(s, task)
+				s.turnPoll = time.Second
+				run := ScheduleRun{ID: "run_test", RefID: task.ID, Title: task.Title, Status: runOK,
+					MachineID: "mac", SessionID: "s1", At: time.Now(), Retried: true}
+				sess := proto.Session{SessionID: "s1", Agent: "codex", Title: "Session", Cwd: "/code",
+					Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()}
+				ft.d.setSessions("mac", []proto.Session{sess})
+				s.startScheduledRun(run, task, &Device{ID: "mac", Name: "Mac"})
+				synctest.Wait()
+				<-time.After(1500 * time.Millisecond)
+				synctest.Wait()
+				sess.Status, sess.State, sess.UpdatedAt = proto.StatusDone, proto.StateUnread, time.Now()
+				sess.TurnErrorCode, sess.TurnError = proto.TurnErrorNotLoggedIn, "not_logged_in"
+				ft.d.setSessions("mac", []proto.Session{sess})
+				finish := func() {
+					gen := s.turnsBook().ended("mac/s1", time.Now(), false)
+					s.notifyFinishedNow("mac", "s1", gen, fleetTimings{}, supervisionEnd{})
+					synctest.Wait()
+				}
+				if order == "finish first" {
+					finish()
+				}
+				<-time.After(3 * s.turnPoll)
+				synctest.Wait()
+				if order == "watcher first" {
+					finish()
+				}
+				p := ft.f.pushed()
+				if len(p) != 1 || p[0].Kind != NotifyPush || p[0].Level != assistantwire.LevelP0 ||
+					p[0].ID != "ntf_schedule_failed_run_test" || !strings.Contains(p[0].Title, task.Title) ||
+					!strings.Contains(p[0].Body, "not_logged_in") || p[0].SessionID != "s1" || p[0].DeviceID != "mac" {
+					t.Fatalf("want only the scheduled failure: %+v", p)
+				}
+				// A user's next failed turn in the same conversation keeps the ordinary completion policy.
+				sess.UpdatedAt, sess.Rev = time.Now(), 2
+				ft.d.setSessions("mac", []proto.Session{sess})
+				finish()
+				if got := ft.f.pushed(); len(got) != 2 || got[1].Kind != assistantwire.NotifyDone || got[1].Level != "" {
+					t.Fatalf("ordinary completion changed: %+v", got)
+				}
+			})
+		})
+	}
+}
+
+func TestScheduledStartFailureOwnerPush(t *testing.T) {
+	for _, unknown := range []bool{false, true} {
+		s, f := newFailureNoticeService(t)
+		setSettings(t, s, func(v *Settings) { v.Main = "main" })
+		task := failureNoticeTask()
+		run := failureNoticeRun(time.Now(), "")
+		_, _ = s.failTaskRun(t.Context(), task, run, errors.New("launcher unavailable"), unknown)
+		if p := f.pushed(); len(p) != 1 || p[0].Level != assistantwire.LevelP0 ||
+			!strings.Contains(p[0].Title, task.Title) || p[0].Body != "launcher unavailable" {
+			t.Fatalf("unknown=%v: want one startup failure with reason, got %+v", unknown, p)
+		}
+	}
 }
 
 func TestFailureNoticesCoalesceTheSameNormalizedError(t *testing.T) {

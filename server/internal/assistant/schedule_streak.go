@@ -83,10 +83,8 @@ func streakToldLocked(sc *schedule, i int, wasOK bool) (t Task, n int, tell bool
 }
 
 // pushStreak tells the originating supervisor, leader, or main conversation that t has not gone through its last
-// count runs (#4658): which task, how many, and the last run's reason. Owner-subscribed briefings (Facts/Report)
-// and environments with no supervisor or main conversation keep pushing to the owner. Nothing repeats it until the
-// task goes through once. It says whether it handled the notice: not into a muted conversation, where the run's own
-// failure notice is all the user gets (#4785).
+// count runs (#4658): which task, how many, and the last run's reason. A failed run also alerts the owner.
+// The streak covers that run's failure only when accepted. Session mutes still apply at the hub (#4785).
 func (s *Service) pushStreak(t Task, count int, last ScheduleRun) bool {
 	if t.PageID != "" {
 		s.pageChanged(t.PageID, pageStatus)
@@ -118,7 +116,9 @@ func (s *Service) pushStreak(t Task, count int, last ScheduleRun) bool {
 			}); kept {
 				s.publish(ctx)
 			}
-			return true
+			if last.Status != runFailed {
+				return true
+			}
 		}
 	}
 	// the lock screen does not name a task whose push says something sensitive (usage.go, scene 4)
@@ -133,12 +133,15 @@ func (s *Service) pushStreak(t Task, count int, last ScheduleRun) bool {
 			n.Subtitle = m.Name
 		}
 	}
-	notifID := "ntf_" + randomHex(8)
-	n.ID = notifID
+	if last.Status == runFailed {
+		scheduledFailurePush(&n, last)
+	} else {
+		n.ID = "ntf_" + randomHex(8)
+	}
 	res, err := s.pushResult(withCard(ctx, cardScheduleStreak), n)
 	if err == nil {
 		s.recordNotification(ctx, notificationEntry{
-			id:         notifID,
+			id:         n.ID,
 			kind:       assistantwire.NotificationKindRoutinePush,
 			source:     cardScheduleStreak,
 			title:      n.Title,
@@ -155,5 +158,5 @@ func (s *Service) pushStreak(t Task, count int, last ScheduleRun) bool {
 			heldReason: res.Reason,
 		})
 	}
-	return true
+	return err == nil
 }

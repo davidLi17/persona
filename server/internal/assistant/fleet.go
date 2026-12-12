@@ -56,9 +56,8 @@ type fleetBook struct {
 	stateListed      map[string]bool                    // scratch ids for pruning stateSince, cleared and reused under mu
 	upstream         map[[2]string]upstreamStreak       // (machine, session) -> consecutive no-work upstream 5xx turns (fleet_upstream.go)
 	notified         map[string]time.Time               // assistant conversation -> when it last pushed with notify_user
-	// reportSent: assistant conversation -> when a scheduled run or a task notice was sent into it (noteReportTurn):
-	// the turn it starts is pushed however short it is.
-	reportSent map[string]time.Time
+	// reportSent remembers how to notify for the turn a scheduled run or task notice started.
+	reportSent map[string]turnPush
 	// cardTell serializes telling the hub a card with checking it is still held (fleet_ix.go tellCard).
 	cardTell sync.Mutex
 	// A card can be withdrawn while it is being told. Reconnect takes both locks to order its
