@@ -152,6 +152,31 @@ func TestOwnerWikiLocalEngine(t *testing.T) {
 		t.Fatalf("duplicate: %+v", again)
 	}
 	t.Log("repeat kept HEAD", head)
+	editReason := func(d OwnerDecision, reason, status string) OwnerDecision {
+		t.Helper()
+		view, err := s.EditOwnerDecision(ctx, d.ID, OwnerDecisionPatch{Reason: &reason}, OwnerDecisionEditSource{Panel: true})
+		s.tasks.outcomeRuns.Wait()
+		if err != nil || view.ID == d.ID || view.Reason != reason {
+			t.Fatalf("edit: %+v %v", view, err)
+		}
+		current, err := s.CurrentOwnerDecisions(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range current {
+			if row.ID == view.ID {
+				syncOwnerWiki(ctx, s, d)
+				panel(row, status)
+				return row
+			}
+		}
+		t.Fatal("missing edited decision")
+		return OwnerDecision{}
+	}
+	first = editReason(first, "便于导入", "已同步四端")
+	if data := wikiRead(t, file); strings.Count(data, "memory.persona."+wikiKey(first)) != 1 || !strings.Contains(data, "便于导入") {
+		t.Fatal("generated anchor was not edited in place")
+	}
 	match(&c)
 	c.Evidence, c.Choice = "以后改用逗号分隔。", "导出表格使用逗号。"
 	c.Relation, c.ReplacesID = "replace", first.ID
@@ -211,6 +236,13 @@ func TestOwnerWikiLocalEngine(t *testing.T) {
 		}
 	}
 	t.Log("four entries matched", sha, "three edited skills preserved")
+	pending = editReason(pending, "便于阅读", "已同步四端")
+	body = wikiRead(t, file)
+	if strings.Count(body, "memory.preference.language") != 1 || !strings.Contains(body, exception) || !strings.Contains(body, "依据为便于阅读") ||
+		strings.Contains(match(&c), "来自 Persona 本人确认记录") {
+		t.Fatal("lost exception, duplicated entry or leaked attribution into model input")
+	}
+	sha = git("rev-parse", "--short", "HEAD")
 	partial := c
 	partial.Topic, partial.WikiTitle, partial.Evidence, partial.Choice = "print_format", "打印格式", "今后打印用横向。", "横向打印。"
 	if match(&partial) != "" || partial.WikiRevision != "withheld" {
@@ -225,6 +257,10 @@ func TestOwnerWikiLocalEngine(t *testing.T) {
 	wikiPut(t, file, strings.Replace(body, "中文", "手工修改", 1))
 	git("commit", "-qam", "manual")
 	head = git("rev-parse", "HEAD")
+	pending = editReason(pending, "便于校对", "已保留原文")
+	if !strings.Contains(wikiRead(t, file), "手工修改") || git("rev-parse", "HEAD") != head {
+		t.Fatal("edit overwrote manual change")
+	}
 	c.Relation, c.ReplacesID, c.Evidence, c.Choice = "replace", pending.ID, "以后改用日语。", "默认用日语回答。"
 	panel(save(c), "已保留原文")
 	if !strings.Contains(wikiRead(t, file), "手工修改") || git("rev-parse", "HEAD") != head {
