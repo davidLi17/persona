@@ -92,6 +92,40 @@ func TestOwnerDecisionEditReaders(t *testing.T) {
 	t.Logf("open, first turn, dispatch, panel and reload: %s -> %s", old.ID, d.ID)
 }
 
+func TestOwnerDecisionEditAttribution(t *testing.T) {
+	ctx := t.Context()
+	s, _ := asideService(t)
+	const label = "（来自 Persona 本人确认记录）"
+	const clean = "便于对照（来自编辑部的建议）"
+	old := seedEditableDecision(t, s)
+	old.Reason = clean + label + " " + label
+	if err := s.store().PutSetting(ctx, ownerDecisionsKey, []OwnerDecision{old}); err != nil {
+		t.Fatal(err)
+	}
+	current := onlyOwnerDecision(t, s)
+	turn := s.ownerDecisionTurn(ctx, ContextParams{MachineID: "server", SessionID: "main1"})
+	if current.Reason != clean || strings.Contains(turn, label) || !strings.Contains(turn, clean) ||
+		s.improvementFor(ctx, current, false).Reason != clean {
+		t.Fatal(turn)
+	}
+	panel := OwnerDecisionEditSource{Panel: true}
+	view, err := s.EditOwnerDecision(ctx, old.ID, OwnerDecisionPatch{Reason: new(clean)}, panel)
+	if err != nil || view.ID != old.ID || view.Reason != clean {
+		t.Fatalf("label-only revision: %+v %v", view, err)
+	}
+	view, err = s.EditOwnerDecision(ctx, old.ID, OwnerDecisionPatch{Condition: new("对照译文时")}, panel)
+	if err != nil || view.Reason != clean {
+		t.Fatalf("inherited reason: %+v %v", view, err)
+	}
+	text := "便于检查" + label + label
+	view, err = s.EditOwnerDecision(ctx, view.ID, OwnerDecisionPatch{Reason: &text}, panel)
+	history, readErr := s.ownerHistory(ctx)
+	if err != nil || readErr != nil || len(history) != 3 || history[0] != old || history[1].Reason != clean || history[2].Reason != "便于检查" ||
+		view.Quote != old.Quote || view.Condition != "对照译文时" || view.Reason != "便于检查" {
+		t.Fatalf("history: %+v %v %v", history, err, readErr)
+	}
+}
+
 func TestOwnerDecisionEditConflict(t *testing.T) {
 	ctx := t.Context()
 	s, _ := asideService(t)
@@ -179,7 +213,7 @@ func TestOwnerDecisionEditQueue(t *testing.T) {
 			}
 			score := 80
 			change := ownerChange{Topic: old.Topic, Kind: old.Kind, Scope: old.Scope, Choice: old.Choice, Condition: old.Condition, Alternative: old.Alternative,
-				ReviewWhen: old.ReviewWhen, Reason: reason + "（来自 Persona 本人确认记录）", Score: &score, ScoreReason: "复用",
+				ReviewWhen: old.ReviewWhen, Reason: reason + "（来自 Persona 本人确认记录） （来自 Persona 本人确认记录）", Score: &score, ScoreReason: "复用",
 				Safe: true, Durable: true, Source: "owner", Evidence: src.Quote, Relation: "replace", ReplacesID: old.ID}
 			if order == "edit-first" {
 				change.Relation, change.ReplacesID, change.Topic, change.Reason = "new", "", "other_name", old.Reason

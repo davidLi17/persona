@@ -61,7 +61,7 @@ func (d OwnerDecision) view() OwnerDecisionView {
 	}
 	return OwnerDecisionView{
 		ID: d.ID, Topic: d.Topic, Scope: d.scopeName(), Project: d.Project, Kind: kind,
-		Choice: d.Choice, Condition: d.Condition, Alternative: d.Alternative, Reason: d.Reason, ReviewWhen: d.ReviewWhen,
+		Choice: d.Choice, Condition: d.Condition, Alternative: d.Alternative, Reason: ownerReason(d.Reason), ReviewWhen: d.ReviewWhen,
 		Quote: d.Quote, Conversation: d.Conversation, MessageID: d.MessageID, At: d.At,
 		Correction: d.Correction, CorrectionConversation: d.CorrectionConversation, CorrectionMessageID: d.CorrectionMessageID,
 		ScorePending: d.Correction != "",
@@ -103,7 +103,7 @@ func (d OwnerDecision) editable() bool {
 
 func (d OwnerDecision) sameMeaning(other OwnerDecision) bool {
 	return d.Choice == other.Choice && d.Condition == other.Condition && d.Alternative == other.Alternative &&
-		d.Reason == other.Reason && d.ReviewWhen == other.ReviewWhen
+		ownerReason(d.Reason) == ownerReason(other.Reason) && d.ReviewWhen == other.ReviewWhen
 }
 
 func (p OwnerDecisionPatch) apply(d OwnerDecision) (OwnerDecision, error) {
@@ -128,6 +128,7 @@ func (p OwnerDecisionPatch) apply(d OwnerDecision) (OwnerDecision, error) {
 	if lessonHasSecret(text) || hasOutboundPrivacySignal(text) {
 		return d, ErrOwnerDecisionInvalid
 	}
+	d.Reason = ownerReason(d.Reason)
 	return d, nil
 }
 

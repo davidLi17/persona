@@ -91,6 +91,19 @@ func (d OwnerDecision) key() ownerTopic {
 	return ownerTopic{d.Topic, d.Project, d.Scope == "personal"}
 }
 
+// Older Wiki round trips could copy the writer's trailing label into the
+// reason more than once. Leave quoted words and stored history intact.
+func ownerReason(text string) string {
+	const label = "（来自 Persona 本人确认记录）"
+	for {
+		prefix, found := strings.CutSuffix(strings.TrimSpace(text), label)
+		if !found {
+			return text
+		}
+		text = strings.TrimSpace(prefix)
+	}
+}
+
 func latestOwnerDecisions(history []OwnerDecision) []OwnerDecision {
 	seen := map[ownerTopic]bool{}
 	var out []OwnerDecision
@@ -98,6 +111,7 @@ func latestOwnerDecisions(history []OwnerDecision) []OwnerDecision {
 		d := history[i]
 		if !seen[d.key()] {
 			seen[d.key()] = true
+			d.Reason = ownerReason(d.Reason)
 			out = append(out, d)
 		}
 	}
