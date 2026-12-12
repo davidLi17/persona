@@ -35,8 +35,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import persona.core.contracts.Interaction
-import persona.core.contracts.Question
-import persona.core.contracts.QuestionOption
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.Tokens
@@ -120,21 +118,11 @@ class CardHeightTest {
     }
 
     @Test fun grabberShowsOnlyOnLoneUnfoldedCardAndResizesOnTapAndDrag() {
-        val longQuestion = Interaction(
-            id = "q-long",
-            kind = "question",
-            questions = listOf(
-                Question(
-                    question = "Which architecture approach should we take for the shared storage layer?",
-                    header = "Architecture",
-                    options = (1..8).map { i ->
-                        QuestionOption(
-                            label = "Option $i: Keep layer $i isolated",
-                            description = "Detailed rationale for option $i covering migration safety and rollback behavior.",
-                        )
-                    },
-                ),
-            ),
+        // Compact questions have no folding header. Exercise the grabber with a resizable plan.
+        val longPlan = Interaction(
+            id = "plan-long",
+            kind = "plan",
+            plan = (1..18).joinToString("\n") { "$it. Verify the migration and rollback procedure for layer $it." },
         )
         val store = CardHeightStore()
         val range = 150.dp..620.dp
@@ -142,12 +130,12 @@ class CardHeightTest {
         var currentHeight by mutableStateOf(300.dp)
         var keyboard by mutableStateOf(false)
         rule.setContent {
-            val resize = if (keyboard) null else CardResize("q-long", height = { currentHeight }, range = range, store = store)
-            val cap = if (resize != null && !folds.isFolded("q-long")) store.cap(300.dp, range, "q-long") else 300.dp
+            val resize = if (keyboard) null else CardResize("plan-long", height = { currentHeight }, range = range, store = store)
+            val cap = if (resize != null && !folds.isFolded("plan-long")) store.cap(300.dp, range, "plan-long") else 300.dp
             PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
                 Box(Modifier.fillMaxSize()) {
                     InteractionPanel(
-                        requests = listOf(longQuestion),
+                        requests = listOf(longPlan),
                         machine = null,
                         maxHeight = cap,
                         busyId = null,
@@ -168,16 +156,16 @@ class CardHeightTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
 
-        val initialBounds = rule.onNodeWithTag("pending-card-q-long").getUnclippedBoundsInRoot()
+        val initialBounds = rule.onNodeWithTag("pending-card-plan-long").getUnclippedBoundsInRoot()
         val initialHeight = initialBounds.bottom - initialBounds.top
 
         // Tap toggles to tallest room
         grabber.performClick()
         rule.waitForIdle()
         assertEquals(1f, store.share!!, 0.001f)
-        val tallestBounds = rule.onNodeWithTag("pending-card-q-long").getUnclippedBoundsInRoot()
+        val tallestBounds = rule.onNodeWithTag("pending-card-plan-long").getUnclippedBoundsInRoot()
         val tallestHeight = tallestBounds.bottom - tallestBounds.top
-        assertTrue("Tapping grabber expands long question card ($tallestHeight > $initialHeight)", tallestHeight > initialHeight)
+        assertTrue("Tapping grabber expands long plan card ($tallestHeight > $initialHeight)", tallestHeight > initialHeight)
 
         // Tap again restores default cap
         grabber.performClick()
@@ -196,10 +184,10 @@ class CardHeightTest {
         assertTrue("Dragging upward increases share", store.share!! > 0.3f)
 
         // Folding hides the grabber
-        folds.set("q-long", true)
+        folds.set("plan-long", true)
         rule.waitForIdle()
         rule.onNodeWithTag("interaction-grabber").assertDoesNotExist()
-        folds.set("q-long", false)
+        folds.set("plan-long", false)
         rule.waitForIdle()
         rule.onNodeWithTag("interaction-grabber").assertIsDisplayed()
 
