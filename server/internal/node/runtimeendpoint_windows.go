@@ -58,7 +58,14 @@ func publishRuntimePipe(path, name string) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	// Root.Rename uses Windows POSIX rename semantics so a reader holding the
+	// previous endpoint open can finish while new readers see the new pipe.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.Rename(filepath.Base(f.Name()), filepath.Base(path))
 }
 
 func clearRuntimePipe(path, name string) error {

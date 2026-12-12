@@ -87,7 +87,13 @@ func TestMainAssistantPowerShellCommandRoundTrip(t *testing.T) {
 			if err := json.Unmarshal(out, &got); err != nil {
 				t.Fatalf("%v: %s", err, out)
 			}
-			if !reflect.DeepEqual(got.Args, want) || !strings.EqualFold(got.Cwd, dir) || got.Stdin != input || got.Profile != profile || got.Update != "1" {
+			// PowerShell can expand an 8.3 spelling of the temporary directory.
+			wantDir, err := os.Stat(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotDir, err := os.Stat(got.Cwd)
+			if err != nil || !os.SameFile(gotDir, wantDir) || !reflect.DeepEqual(got.Args, want) || got.Stdin != input || got.Profile != profile || got.Update != "1" {
 				t.Fatalf("main assistant round trip: %#v", got)
 			}
 			failed := n.assistantCLICommand(shell, "claude", dir, itself, []string{"-test.run=^TestPowerShell7HelperProcess$", "--", "exit"}, env)
