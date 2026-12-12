@@ -236,6 +236,7 @@ leaders.read         GET /api/v1/assistant/leaders
 -                    GET /api/v1/assistant/live-calls
 machines.read        GET /api/v1/assistant/machine-resources
 -                    GET /api/v1/assistant/memory
+-                    GET /api/v1/assistant/memory/improvements
 -                    GET /api/v1/assistant/modules
 -                    GET /api/v1/assistant/north-star
 -                    GET /api/v1/assistant/notifications
@@ -576,6 +577,7 @@ todos.read           GET /api/v1/todos/{id}/workspace-rules
 -                    GET /api/v1/usage/projects/detail
 -                    GET /api/v1/usage/windows
 -                    GET /api/v1/usage/windows/details
+-                    GET /api/v1/web/shortcuts
 -                    GET /api/v1/weekly-review/settings
 -                    GET /api/v1/weekly-reviews
 -                    GET /api/v1/weekly-reviews/{id}
@@ -1213,6 +1215,7 @@ todos.write          PUT /api/v1/todos/{id}/repositories/{repo_id}/links
 todos.write          PUT /api/v1/todos/{id}/spaces/{mid}/{space...}
 -                    PUT /api/v1/todos/{id}/thread
 todos.write          PUT /api/v1/todos/{id}/workspace-rules
+-                    PUT /api/v1/web/shortcuts
 -                    PUT /api/v1/weekly-review/settings
 -                    PUT /api/v1/workspace-board/settings
 -                    PUT {base}
