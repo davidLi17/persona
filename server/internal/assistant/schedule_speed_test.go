@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -29,6 +30,16 @@ func TestRoutineCodexStartSpeed(t *testing.T) {
 		task, ok := s.taskView(ctx, id)
 		if !ok || task.Speed != speed || !task.startsFresh() {
 			t.Fatalf("saved routine: %+v", task)
+		}
+		list, err := s.runTool(ctx, "server", caller, "list_followups", json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, tail, found := strings.Cut(list, "- "+id+" ")
+		line, _, _ := strings.Cut(tail, "\n")
+		if !found || !strings.Contains(line, "launcher=codex, model=test-model, effort=high") ||
+			strings.Contains(line, "speed=") != (speed != "") || speed != "" && !strings.Contains(line, "speed="+speed) {
+			t.Fatalf("list_followups for speed %q: %s", speed, line)
 		}
 		now := time.Now()
 		if _, err := s.runTask(task, now, now, true, false); err != nil {
