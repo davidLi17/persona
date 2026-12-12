@@ -1,4 +1,4 @@
-import { dirName } from "./node-path";
+import { dirName, pathWithin } from "./node-path";
 // Files a previewed HTML page uses from beside it (pictures, style sheets and their fonts / imports, scripts, icons),
 // read from the machine through the hub and put into the page itself (data: URLs, inline <style> / <script>): the
 // preview frame has no address to load them from and no network (docs/web/web.md "HTML preview", #1413). The page is parsed
@@ -59,20 +59,23 @@ function wrapImportConditions(body: string, rawCond: string): string {
   return out;
 }
 
-function dataURL(blob: Blob, path: string): Promise<string> {
+function typedBlob(blob: Blob, path: string) {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
-  const typed = MIME[ext] && blob.type !== MIME[ext] ? new Blob([blob], { type: MIME[ext] }) : blob;
+  return MIME[ext] && blob.type !== MIME[ext] ? new Blob([blob], { type: MIME[ext] }) : blob;
+}
+
+function dataURL(blob: Blob, path: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result));
     r.onerror = () => reject(r.error);
-    r.readAsDataURL(typed);
+    r.readAsDataURL(typedBlob(blob, path));
   });
 }
 
 /** The page with what it uses from beside it inlined; how many files that took and how many could not be read. */
-export async function inlineSiblings(html: string, pagePath: string, read: ReadFile): Promise<{ html: string; loaded: number; missing: number }> {
-  const doc = new DOMParser().parseFromString(html, "text/html");
+export async function inlineSiblings(html: string, pagePath: string, read: ReadFile, hasStaticRefs = true) {
+  const dir = dirOf(pagePath);
   const blobs = new Map<string, Promise<Blob | null>>();
   let total = 0;
   let loaded = 0;
@@ -96,6 +99,18 @@ export async function inlineSiblings(html: string, pagePath: string, read: ReadF
     }
     return p;
   };
+  // Script-created images share the static reads and their budget. Never expose a download URL to the frame.
+  const readImage = async (ref: string) => {
+    if (!isRelativeRef(ref)) return null;
+    const path = resolveRelative(dir, ref);
+    const ext = path.split(".").pop()?.toLowerCase() ?? "";
+    if (!MIME[ext]?.startsWith("image/") || !pathWithin(path, dir)) return null;
+    if (blobs.size >= INLINE_LIMITS.files && !blobs.has(path)) return null;
+    const blob = await fetchOnce(path);
+    return blob && typedBlob(blob, path);
+  };
+  if (!hasStaticRefs) return { html, loaded, missing, readImage };
+  const doc = new DOMParser().parseFromString(html, "text/html");
   const asData = async (path: string) => {
     const b = await fetchOnce(path);
     return b ? dataURL(b, path) : null;
@@ -135,7 +150,6 @@ export async function inlineSiblings(html: string, pagePath: string, read: ReadF
     return rewriteOwnUrls(css, dir);
   };
 
-  const dir = dirOf(pagePath);
   const jobs: Promise<unknown>[] = [];
   const inlineAttr = (el: Element, name: string) => {
     const v = el.getAttribute(name);
@@ -191,5 +205,5 @@ export async function inlineSiblings(html: string, pagePath: string, read: ReadF
   await Promise.all(jobs);
   await Promise.all(blobs.values());
   const doctype = /^\s*(?:<\?xml[^>]*>\s*)?<!doctype/i.test(html) ? "<!DOCTYPE html>" : "";
-  return { html: doctype + doc.documentElement.outerHTML, loaded, missing };
+  return { html: doctype + doc.documentElement.outerHTML, loaded, missing, readImage };
 }

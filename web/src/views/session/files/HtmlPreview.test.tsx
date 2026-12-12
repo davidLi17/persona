@@ -49,6 +49,35 @@ afterEach(() => {
 });
 
 describe("HtmlPreview sibling files", () => {
+  it("loads script-created gallery images from the HTML file's machine and folder", async () => {
+    const fetchImage = vi.fn(async (_url: string) => ({ ok: true, blob: async () => new Blob(["png"]) }));
+    vi.stubGlobal("fetch", fetchImage);
+    render({
+      path: "E:\\gallery\\index.html",
+      html: `<script>
+        const img = document.createElement("img");
+        img.src = encodeURI("a photo.png");
+        document.body.append(img);
+      </script>`,
+    });
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>("button[aria-pressed]")!.click());
+    const f = frame()!;
+    const win = f.contentWindow! as Window & typeof globalThis;
+    // jsdom doesn't execute srcdoc. Run its scripts in order, routing the transferred port back to the component.
+    const parent = {
+      postMessage(data: string, _origin: string, ports: MessagePort[]) {
+        window.dispatchEvent(new MessageEvent("message", { source: win, data, ports }));
+      },
+    };
+    const doc = new DOMParser().parseFromString(f.srcdoc, "text/html");
+    const scripts = Array.from(doc.scripts, (script) => script.textContent).join("\n");
+    new Function("parent", "document", "HTMLImageElement", "URL", scripts)(parent, win.document, win.HTMLImageElement, { createObjectURL: () => "blob:photo" });
+    await vi.waitFor(() => expect(win.document.images[0].src).toBe("blob:photo"));
+    expect(fetchImage).toHaveBeenCalledTimes(1);
+    expect(fetchImage.mock.calls[0][0]).toContain("/machines/m1/file/download?path=" + encodeURIComponent("E:/gallery/a photo.png"));
+  });
+
   it("shows the page with the file missing once a stalled read times out", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", stalled);
