@@ -335,7 +335,7 @@ func reservedCoreToolNames() map[string]bool {
 		out[name] = true
 	}
 	for _, name := range append(slices.Clone(toolNames), ownerActionPrepareTool, "todo_split", "todo_merge", "todo_external_run", "health_intake", "health_strength", "urgent_call", knowledgeSearchTool, knowledgeReadTool, spaceStateTool, externalSourcesReadTool, externalSourcesWriteTool,
-		"resource_acquire", "resource_get", "resource_renew", "resource_release", "resource_cancel", expandEventTool) {
+		ownerDecisionsQuery, ownerDecisionEdit, "resource_acquire", "resource_get", "resource_renew", "resource_release", "resource_cancel", expandEventTool) {
 		out[name] = true
 	}
 	// Names a provider seam serves are not a kernel module's to take: the knowledge-history module's four

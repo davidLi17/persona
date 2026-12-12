@@ -31,7 +31,7 @@ func TestMCPLegacyBytes(t *testing.T) {
 	newTools = append(newTools, workspaceConfigTools...)
 	newTools = append(newTools, workspaceOrchestrationTools...)
 	newTools = append(newTools, workspaceGovernanceTools...)
-	newTools = append(newTools, "expand_event")
+	newTools = append(newTools, "expand_event", "owner_decisions_query", "owner_decision_edit")
 	for _, name := range newTools {
 		if _, exists := expected[name]; exists {
 			t.Fatalf("%s is not a legacy tool", name)
@@ -57,6 +57,10 @@ func TestMCPScheduleRunQuietGoldens(t *testing.T) {
 
 func TestMCPExpandEventGoldens(t *testing.T) {
 	checkMCPLanguageGolden(t, "testdata/mcp_expand_event.json", "expand_event")
+}
+
+func TestMCPOwnerDecisionGoldens(t *testing.T) {
+	checkMCPLanguageGolden(t, "testdata/mcp_owner_decisions.json", "owner_decisions_query", "owner_decision_edit")
 }
 
 func TestMCPWatchSourceGoldens(t *testing.T) {

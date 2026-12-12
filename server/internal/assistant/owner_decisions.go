@@ -132,6 +132,7 @@ func (s *Service) recordOwnerDecision(ctx context.Context, machine, session, mes
 		return nil
 	}
 	d := OwnerDecision{Conversation: session, MessageID: message, Project: project, Quote: text, At: at.UTC()}
+	s.ownerEdits.note(machine, d)
 	// Keep the narrow .6 path immediate, including when the model is offline.
 	if choice := verificationChoice(text); choice != "" {
 		d.Topic, d.Choice, d.Replaces = verificationTopic, choice, "合并后另派验收"

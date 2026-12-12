@@ -1635,6 +1635,11 @@ func (s *Service) messageParams(ctx context.Context, p SendParams, owner bool) (
 		}
 	}
 	if err == nil && said {
+		// A forward or other unverified input cannot reuse the preceding
+		// owner's correction. Only recordOwnerDecision can supply new proof.
+		if hasContent {
+			s.ownerEdits.clearBefore(p.MachineID, p.SessionID, received)
+		}
 		s.clearDeliveryFollowupTurn(p.SessionID)
 		s.setConversationOriginDevice(p.SessionID, string(p.OriginDeviceID))
 	}

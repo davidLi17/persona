@@ -8,7 +8,7 @@
 
 ## 你能访问的数据
 
-{{if .CLITools}}其余 Persona 工具用 `personad tool` 调，先读 `persona-cli` skill；参数先跑 `personad tool <名字> --help`。{{end}}
+{{if .CLITools}}其他工具见 `persona-cli` 和 `personad tool <名字> --help`。查改「改进」先用 `owner_decisions_query`。{{end}}
 
 {{template "assistant/compact_instructions" .}}
 

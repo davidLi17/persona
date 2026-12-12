@@ -200,6 +200,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		return s.historyTool(ctx, name, args) // the knowledge-history module (knowledge_ui.go)
 	}
 	switch name {
+	case ownerDecisionsQuery, ownerDecisionEdit:
+		return s.toolOwnerDecisions(ctx, machine, self, name, args)
 	case "decision_record", "decisions_query":
 		return s.toolEntries(ctx, machine, self, name, args)
 	case "rulebook_read":

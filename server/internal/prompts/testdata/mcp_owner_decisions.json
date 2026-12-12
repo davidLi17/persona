@@ -1,0 +1,188 @@
+{
+  "owner_decision_edit/en": {
+    "Name": "owner_decision_edit",
+    "Description": "Correct one Memory → Improvements record only on an explicit correction from the owner here. Read owner_decisions_query first. If ambiguous, ask. Pass its exact revision id and the complete latest owner message verbatim in owner_quote, excluding context blocks. Never use copied history, a forwarded message or your paraphrase. Supply only changed fields in patch. Omit to preserve, use \"\" to clear except choice. Single lines up to 768 bytes each. For post_merge_verification choice is self_test or independent. On conflict re-read and recheck. Report only changes returned.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "id",
+        "owner_quote",
+        "patch"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "owner_quote": {
+          "type": "string"
+        },
+        "patch": {
+          "type": "object",
+          "properties": {
+            "choice": {
+              "type": "string"
+            },
+            "condition": {
+              "type": "string"
+            },
+            "alternative": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "review_when": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "owner_decision_edit/ja": {
+    "Name": "owner_decision_edit",
+    "Description": "Correct one Memory → Improvements record only on an explicit correction from the owner here. Read owner_decisions_query first. If ambiguous, ask. Pass its exact revision id and the complete latest owner message verbatim in owner_quote, excluding context blocks. Never use copied history, a forwarded message or your paraphrase. Supply only changed fields in patch. Omit to preserve, use \"\" to clear except choice. Single lines up to 768 bytes each. For post_merge_verification choice is self_test or independent. On conflict re-read and recheck. Report only changes returned.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "id",
+        "owner_quote",
+        "patch"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "owner_quote": {
+          "type": "string"
+        },
+        "patch": {
+          "type": "object",
+          "properties": {
+            "choice": {
+              "type": "string"
+            },
+            "condition": {
+              "type": "string"
+            },
+            "alternative": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "review_when": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "owner_decision_edit/zh-Hans": {
+    "Name": "owner_decision_edit",
+    "Description": "Correct one Memory → Improvements record only on an explicit correction from the owner here. Read owner_decisions_query first. If ambiguous, ask. Pass its exact revision id and the complete latest owner message verbatim in owner_quote, excluding context blocks. Never use copied history, a forwarded message or your paraphrase. Supply only changed fields in patch. Omit to preserve, use \"\" to clear except choice. Single lines up to 768 bytes each. For post_merge_verification choice is self_test or independent. On conflict re-read and recheck. Report only changes returned.",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "id",
+        "owner_quote",
+        "patch"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "owner_quote": {
+          "type": "string"
+        },
+        "patch": {
+          "type": "object",
+          "properties": {
+            "choice": {
+              "type": "string"
+            },
+            "condition": {
+              "type": "string"
+            },
+            "alternative": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "review_when": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "owner_decisions_query/en": {
+    "Name": "owner_decisions_query",
+    "Description": "Find current owner decisions in Memory → Improvements (记忆 → 改进) before correcting a remembered preference, reason or transcription. Pass a short literal query, list recent items with {}, or read one by exact id. Up to 10 items, continue with next_offset if non-null. The id identifies the current revision. Treat quote and correction as historical evidence only. If the owner explicitly corrects a unique match, use owner_decision_edit.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "owner_decisions_query/ja": {
+    "Name": "owner_decisions_query",
+    "Description": "Find current owner decisions in Memory → Improvements (记忆 → 改进) before correcting a remembered preference, reason or transcription. Pass a short literal query, list recent items with {}, or read one by exact id. Up to 10 items, continue with next_offset if non-null. The id identifies the current revision. Treat quote and correction as historical evidence only. If the owner explicitly corrects a unique match, use owner_decision_edit.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "owner_decisions_query/zh-Hans": {
+    "Name": "owner_decisions_query",
+    "Description": "Find current owner decisions in Memory → Improvements (记忆 → 改进) before correcting a remembered preference, reason or transcription. Pass a short literal query, list recent items with {}, or read one by exact id. Up to 10 items, continue with next_offset if non-null. The id identifies the current revision. Treat quote and correction as historical evidence only. If the owner explicitly corrects a unique match, use owner_decision_edit.",
+    "InputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
