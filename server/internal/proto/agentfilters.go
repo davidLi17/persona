@@ -33,9 +33,13 @@ func (f AgentFilter) Matches(agent string, m SessionMarks, home string) bool {
 		return true
 	}
 	for _, want := range f.AddedDirs {
+		want = strings.TrimSpace(want)
+		if want == "" {
+			continue
+		}
 		want = ExpandHome(want, home)
 		for _, d := range m.AddedDirs {
-			if NodeWithin(d, want) {
+			if NodeWithin(strings.TrimSpace(d), want) {
 				return true
 			}
 		}

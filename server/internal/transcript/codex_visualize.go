@@ -2,8 +2,9 @@ package transcript
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Codex's bundled visualize plugin references a self-contained HTML fragment in its final reply with a private-use
@@ -101,7 +102,7 @@ func parseVisualizationRef(raw string) (VisualizationRef, bool) {
 	if err := json.Unmarshal([]byte(raw), &v); err != nil {
 		return VisualizationRef{}, false
 	}
-	if v.Path == "" || !filepath.IsAbs(v.Path) {
+	if v.Path == "" || !proto.NodeAbs(v.Path) {
 		return VisualizationRef{}, false
 	}
 	if v.Mode != "" && v.Mode != VisualizationModeWide {

@@ -3,13 +3,32 @@ package node
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
 const vizThread = "01a20000-0000-7000-8000-000000000001"
+
+// A Windows directory junction exercises the same path resolution without symlink privileges.
+func linkSessionTestDir(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command",
+			"New-Item -ItemType Junction -Path $env:TEST_LINK -Target $env:TEST_TARGET -ErrorAction Stop")
+		cmd.Env = append(os.Environ(), "TEST_LINK="+link, "TEST_TARGET="+target)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("link test directory: %v: %s", err, out)
+		}
+		t.Cleanup(func() { _ = os.Remove(link) })
+	}
+}
 
 func nodeVizMarker(raw string) string {
 	return string(rune(0xe200)) + "visualize" + string(rune(0xe202)) + raw + string(rune(0xe201))
@@ -55,7 +74,11 @@ func TestVisualizationHTMLGuard(t *testing.T) {
 	}
 	link := filepath.Join(sessDir, "link.html")
 	if err := os.Symlink(outside, link); err != nil {
-		t.Fatal(err)
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		linkSessionTestDir(t, filepath.Dir(outside), link)
+		link = filepath.Join(link, filepath.Base(outside))
 	}
 
 	lines := []string{`{"type":"session_meta","payload":{"id":"` + vizThread + `"}}`}
@@ -101,9 +124,7 @@ func TestVisualizationHTMLGuard(t *testing.T) {
 func TestVisualizationHTMLSymlinkedHome(t *testing.T) {
 	n, physicalHome := testNode(t)
 	link := filepath.Join(t.TempDir(), "home")
-	if err := os.Symlink(physicalHome, link); err != nil {
-		t.Fatal(err)
-	}
+	linkSessionTestDir(t, physicalHome, link)
 	n.home = link
 	codexHome := n.codexHome()
 	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
@@ -125,6 +146,74 @@ func TestVisualizationHTMLSymlinkedHome(t *testing.T) {
 	}
 	if got != "<div>hi</div>" {
 		t.Fatalf("html = %q", got)
+	}
+}
+
+func TestVisualizationHTMLConfiguredCodexHomeAndPublicID(t *testing.T) {
+	n := remoteTestNode(t)
+	customHome := t.TempDir()
+	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+
+	sessDir := filepath.Join(customHome, "visualizations", "2026", "11", "01", vizThread)
+	if err := os.MkdirAll(sessDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	good := filepath.Join(sessDir, "chart.html")
+	if err := os.WriteFile(good, []byte("<div id=\"custom\">ok</div>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	otherSess := filepath.Join(customHome, "visualizations", "2026", "11", "01", "01a20000-0000-7000-9000-000000000002", "other.html")
+	if err := os.MkdirAll(filepath.Dir(otherSess), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(otherSess, []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	defaultHomeFile := filepath.Join(n.codexHome(), "visualizations", "2026", "11", "01", vizThread, "wrong-home.html")
+	if err := os.MkdirAll(filepath.Dir(defaultHomeFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(defaultHomeFile, []byte("wrong home"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rolloutAt(t, customHome, now, vizThread,
+		`{"type":"session_meta","payload":{"id":"`+vizThread+`"}}`,
+		vizAgentLine(t, "a1", nodeVizMarker(`{"path":`+strQuote(good)+`}`)),
+		vizAgentLine(t, "a2", nodeVizMarker(`{"path":`+strQuote(otherSess)+`}`)),
+		vizAgentLine(t, "a3", nodeVizMarker(`{"path":`+strQuote(defaultHomeFile)+`}`)),
+	)
+	pubID := n.registerCodex(customHome, vizThread, "")
+	if pubID == vizThread {
+		t.Fatalf("expected synthetic public id for custom CODEX_HOME, got raw %q", pubID)
+	}
+
+	got, err := n.visualizationHTML(pubID, "a1#0")
+	if err != nil {
+		t.Fatalf("visualizationHTML for custom CODEX_HOME public id: %v", err)
+	}
+	if got != "<div id=\"custom\">ok</div>" {
+		t.Fatalf("html = %q", got)
+	}
+	if _, err := n.visualizationHTML(pubID, "a2#0"); err == nil {
+		t.Fatal("other session fragment in same custom CODEX_HOME must be rejected")
+	}
+	if _, err := n.visualizationHTML(pubID, "a3#0"); err == nil {
+		t.Fatal("fragment from default CODEX_HOME must be rejected for custom CODEX_HOME session")
+	}
+
+	// Under a nodeSessionScope, codexSource.home must never escape sessionScope.codex.
+	scoped := remoteTestNode(t)
+	scopedCodex := filepath.Join(t.TempDir(), "scoped-codex")
+	if err := os.MkdirAll(filepath.Join(scopedCodex, "visualizations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scoped.sessionScope = &nodeSessionScope{codex: scopedCodex}
+	scopedPub := scoped.registerCodex(customHome, vizThread, "")
+	if _, err := scoped.visualizationHTML(scopedPub, "a1#0"); err == nil {
+		t.Fatal("sessionScope must not resolve visualization home outside sessionScope.codex")
 	}
 }
 
