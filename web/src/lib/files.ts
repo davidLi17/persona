@@ -358,6 +358,7 @@ const AUDIO_EXTS = ["mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "c
 
 /** Office documents drawn in the browser (docx-preview, lib/pptx.ts); the rest go through the machine's LibreOffice. */
 export const OFFICE_RENDERED = ["docx", "docm", "dotx", "pptx", "pptm", "ppsx", "potx"];
+export const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "svg", "bmp", "tif", "tiff", "ico"];
 const OFFICE_CONVERTED = ["doc", "dot", "ppt", "pps", "rtf", "odt", "odp", "pages", "key", "wps", "wpd"];
 
 /** Tables: delimited text, and workbooks SheetJS reads (lib/sheets.ts). */
@@ -406,7 +407,7 @@ export function thumbable(name: string, size: number): boolean {
 /** The icon family of a name in a listing. */
 export function glyphOf(name: string): "image" | "doc" | "data" | "sheet" | "pdf" | "code" | "file" {
   const ext = extOf(name);
-  if (["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "ico", "svg", "avif", "tiff"].includes(ext)) return "image";
+  if (IMAGE_EXTS.includes(ext)) return "image";
   if (["md", "markdown", "txt", "rst", "log", "rtf"].includes(ext)) return "doc";
   if (["json", "jsonl", "yml", "yaml", "toml", "plist", "xml", "ini", "env", "lock"].includes(ext)) return "data";
   if ([...DELIMITED_EXTS, ...WORKBOOK_EXTS].includes(ext)) return "sheet";

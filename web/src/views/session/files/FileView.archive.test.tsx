@@ -24,7 +24,7 @@ beforeEach(async () => {
   await initI18n("en");
   Object.assign(getState(), {
     features: ["file_stream", "file_download", "file_archive"],
-    machines: [{ id: "m1", name: "Work computer", online: true, home: "/home/me", os: "linux" }],
+    machines: [{ id: "m1", name: "Work computer", online: true, home: "C:\\Users\\me", os: "windows" }],
   });
   host = document.createElement("div");
   document.body.append(host);
@@ -38,8 +38,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const ARCHIVE_PATH = "C:\\work\\release.tar.gz";
 const SAMPLE_LISTING = {
-  path: "/work/release.tar.gz",
+  path: ARCHIVE_PATH,
   name: "release.tar.gz",
   format: "tar.gz",
   size: 2048,
@@ -66,7 +67,7 @@ function stubArchiveFetch(opts: {
     calls.push(url.pathname + url.search);
     if (url.pathname.endsWith("/file")) {
       return Response.json({
-        path: "/work/release.tar.gz",
+        path: ARCHIVE_PATH,
         name: "release.tar.gz",
         size: 2048,
         mime: "application/gzip",
@@ -107,7 +108,7 @@ describe("FileView archive preview", () => {
     });
 
     await act(async () => {
-      root.render(<FileView mid="m1" path="/work/release.tar.gz" cwd="/work" onClose={() => {}} onOpenPath={() => {}} />);
+      root.render(<FileView mid="m1" path={ARCHIVE_PATH} cwd="C:/work" onClose={() => {}} onOpenPath={() => {}} />);
     });
     await vi.waitFor(async () => {
       await act(async () => { await vi.dynamicImportSettled(); });
@@ -133,6 +134,7 @@ describe("FileView archive preview", () => {
     expect(downloads.at(-1)?.download).toBe("README.md");
     expect(downloads.at(-1)?.href).toContain("/file/archive/entry?");
     expect(downloads.at(-1)?.href).toContain("entry=pkg%2FREADME.md");
+    expect(new URL(downloads.at(-1)!.href).searchParams.get("path")).toBe(ARCHIVE_PATH);
 
     // Clicking README.md opens it in the Markdown preview with Back button.
     const readmeBtn = host.querySelector<HTMLButtonElement>('[data-archive-row="pkg/README.md"] button')!;
@@ -169,7 +171,7 @@ describe("FileView archive preview", () => {
     const calls = stubArchiveFetch();
 
     await act(async () => {
-      root.render(<FileView mid="m1" path="/work/release.tar.gz" cwd="/work" onClose={() => {}} onOpenPath={() => {}} />);
+      root.render(<FileView mid="m1" path={ARCHIVE_PATH} cwd="C:/work" onClose={() => {}} onOpenPath={() => {}} />);
     });
     await vi.waitFor(() => {
       expect(host.textContent).toContain(t("session-files-fileview.no_preview"));
@@ -185,7 +187,7 @@ describe("FileView archive preview", () => {
     });
 
     await act(async () => {
-      root.render(<FileView mid="m1" path="/work/release.tar.gz" cwd="/work" onClose={() => {}} onOpenPath={() => {}} />);
+      root.render(<FileView mid="m1" path={ARCHIVE_PATH} cwd="C:/work" onClose={() => {}} onOpenPath={() => {}} />);
     });
     await vi.waitFor(async () => {
       await act(async () => { await vi.dynamicImportSettled(); });
@@ -203,7 +205,7 @@ describe("FileView archive preview", () => {
         archiveBody: { code: "archive_encrypted", error: "archive_encrypted" },
       });
       await act(async () => {
-        root.render(<FileView key={lang} mid="m1" path="/work/release.tar.gz" cwd="/work" onClose={() => {}} onOpenPath={() => {}} />);
+        root.render(<FileView key={lang} mid="m1" path={ARCHIVE_PATH} cwd="C:/work" onClose={() => {}} onOpenPath={() => {}} />);
       });
       await vi.waitFor(async () => {
         await act(async () => { await vi.dynamicImportSettled(); });

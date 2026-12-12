@@ -15,7 +15,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -94,7 +93,7 @@ func (n *Node) archiveList(ctx context.Context, req proto.ArchiveListRequest) (*
 	}
 	defer f.Close()
 
-	format, err := detectArchiveFormat(filepath.Base(resolved))
+	format, err := detectArchiveFormat(proto.NodeBase(resolved))
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +113,7 @@ func (n *Node) archiveList(ctx context.Context, req proto.ArchiveListRequest) (*
 	case "rar":
 		entries, unsafeCount, err = listRarArchive(ctx, f)
 	case "gz", "bz2", "xz", "zst":
-		entries, err = listSingleCompressedArchive(f, filepath.Base(resolved), format, st)
+		entries, err = listSingleCompressedArchive(f, proto.NodeBase(resolved), format, st)
 	default:
 		return nil, errArchiveUnsupported("this archive format is not supported")
 	}
@@ -129,7 +128,7 @@ func (n *Node) archiveList(ctx context.Context, req proto.ArchiveListRequest) (*
 	}
 	return &proto.ArchiveListResponse{
 		Path:          resolved,
-		Name:          filepath.Base(resolved),
+		Name:          proto.NodeBase(resolved),
 		Format:        format,
 		Size:          st.Size(),
 		Revision:      revision,
@@ -178,7 +177,7 @@ func (n *Node) archiveEntry(ctx context.Context, req proto.ArchiveEntryRequest) 
 		f.Close()
 		return nil, errFileChanged
 	}
-	format, err := detectArchiveFormat(filepath.Base(resolved))
+	format, err := detectArchiveFormat(proto.NodeBase(resolved))
 	if err != nil {
 		f.Close()
 		return nil, err
@@ -315,7 +314,7 @@ func cleanArchivePath(raw string) (clean string, dirHint bool, ok bool) {
 	if strings.HasPrefix(s, "/") {
 		return "", false, false
 	}
-	if len(s) >= 2 && isWinDriveLetter(s[0]) && s[1] == ':' {
+	if len(s) >= 2 && isASCIILetter(rune(s[0])) && s[1] == ':' {
 		return "", false, false
 	}
 	// Strip harmless leading "./" segments from archives created with `tar czf out.tgz .`.
@@ -1256,7 +1255,7 @@ func openSingleCompressedEntryStream(f *os.File, resolved, revision string, st o
 			modTime = gr.Header.ModTime
 		}
 	}
-	inner := singleCompressedInnerName(filepath.Base(resolved), format, headerName)
+	inner := singleCompressedInnerName(proto.NodeBase(resolved), format, headerName)
 	if inner != wantEntry {
 		closeAll(closers)
 		return nil, errNotFound(wantEntry)
@@ -1329,7 +1328,7 @@ func (c *archiveStreamCache) take(id proto.ArchiveStreamID, path, revision, entr
 	now := time.Now()
 	expired = c.evictLocked(now)
 	if s, ok := c.streams[id]; ok {
-		if s.path == path && s.revision == revision && s.entry == entry && s.offset == offset {
+		if proto.NodeSame(s.path, path) && s.revision == revision && s.entry == entry && s.offset == offset {
 			delete(c.streams, id)
 			found = s
 		}

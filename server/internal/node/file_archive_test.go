@@ -688,7 +688,7 @@ func TestArchiveFormatsListAndEntry(t *testing.T) {
 			}
 
 			// Read file entry in small chunks to verify streaming & cursor reuse.
-			got, first, chunks := readAllArchiveEntry(t, n, "~/"+tc.file, "", tc.entryPath, list.Revision, 8)
+			got, first, chunks := readAllArchiveEntry(t, n, list.Path, "", tc.entryPath, list.Revision, 8)
 			if string(got) != tc.wantText {
 				t.Fatalf("entry content = %q, want %q", string(got), tc.wantText)
 			}
