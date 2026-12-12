@@ -406,7 +406,7 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 			ctx = context.WithValue(ctx, terminalCallerKey{}, terminal)
 		}
 		if req.Name == toolMailSaveAttachment { // writes on this machine (mailattachment.go)
-			resp = n.saveMailAttachment(ctx, req.Args, sid, assistant, guest)
+			resp = n.saveMailAttachment(ctx, req.Args, sid, assistant, guest, false)
 			break
 		}
 		// A command gate's tool runs here for one of the runtime's assistant conversations only, as on the runtime

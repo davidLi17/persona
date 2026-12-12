@@ -34,6 +34,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
 	"github.com/nwverse/persona/server/internal/assistant/saved"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
+	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
 	"github.com/nwverse/persona/server/internal/assistant/writerlease"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -631,6 +632,7 @@ func New(o Options) *Service {
 	if s.logf == nil {
 		s.logf = func(string, ...any) {}
 	}
+	s.fleet.telemetry = tooltelemetry.New(s.id, func() tooltelemetry.Database { return tooltelemetry.DatabaseOf(s.store()) }, s.logf)
 	s.commandGate = commandgate.New(commandGateHost{s})
 	s.expireSupervisionHolds(context.Background(), time.Now())
 	// The kept old keys too while a rotation keeps them (keyrotate.go).
@@ -675,6 +677,7 @@ func New(o Options) *Service {
 	s.dispatchPolicyRoutes() // dispatch_policy_routes.go
 	s.dispatchGuardRoutes()  // dispatch_guard.go
 	s.toolVisibilityRoutes()
+	s.capabilityUsageRoutes()
 	s.startPresetRoutes()
 	s.startDefaultsRoutes()    // start_defaults_routes.go
 	s.machineResourcesRoutes() // machine_resources_routes.go
@@ -1571,6 +1574,7 @@ func (s *Service) turnEnded(ctx context.Context, r SessionRef, meeting bool) {
 	s.clearToolLoop([2]string{r.MachineID, r.SessionID}, loopTurnChanged)
 	go s.registerInlineTurn(context.WithoutCancel(ctx), r)
 	s.afterSettle(context.WithoutCancel(ctx), s.registerInlineTurnSettled, r.MachineID, r.SessionID)
+	s.afterSettle(context.WithoutCancel(ctx), s.observeSettledToolItems, r.MachineID, r.SessionID)
 	if !meeting {
 		s.infoTagTurnEnded(ctx, r.SessionID) // its categories are not known until it is tagged (info_use.go)
 		s.backgroundRoundTurnEnded(ctx, r.SessionID, time.Now())

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
+	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -371,6 +372,7 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 		}
 		binding, extArgs := takeClubAgentBinding(name, args) // Persona's to-do arguments never reach the connector
 		if res, ok := s.ext.CallTool(ctx, callerMachine, session, name, extArgs, assistant); ok {
+			tooltelemetry.RecognizeTool(ctx, name)
 			res = s.inboxVisibilityToolResult(ctx, machine, session, origin, name, extArgs, res)
 			if assistant && isClubAgentWrite(name) && s.ext.ConnectorTool(name) {
 				return s.clubAgentTracked(context.WithoutCancel(ctx), session, name, extArgs, binding, res)

@@ -48,6 +48,11 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split("?")[0];
     expect(new Headers(init?.headers).get("X-Persona-Manager")).toBe(expectedManager);
+    if (path.endsWith("/assistant/capabilities/usage")) {
+      return json({ items: ["tool", "cli_tool", "mcp_server", "skill"].map((kind) => ({
+        kind, name: kind + "_example", calls_total: 12, calls_error: 2, avg_duration_ms: 35, last_used_at: "2026-12-12T12:00:00Z",
+      })) });
+    }
     if (path.endsWith("/skills")) {
       listed++;
       return json({ machine: "Example computer", skills: installed ? [{ name: "example-skill", source: "user" }] : [] });
@@ -74,6 +79,14 @@ afterEach(async () => {
 
 it("previews untrusted text, confirms explicitly, refreshes the old list and offers scoped Undo", async () => {
   expect(host.textContent).toContain(t("settings-skills.empty"));
+  for (const kind of ["tool", "cli_tool", "mcp_server", "skill"]) {
+    await click("settings-skills.group_" + kind);
+    const row = host.querySelector("li");
+    expect(row?.textContent).toContain(kind + "_example");
+    const values = Array.from(row!.querySelectorAll("dd"), (dd) => dd.textContent);
+    expect(values.slice(0, 3)).toEqual(["12", "2", "35 ms"]);
+    expect(values[3]).toBeTruthy();
+  }
   await click("settings-skills.upload");
   await upload();
   expect(writes.map((w) => w.op)).toEqual(["preview"]);
@@ -96,7 +109,7 @@ it("previews untrusted text, confirms explicitly, refreshes the old list and off
 
 it("says where the skills live in one footer line, not as rows of the list", async () => {
   expect(host.textContent).toContain(t("settings-skills.footer_where", { machine: "Example computer" }));
-  expect(host.querySelectorAll(".divide-y > *")).toHaveLength(1);
+  expect(host.querySelectorAll("section:last-of-type .divide-y > *")).toHaveLength(1);
 });
 
 it("checks a ZIP dropped on the drop zone like a chosen one", async () => {

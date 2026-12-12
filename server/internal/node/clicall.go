@@ -379,13 +379,13 @@ func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.T
 		}
 		ctx = context.WithValue(ctx, terminalCallerKey{}, instance)
 		if req.Name == toolMailSaveAttachment {
-			return n.saveMailAttachment(ctx, req.Args, id, false, false)
+			return n.saveMailAttachment(ctx, req.Args, id, false, false, true)
 		}
 		params := map[string]any{"name": req.Name, "args": req.Args, "session_id": id, "assistant": false, "local_terminal": instance}
 		if req.Name == assistantwire.ExpandEventTool {
 			params["verified_event_caller"] = true
 		}
-		if err := n.peer.Call(ctx, "mcp.call", params, &res); err != nil {
+		if err := n.callCLITool(ctx, params, &res); err != nil {
 			return proto.ErrorResult(proto.ToolErrorUnavailable, "Persona hub error: "+err.Error(), 0)
 		}
 		n.toolViews.stripResult(id, req.Name, &res)
@@ -435,7 +435,7 @@ func (n *Node) cliCall(ctx context.Context, c net.Conn, req sockRequest) proto.T
 			if origin := n.assistantOrigin(session); origin != "" {
 				params["origin"] = origin
 			}
-			if err := n.peer.Call(ctx, "mcp.call", params, &res); err != nil {
+			if err := n.callCLITool(ctx, params, &res); err != nil {
 				return proto.ErrorResult(proto.ToolErrorUnavailable, "Persona hub error: "+err.Error(), 0)
 			}
 			n.toolViews.stripResult(session, req.Name, &res)
@@ -458,7 +458,7 @@ func (n *Node) cliAssistantCall(ctx context.Context, c net.Conn, req sockRequest
 		return toolVisibilityDenied()
 	}
 	if req.Name == toolMailSaveAttachment { // writes on this machine (mailattachment.go)
-		return n.saveMailAttachment(ctx, req.Args, session, true, false)
+		return n.saveMailAttachment(ctx, req.Args, session, true, false, true)
 	}
 	if n.peer == nil {
 		return proto.ErrorResult(proto.ToolErrorUnavailable, "Persona hub error: not connected", 0)
@@ -473,11 +473,17 @@ func (n *Node) cliAssistantCall(ctx context.Context, c net.Conn, req sockRequest
 	if origin := n.assistantOrigin(session); origin != "" {
 		params["origin"] = origin
 	}
-	if err := n.peer.Call(ctx, "mcp.call", params, &res); err != nil {
+	if err := n.callCLITool(ctx, params, &res); err != nil {
 		return proto.ErrorResult(proto.ToolErrorUnavailable, "Persona hub error: "+err.Error(), 0)
 	}
 	n.toolViews.stripResult(session, req.Name, &res)
 	return res
+}
+
+// The marker is for usage reporting only. The ordinary MCP authorization path still applies.
+func (n *Node) callCLITool(ctx context.Context, params map[string]any, result *proto.ToolResult) error {
+	params["via_cli"] = true
+	return n.peer.Call(ctx, "mcp.call", params, result)
 }
 
 // a2aCaller binds a shell or MCP process to a local execution session. The
