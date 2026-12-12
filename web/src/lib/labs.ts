@@ -115,14 +115,14 @@ const sidebarMainTasksListeners = new Set<() => void>();
 /** Whether the main chat can expand to its tasks in this browser (#22401). */
 export function sidebarMainTasks(): boolean {
   try {
-    return localStorage.getItem(SIDEBAR_MAIN_TASKS_KEY) === "1";
+    return localStorage.getItem(SIDEBAR_MAIN_TASKS_KEY) !== "0";
   } catch {
-    return false;
+    return true;
   }
 }
 
 export function writeSidebarMainTasks(on: boolean): boolean {
-  const raw = on ? "1" : null;
+  const raw = on ? null : "0";
   try {
     if (raw === null) localStorage.removeItem(SIDEBAR_MAIN_TASKS_KEY);
     else localStorage.setItem(SIDEBAR_MAIN_TASKS_KEY, raw);

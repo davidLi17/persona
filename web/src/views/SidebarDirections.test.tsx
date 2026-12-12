@@ -289,6 +289,7 @@ describe("the main chat's task disclosure in Labs (#22401)", () => {
 
   it("keeps the original pinned markup when the lab is off even with a saved open fold", async () => {
     localStorage.setItem("fold:direction:main", "0");
+    writeSidebarMainTasks(false);
     await renderSidebar();
     expectPlainMainChat();
     const original = mainChatMarkup();
@@ -303,8 +304,7 @@ describe("the main chat's task disclosure in Labs (#22401)", () => {
     expect(mainChatMarkup()).toBe(original);
   });
 
-  it("opens the secretary's tasks and their Agents with the shared labels and saved fold", async () => {
-    localStorage.setItem(SIDEBAR_MAIN_TASKS_KEY, "1");
+  it("opens the secretary's tasks and their Agents by default with the shared labels and saved fold", async () => {
     leaders = undefined;
     tree = { directions: [SECRETARY] };
     await renderSidebar();
@@ -374,6 +374,7 @@ describe("the main chat's task disclosure in Labs (#22401)", () => {
   });
 
   it("applies a same-tab setting change without remounting the sidebar or reading the tree again", async () => {
+    writeSidebarMainTasks(false);
     await renderSidebar();
     expectPlainMainChat();
     const sidebar = host.querySelector("[data-sidebar-root]");

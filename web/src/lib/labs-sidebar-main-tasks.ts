@@ -1,4 +1,4 @@
-// Settings › Labs: expand the main chat's tasks in the wide sidebar (#22401). Off by default, stored in this browser.
+// Settings › Labs: expand the main chat's tasks in the wide sidebar (#22401). On by default, stored in this browser.
 import { t } from "../i18n";
 import { checkUpdate, CONFIGURATION_VERSION, ConfigurationError, type ConfigurationDocument, type ConfigurationSource, type ConfigurationUpdate } from "./configuration/contract";
 import { sidebarMainTasks, subscribeSidebarMainTasks, writeSidebarMainTasks } from "./labs";
@@ -14,7 +14,7 @@ function document_(): ConfigurationDocument {
     revision: String(on),
     title: t("settings-labs.area_sidebar"),
     groups: [{ id: "sidebar", title: t("settings-labs.trial"), fields: [{
-      id: FIELD, kind: "toggle", default: false,
+      id: FIELD, kind: "toggle", default: true,
       title: t("settings-labs.sidebar_main_tasks_title"), description: t("settings-labs.sidebar_main_tasks_hint"),
       details: [
         { title: t("settings-labs.scope"), description: t("settings-labs.scope_browser") },
@@ -33,7 +33,7 @@ export function sidebarMainTasksLabsSource(): ConfigurationSource {
     update: async (u: ConfigurationUpdate) => {
       const refused = checkUpdate(document_(), u);
       if (refused) throw refused;
-      const next = u.reset?.includes(FIELD) ? false : u.changes?.[FIELD] === true;
+      const next = u.reset?.includes(FIELD) ? true : u.changes?.[FIELD] === true;
       if (!writeSidebarMainTasks(next)) throw new ConfigurationError("storage_failed", t("settings-labs.save_failed"));
       return document_();
     },

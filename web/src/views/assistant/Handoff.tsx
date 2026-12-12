@@ -18,7 +18,7 @@ import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
 import { t } from "../../i18n";
 
-// Loaded only when 3+ hand-off cards or a consecutive hand-off run renders, keeping the summary UI and its copy
+// Loaded only when 2+ hand-off cards or a consecutive hand-off run renders, keeping the summary UI and its copy
 // off the cold first screen (src/startup-preload.ts FIRST_SCREEN_BUDGET).
 const LazyHandoffGroup = lazy(() => import("./HandoffGroup").then((m) => ({ default: m.HandoffGroup })));
 const LazyHandoffFeedRunImpl = lazy(() => import("./HandoffGroup").then((m) => ({ default: m.HandoffFeedRun })));
@@ -274,14 +274,14 @@ export function HandoffCard({ handoff, row }: { handoff: Handoff; row?: boolean 
 }
 
 /** Minimum number of cards in a hand-off group before it defaults to a compact collapsible summary (#17766). */
-export const HANDOFF_COLLAPSE_MIN = 3;
+export const HANDOFF_COLLAPSE_MIN = 2;
 
 /** Scoped expand/collapse memory for hand-off groups inside a conversation so a live batch growing from a single feed
  *  item into a consecutive run keeps the user's toggle without leaking across conversations or tests. */
 export const HandoffGroupStateContext = createContext<Map<string, boolean> | null>(null);
 
-/** The cards of one feed line (or consecutive hand-off run): 1-2 cards render directly with no extra chrome; 3+ cards
- *  collapse by default into a compact summary card with live status aggregation and urgent attention surfacing (#17766). */
+/** The cards of one feed line (or consecutive hand-off run): one card renders directly; multiple cards
+ *  collapse by default into a compact summary card with live status aggregation (#30163). */
 export function HandoffCards({ handoffs, groupKey }: { handoffs: Handoff[]; groupKey?: string }) {
   if (handoffs.length === 0) return null;
   if (handoffs.length >= HANDOFF_COLLAPSE_MIN) {

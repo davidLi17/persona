@@ -373,7 +373,7 @@ describe("collapsible multi-task hand-off groups (#17766)", () => {
   const toggleBtn = () => host.querySelector<HTMLButtonElement>("[data-handoff-group-toggle]");
   const summaryEl = () => host.querySelector<HTMLElement>("[data-handoff-group-summary]");
 
-  it("keeps 1-2 hand-off cards directly expanded with zero extra collapse chrome", async () => {
+  it("collapses two hand-offs and opens both rows together", async () => {
     const s1 = mkSession("s1", "Agent One", "working");
     const s2 = mkSession("s2", "Agent Two", "working");
     const plan: TaskPlan = {
@@ -392,8 +392,9 @@ describe("collapsible multi-task hand-off groups (#17766)", () => {
       [linked("t1", "Task One", [s1]), linked("t2", "Task Two", [s2])],
       [s1, s2],
     );
-    expect(host.querySelector("[data-handoff-group]")).toBeNull();
-    expect(toggleBtn()).toBeNull();
+    expect(toggleBtn()!.getAttribute("aria-expanded")).toBe("false");
+    expect(cards()).toHaveLength(0);
+    act(() => toggleBtn()!.click());
     expect(cards()).toHaveLength(2);
   });
 
@@ -458,7 +459,7 @@ describe("collapsible multi-task hand-off groups (#17766)", () => {
     expect(cards()).toHaveLength(0);
   });
 
-  it("highlights urgent attention counts and surfaces up to 2 urgent cards while collapsed without duplicating when expanded", async () => {
+  it("keeps urgent counts visible while collapsed and expands all cards in order", async () => {
     const sWorking1 = mkSession("w1", "Working 1", "working");
     const sWorking2 = mkSession("w2", "Working 2", "working");
     const sNeeds = mkSession("n1", "Waiting Agent", "needs_you");
@@ -497,12 +498,7 @@ describe("collapsible multi-task hand-off groups (#17766)", () => {
     expect(cutSeg.className).toContain("text-red");
     expect(needsSeg.className).toContain("text-status-needs-ink");
 
-    // Collapsed: surfaces at most 2 urgent cards, prioritizing failed/interrupted ahead of needs_you
-    expect(host.querySelector("[data-handoff-surfaced]")).not.toBeNull();
-    expect(cards().map((c) => c.getAttribute("data-handoff-card"))).toEqual([
-      "example-computer/c1",
-      "todo:t4",
-    ]);
+    expect(cards()).toHaveLength(0);
 
     // Expanded: shows all 5 cards in original order with zero duplicates
     act(() => toggleBtn()!.click());
@@ -617,15 +613,14 @@ describe("collapsible multi-task hand-off groups (#17766)", () => {
     });
     await settle();
 
-    // First run (3 tasks) is collapsed with the 1 needs_you card surfaced; second run (2 tasks) stays expanded
     const groups = [...host.querySelectorAll<HTMLElement>("[data-handoff-cards]")];
     expect(groups).toHaveLength(2);
     expect(groups[0]!.getAttribute("data-handoff-cards")).toBe("3");
     expect(groups[0]!.getAttribute("data-handoff-group")).toBe("collapsed");
-    expect([...groups[0]!.querySelectorAll("[data-handoff-card]")].map((c) => c.getAttribute("data-handoff-card"))).toEqual(["example-computer/s3"]);
+    expect(groups[0]!.querySelectorAll("[data-handoff-card]")).toHaveLength(0);
     expect(groups[1]!.getAttribute("data-handoff-cards")).toBe("2");
-    expect(groups[1]!.getAttribute("data-handoff-group")).toBeNull();
-    expect(groups[1]!.querySelectorAll("[data-handoff-card]")).toHaveLength(2);
+    expect(groups[1]!.getAttribute("data-handoff-group")).toBe("collapsed");
+    expect(groups[1]!.querySelectorAll("[data-handoff-card]")).toHaveLength(0);
 
     // Expanding first run persists via HandoffGroupStateContext even if a new task joins the run
     act(() => groups[0]!.querySelector<HTMLButtonElement>("[data-handoff-group-toggle]")!.click());
