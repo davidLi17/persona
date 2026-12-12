@@ -385,12 +385,13 @@ func TestSessionsSearchBudgetExhaustionReportsPartialAndSearchedBackTo(t *testin
 			// the transcript as a hook probe that never produced output (agent_session_eligible.go) and drops it.
 		})
 	}
-	// Discovery itself checks ctx too (searchCandidates/searchClaudeCandidates/searchCodexCandidates/
-	// searchCodexAppCandidates): with 5 Claude files, 1 configured Codex home and 1 configured Codex App home, that
-	// is 5+1+1 ctx.Err() calls, plus one more right after discovery in sessionsSearchScan itself — 8 calls just to
-	// get into the main loop. 10 lets two candidates be fully searched (SearchedBackTo set) before the 11th call,
-	// the third candidate's own loop-top check, trips.
-	ctx := newCtxCountdown(10)
+	// Discovery can traverse more than one configured home. Count its checks first,
+	// then allow the post-discovery check and two iterations of the scan.
+	probe := newCtxCountdown(10000)
+	if len(n.searchCandidates(probe)) < 5 {
+		t.Fatal("expected all five test transcripts")
+	}
+	ctx := newCtxCountdown(10000 - probe.left.Load() + 3)
 	words := []string{"budgetword"}
 	reply := n.sessionsSearchScan(ctx, words, devicewire.SessionsSearchParams{Query: "budgetword"}, searchDefaultLimit)
 	if !reply.Partial {

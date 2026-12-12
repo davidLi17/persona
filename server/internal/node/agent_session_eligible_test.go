@@ -203,8 +203,8 @@ func TestClaudeAgentEligible(t *testing.T) {
 	t.Run("a blocked Agent folder is excluded", func(t *testing.T) {
 		n, _ := claudeHome(t)
 		own := n.lazyOwnPersona()
-		blockedRoot := t.TempDir()
-		n.setBlockedAgentDirs([]string{blockedRoot})
+		blockedRoot := filepath.Join(n.home, "blocked")
+		n.setBlockedAgentDirs([]string{"~/blocked"})
 		const id = "bbbbbbbb-0000-0000-0000-000000000005"
 		path := filepath.Join(t.TempDir(), "-src-app", id+".jsonl")
 		st := statFile(t, path, "{}\n")
