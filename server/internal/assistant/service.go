@@ -18,7 +18,9 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/aisearch"
 	"github.com/nwverse/persona/server/internal/assistant/asktimeout"
 	"github.com/nwverse/persona/server/internal/assistant/autopull"
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
@@ -519,6 +521,7 @@ type Service struct {
 	inlineFull                inlineFullBook              // views_inline.go: truncated replies whose full text was already scanned
 	inlineReconcile           inlineReconcileState        // views_inline.go: coalesced working-session inline-view reconciles and bounded retries
 
+	contentSearch        sessionContentSearcher
 	devs                 Devices // the computers (devices.go); nil: no fleet
 	devicesList          devicesListCache
 	mcpWaitMu            sync.Mutex
@@ -623,6 +626,7 @@ func New(o Options) *Service {
 	}
 	bootEpoch := "boot_" + randomHex(8)
 	s.recoveryBootEpoch.Store(&bootEpoch)
+	s.contentSearch, _ = o.Devices.(sessionContentSearcher)
 	s.setStore(o.Store)
 	s.inbox.lang = func() i18n.Lang { return s.lang(context.Background()) }
 	s.remoteImages = remoteimage.New(remoteimage.Options{CacheDir: o.RemoteImageCache, Logf: o.Logf, DoH: s.remoteImageDoH})
@@ -714,6 +718,7 @@ func New(o Options) *Service {
 	reg.Register(externalWatchRoutes{service: s})
 	reg.Register(integrationRoutes{s: s})
 	reg.Register(source.NewModule(ownerWordsHost{s})) // owner_messages (ownerwords/source; its host: owner_agent_words.go)
+	registerAiSearch(reg, s)
 	s.resourceRoutes()
 	s.repositoryRoutes()
 	s.repoMirrorRoutes()
@@ -1687,4 +1692,55 @@ func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+func registerAiSearch(reg *seam.Registry, s *Service) {
+	reg.Register(aisearch.NewModule(s,
+		aisearch.WithLaunchers(func(ctx context.Context, emit func(id, label, provider, model string, cfg ai.Config)) {
+			for _, l := range s.storedLaunchers(ctx) {
+				if l.Kind != "api" && !messagesAPI(l.API) {
+					continue
+				}
+				for _, pm := range aisearch.LauncherModels(l.Models, l.Model) {
+					if cfg, err := s.apiConfig(ctx, assistantwire.ModelBinding{Provider: launcherProvider(l.Name), Model: pm.ID}); err == nil {
+						id, lbl, prov := aisearch.FormatLauncherOption(l.Name, l.DisplayName, pm.ID, pm.Name)
+						emit(id, lbl, prov, pm.ID, cfg)
+					}
+				}
+			}
+			for _, lp := range aisearch.LegacyModelProviders() {
+				if c, err := s.apiConfig(ctx, assistantwire.ModelBinding{Provider: lp}); err == nil && c.BaseURL != "" && c.Model != "" {
+					emit(lp+"/"+c.Model, c.Model, "hub", c.Model, c)
+				}
+			}
+		}),
+		aisearch.WithSessionCatalog(func(ctx context.Context, emit func(hostID, hostName string, sess proto.Session, assistant bool)) {
+			for _, dev := range s.devices(ctx) {
+				rows, _ := s.sessions(ctx, dev.ID)
+				for _, row := range rows {
+					if !row.IsDeleted() && !row.HiddenByDirectory() {
+						emit(dev.ID, dev.Name, row, false)
+					}
+				}
+			}
+			chats, _ := s.searchConversations(ctx)
+			for _, c := range chats {
+				emit(c.MachineID, "", c, true)
+			}
+		}),
+		aisearch.WithWriteFence(func(ctx context.Context, run func(isDeleted func(machine, id string) (bool, error))) {
+			s.conversationWrites.RLock()
+			defer s.conversationWrites.RUnlock()
+			run(func(m, id string) (bool, error) { _, del, err := s.deletedConversation(ctx, m, id); return del, err })
+		}),
+		aisearch.WithRemoteChat(func(ctx context.Context, cfg ai.Config, req ai.Request) (ai.Reply, error) {
+			if cfg.RunLauncher != "" {
+				return s.aiClient(cfg).Chat(ctx, req)
+			}
+			if cfg.ViaMachine != "" {
+				return aisearch.SafeChatWithTransport(ctx, cfg, req, viaNode{s: s, machine: cfg.ViaMachine})
+			}
+			return aisearch.SafeDirectChat(ctx, cfg, req)
+		}),
+	))
 }

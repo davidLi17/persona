@@ -8,7 +8,7 @@
 
 ## 你能访问的数据
 
-{{if .CLITools}}其他工具见 `persona-cli` 和 `personad tool <名字> --help`。查改「改进」先用 `owner_decisions_query`。{{end}}
+{{if .CLITools}}其他工具见 `persona-cli` 和 `personad tool <名字> --help`。按记得的话或报错找跨电脑 Agent 历史时用 `personad tool agent_search '{"query":"关键词"}'`，用返回的链接定位原话。查改「改进」先用 `owner_decisions_query`。{{end}}
 
 {{template "assistant/compact_instructions" .}}
 

@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,9 +9,21 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/devices"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+type cliSearchFixture struct{}
+
+func (cliSearchFixture) SearchSessionContent(_ context.Context, p devicewire.SessionsSearchParams) devices.ContentSearchReply {
+	var reply devices.ContentSearchReply
+	if p.Query == "timeout" {
+		_ = json.Unmarshal(`{"results":[{"machine_id":"mac","session_id":"thread-01","hits":[{"item_id":"message-01","snippet":"timeout"}]}]}`, &reply)
+	}
+	return reply
+}
 
 func TestCLIMountingSettingAndFullCatalog(t *testing.T) {
 	ft := newFleetTest(t)
@@ -29,6 +42,16 @@ func TestCLIMountingSettingAndFullCatalog(t *testing.T) {
 	}
 	full := list("cli.tools", true)
 	resident := list("mcp.tools", true)
+	if !slices.ContainsFunc(full, func(tool proto.Tool) bool { return tool.Name == "agent_search" }) {
+		t.Fatal("agent_search missing from CLI catalog")
+	}
+	s.contentSearch = cliSearchFixture{}
+	found := privacyRequest(t, s, "mac", "mcp.call", map[string]any{
+		"session_id": "o1", "assistant": true, "name": "agent_search", "args": map[string]any{"query": "timeout"},
+	}).(proto.ToolResult)
+	if found.IsError || len(found.Content) == 0 || !strings.Contains(found.Content[0].Text, "/s/mac/thread-01?at=message-01") {
+		t.Fatalf("agent_search did not return a message link: %+v", found)
+	}
 	if len(resident) != 11 || len(full) <= 11 {
 		t.Fatalf("MCP=%d CLI=%d", len(resident), len(full))
 	}

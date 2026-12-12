@@ -38,6 +38,7 @@ var FleetRoutes = []string{
 // fleetHandler serves FleetRoutes, the rest going to next.
 func (s *Service) fleetHandler(next http.Handler) http.Handler {
 	mux := http.NewServeMux()
+	s.registerContentSearch(mux)
 	mux.HandleFunc("POST /api/v1/interactions/{id}/resolve", func(w http.ResponseWriter, r *http.Request) {
 		var res proto.Resolution
 		if err := decodeBody(w, r, &res, 1<<18); err != nil {

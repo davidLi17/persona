@@ -70,6 +70,8 @@ func readRelayed(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	limit := int64(busHTTPLimit)
 	if r.Method == http.MethodPost && (r.URL.Path == assistantwire.StarredImportPath || r.URL.Path == assistantwire.StarredImportPreviewPath) {
 		limit = assistantwire.StarredImportBodyMax
+	} else if r.Method == http.MethodPost && r.URL.Path == assistantwire.AiSearchPath {
+		limit = assistantwire.AiSearchBodyMax
 	}
 	body := http.MaxBytesReader(w, r.Body, limit)
 	size := r.ContentLength

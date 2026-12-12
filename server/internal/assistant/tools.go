@@ -60,6 +60,7 @@ var toolNames = []string{"resource_status", "ask_user", "ask_user_withdraw", "no
 // Tools are the assistant's tools (assistant.tools).
 func (s *Service) Tools(ctx context.Context) []proto.Tool {
 	tools := toolsNamed(toolNames)
+	tools = append(tools, toolsNamed([]string{"agent_search"})...)
 	// The knowledge-history module's four kb_history_* tools are declared in its module.json mcp_tools and listed
 	// through its provider seam (knowledgeuihost.Tools, knowledge_ui.go): static per build and switch, so discovery
 	// before the layer is built lists them exactly as the switch says.
@@ -507,6 +508,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		var a struct{ State, Machine, Query, Scope string }
 		_ = json.Unmarshal(args, &a)
 		return s.describeAgentsFor(ctx, machine, self, a.State, a.Machine, a.Query, a.Scope), nil
+	case "agent_search":
+		return s.toolAgentSearch(ctx, machine, self, args)
 	case "agent_read":
 		var a struct {
 			Machine   string `json:"machine"`
