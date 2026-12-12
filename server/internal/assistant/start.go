@@ -1328,11 +1328,15 @@ func (s *Service) launchAppConversation(ctx context.Context, app appConversation
 	p.OpenedBy, p.OriginDeviceID = app.OpenedBy, app.Device
 	p.Human = own && app.Via == "" && (app.HumanStart || app.ReplyInput)
 	ctx, note := withLauncherNote(ctx)
+	received := time.Now()
 	sess, err := s.Start(ctx, p)
 	if err != nil {
 		return appConversationStarted{}, err
 	}
 	if !app.Guest && p.Space == "" && own && app.Via == "" && app.HumanStart && (strings.TrimSpace(ownerText) != "" || len(p.Images) > 0) {
+		if saveErr := s.recordOwnerDecision(ctx, sess.MachineID, sess.SessionID, p.ClientMsgID, ownerText, received); saveErr != nil {
+			s.logf("start: save owner decision: %v", saveErr)
+		}
 		ref := SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}
 		bound, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		err := s.projectReviewOwnerInput(bound, assistantwire.ProjectReviewOwnerInput{
@@ -1642,6 +1646,11 @@ func (s *Service) messageParams(ctx context.Context, p SendParams, owner bool) (
 		s.ownerInterjects(p.SessionID, params)
 		if clarifyingCardOf(ctx) == "" && hasContent {
 			s.detachPendingApprovalsOnOwnerMessage(p.MachineID, p.SessionID)
+			if p.Human && own && !marked && approvalTarget == "" {
+				if saveErr := s.recordOwnerDecision(ctx, p.MachineID, p.SessionID, id, text, received); saveErr != nil {
+					return nil, saveErr
+				}
+			}
 		}
 	}
 	return params, err

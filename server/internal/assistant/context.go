@@ -68,6 +68,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 		snapshot = s.withLeaderMemoryWith(ctx, p.MachineID, p.SessionID, snapshot, dedup)
 		if !background && mainKnown {
 			snapshot = appendSnapshotSection(snapshot, s.conversationTopicsSection(ctx, p.MachineID, p.SessionID, ""))
+			snapshot = appendSnapshotSection(snapshot, s.ownerDecisionTurn(ctx, p))
 		}
 	}
 	s.live.turnRecall.BeginTurn(p.SessionID, dedup)

@@ -635,6 +635,8 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}
 		effectiveAgyMode = ""
 	}
+	// A plan may have waited in the queue across an owner correction.
+	currentDecision := s.ownerDecisionHandoff(ctx, m.ID, t, facts)
 	prompt := agentprompt.ApplyAgyMode(fit.agent, effectiveAgyMode, t.Prompt)
 	if t.HandoffID != "" {
 		handoff, err := s.getTodoContextHandoff(ctx, t.HandoffID)
@@ -742,6 +744,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 				s.noteHandOffMemory(noteCtx, todoID, carried)
 			}
 		}()
+	}
+	if currentDecision != "" {
+		background = strings.TrimSpace(background + "\n\n" + currentDecision)
 	}
 	if background != "" {
 		prompt += "\n\n" + background

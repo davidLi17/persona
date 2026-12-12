@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -97,7 +98,17 @@ func (s *Service) asideRoutes() {
 		ctx := i18n.With(r.Context(), lang)
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute) // a copy, then a process to start for its first message
 		defer cancel()
+		received := time.Now()
 		res, err := s.openAside(ctx, in.MachineID, r.PathValue("id"), in, lang)
+		if err == nil && res.SendError == "" && r.Header.Get(assistantwire.PersonHeader) == "1" {
+			machine := in.MachineID
+			if machine == "" {
+				machine = s.directionMachine(ctx, s.settings(ctx), r.PathValue("id"))
+			}
+			if saveErr := s.recordOwnerDecision(ctx, machine, res.SessionID, in.ClientMsgID, in.Text, received); saveErr != nil {
+				s.logf("aside: save owner decision: %v", saveErr)
+			}
+		}
 		var ae *asideError
 		switch {
 		case errors.As(err, &ae):
