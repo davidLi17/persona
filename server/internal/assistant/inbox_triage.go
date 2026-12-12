@@ -11,7 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -460,6 +462,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	it, ok = b.items[id]
 	var item prompts.InboxItem
 	var styleTarget ownerStyleTarget
+	var draftSnap inboxcontext.ItemSnapshot
 	var authorization onDemandDraftAuthorization
 	var policyItem replyPolicyItemData
 	var existingSnap *InboxReplyPolicySnapshot
@@ -493,6 +496,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 		}
 		item = b.promptItemIn(it, language)
 		styleTarget = b.ownerStyleTargetLocked(it)
+		draftSnap = b.richContextSnapshotLocked(it, styleTarget.kbChat)
 		if policy.enabled {
 			policyItem = snapshotItemForReplyPolicyLocked(it)
 			existingSnap = cloneReplyPolicySnapshot(it.ReplyPolicy)
@@ -510,27 +514,21 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	extContext, neverQuote := s.inboxExtensionContext(ctx)
 	// About me as the user last edited it in the app, else the config file's (notes), as the main chat has it.
 	d := prompts.InboxDraft{Owner: hello.Owner, Notes: s.notes(ctx), Language: answerLanguage(hello.Locale), Context: extContext}
-	draftIn := prompts.InboxDraftInput{Language: language, Item: item, Instruction: strings.TrimSpace(instruction)}
-	memoryQuery := prompts.RenderInboxDraftInput(draftIn)
-	// Always re-read fresh Visibility config right before extracting style samples / cold-start profile
-	// (avoiding TOCTOU across earlier reply-policy classification LLM calls).
-	style := s.ownerStyleGuidanceForTarget(ctx, styleTarget, nil, false)
-	input := memoryQuery
-	if !style.empty() {
-		if len(style.Samples) > 0 {
-			styleTag := newOwnerStyleTag(style.Samples, style.Profile)
-			d.OwnerStyleTag = styleTag
-			draftIn.OwnerStyleSamples = style.Samples
-			draftIn.OwnerStyleTag = styleTag
-		}
-		if style.Profile != "" {
-			profileTag := newOwnerStyleProfileTag(d.OwnerStyleTag, style.Samples, style.Profile)
-			d.OwnerStyleProfileTag = profileTag
-			draftIn.OwnerStyleProfile = style.Profile
-			draftIn.OwnerStyleProfileTag = profileTag
-		}
-		input = prompts.RenderInboxDraftInput(draftIn)
+	freshCfg, err := s.inboxConfigFresh(ctx)
+	if err != nil {
+		return "", errReplyPolicyDenied
 	}
+	b.mu.Lock()
+	live := b.items[id]
+	blocked := live == nil || live.VisibilityExcluded || inboxVisibilityWithMembersExcludedLocked(b, live, freshCfg.Visibility) || !s.inboxVisibilityProviderAllowed(freshCfg.Visibility, live.Source)
+	b.mu.Unlock()
+	if blocked {
+		return "", errCannotReply
+	}
+	style := s.ownerStyleGuidanceWithVisibility(ctx, styleTarget, freshCfg.Visibility)
+	samples := inboxcontext.FilterOwnerStyleSamples(style.Samples)
+	bg := inboxDraftContext(ctx, s, draftSnap, styleTarget, hello.Owner, language, authorization.instruction, s.location(ctx), time.Now(), false, len(samples) == 0)
+	input, memoryQuery := inboxcontext.RenderDraftInputWithStyle(&d, item, bg, language, authorization.instruction, samples, style.Profile, newOwnerStyleTag, newOwnerStyleProfileTag)
 	d.Context = append(d.Context, s.inboxMemoryContext(ctx, memoryQuery)...) // memory_extension_source.go
 	cctx, cancel := context.WithTimeout(ctx, draftModelWait)
 	defer cancel()
@@ -1375,4 +1373,102 @@ func inboxPromptOwner(hello Hello) string {
 	default:
 		return "the user"
 	}
+}
+
+// richContextSnapshotLocked captures an immutable InboxItem snapshot under b.mu for first-turn AI twin enrichment.
+func (b *inboxBook) richContextSnapshotLocked(it *InboxItem, chatID string) inboxcontext.ItemSnapshot {
+	var larkSender, mailFrom, replyTo, linkedTodo string
+	var tags []connector.Tag
+	if it.Lark != nil {
+		larkSender = it.Lark.SenderID
+	}
+	if it.Mail != nil {
+		mailFrom = it.Mail.From.Email
+	}
+	if it.Connector != nil {
+		replyTo = it.Connector.ReplyTo
+		tags = it.Connector.Tags
+	}
+	if it.Agent != nil {
+		linkedTodo = it.Agent.TodoID
+	}
+	personID := inboxcontext.ResolvePersonID(it.Source, larkSender, mailFrom, tags)
+	return inboxcontext.NewItemSnapshot(
+		it.ID, it.Source, it.Kind, it.Title, it.Sender, it.Preview, it.Context,
+		chatID, personID, replyTo, linkedTodo, it.UpdatedAt,
+	)
+}
+
+func inboxContextTasks(raw []Todo) ([]inboxcontext.TaskInput, map[string]Todo) {
+	byID := make(map[string]Todo, len(raw))
+	tasks := inboxcontext.BuildRichTaskInputs(raw, func(t Todo) bool { return t.Cancelled() }, func(t Todo) inboxcontext.TaskInput {
+		byID[t.ID] = t
+		var doneAt time.Time
+		if t.DoneAt != nil {
+			doneAt = *t.DoneAt
+		}
+		return inboxcontext.NewTaskInput(t.ID, t.Title, "", t.Notes, t.Project, t.DoneAt == nil, t.ItemType == "personal", t.isConcern(), doneAt, t.UpdatedAt)
+	})
+	return tasks, byID
+}
+
+// inboxDraftContext assembles bounded local KB, project, task, same-chat history, and optional owner style context
+// for on-demand drafting (POST /api/v1/inbox/{id}/draft).
+func inboxDraftContext(ctx context.Context, s *Service, snap inboxcontext.ItemSnapshot, styleTarget ownerStyleTarget, owner, language, instruction string, loc *time.Location, now time.Time, visibilityExcluded, includeOwnerStyle bool) *prompts.InboxDraftContext {
+	if visibilityExcluded {
+		return nil
+	}
+	e, _ := s.knowledge.Get(ctx)
+	sent := inboxcontext.NewAgentSends(s.draftAgentSentTexts(ctx, styleTarget, snap.DraftHistorySince(now), snap.DraftHistoryUntil(now)))
+	tasks, byID := inboxContextTasks(append(s.todosOf(ctx, "*"), s.todosOf(ctx, "")...))
+	var lists machineSessions
+	enrich := func(todoID string) (string, string) {
+		t, ok := byID[todoID]
+		if !ok || t.DoneAt != nil || t.Origin == "" {
+			return "", ""
+		}
+		if lists == nil {
+			lists = machineSessions{}
+		}
+		agents := s.taskAgentsIn(ctx, t, lists)
+		st := taskState(t, agents)
+		return st, snapshotTask(t, st, agents, now).Last
+	}
+	return inboxcontext.BuildDraftContext(e, snap, tasks, enrich, owner, language, instruction, loc, now, visibilityExcluded, includeOwnerStyle, sent)
+}
+
+func (s *Service) draftAgentSentTexts(ctx context.Context, target ownerStyleTarget, since, now time.Time) (texts []string, ok bool) {
+	if target.empty() {
+		return nil, true
+	}
+	ledger, has := s.store().(ownerStyleSentStore)
+	if !has || ledger == nil {
+		return nil, true
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, ownerStyleLookupTimeout)
+	defer cancel()
+	e, err := s.knowledge.Get(lookupCtx)
+	if err != nil || e == nil || e.Store == nil {
+		return nil, false
+	}
+	chats, okChats := resolveOwnerStyleChats(e, target)
+	if !okChats {
+		return nil, false
+	}
+	chatTargets := collectOwnerStyleTargetIDs(target, chats)
+	for _, conn := range ownerStyleLedgerConnectors(chats) {
+		rows, err := ledger.SentAsUsersForArchive(lookupCtx, conn, since, now.Add(ownerStyleSentSlack))
+		if err != nil {
+			return nil, false
+		}
+		for _, row := range rows {
+			for _, chat := range chats {
+				if ownerStyleRowMatchesTarget(chat, row, chatTargets) {
+					texts = append(texts, row.Text)
+					break
+				}
+			}
+		}
+	}
+	return texts, true
 }
