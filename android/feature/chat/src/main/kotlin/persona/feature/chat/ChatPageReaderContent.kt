@@ -22,6 +22,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.UndeliveredMessage
 import persona.core.contracts.WorkState
 import persona.core.contracts.api.ChatRepository
+import persona.core.contracts.api.ChatSnapshot
 import persona.core.contracts.api.ChannelSources
 import persona.core.contracts.api.OutboxMessage
 import persona.core.contracts.api.DeliveryState
@@ -32,6 +33,7 @@ import persona.core.domain.lines.ChatLine
 import persona.core.domain.lines.isUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.StateFlow
 
 /** The Assistant feature supplies its source mark and label for an externally opened conversation. */
 val LocalOpeningMessageSource = staticCompositionLocalOf<(Session) -> (@Composable () -> Unit)?> { { null } }
@@ -63,7 +65,7 @@ internal fun ChatPageReaderContent(
     onFreeze: () -> Unit,
     newestVisibleItem: State<Item?>,
     readThrough: Item?,
-    snapshot: persona.core.contracts.api.ChatSnapshot,
+    snapshot: ChatSnapshot,
     deferCount: Boolean,
     placed: persona.core.domain.lines.PlacedMessages,
     pendingDay: java.time.LocalDate?,
@@ -130,6 +132,7 @@ internal fun ChatPageReaderContent(
     val tailDisclosure = branchView?.tailDisclosure
     // The closeout card, branch banner, or /items error banner takes the room under the top bar; the list starts below it.
     val padding = if (closeoutShown != null || showsBranchBanner || showsItemsErrorBanner) PaddingValues(bottom = pagePaddingValues.calculateBottomPadding()) else pagePaddingValues
+    val replyStreams = rememberProjectedReplyStreams(key, snapshot, projectedFrom)
     val closeoutReplyId = remember(lines, closeoutShown != null) { if (closeoutShown != null) closeoutReplyId(lines) else null }
     val sourceFor = LocalOpeningMessageSource.current
     val externalSource = remember(session, renderStyle, sourceFor) {
@@ -249,7 +252,7 @@ internal fun ChatPageReaderContent(
                     }
                 }
             }
-            ChatList(state = chatList, modifier = Modifier.fillMaxSize().endSelectionOnTapOutside(messageMenu), contentPadding = PaddingValues(
+            ChatList(state = chatList, modifier = Modifier.fillMaxSize().testTag("chat-message-list").endSelectionOnTapOutside(messageMenu), contentPadding = PaddingValues(
                 start = horizontalPadding, end = horizontalPadding,
                 top = padding.calculateTopPadding() + Tokens.Space.m.dense,
                 bottom = listBottomInset + Tokens.Space.m.dense,
@@ -332,6 +335,12 @@ internal fun ChatPageReaderContent(
                                 is ChatLine.UserImages -> line.images.any { it.id == opening.id }
                                 else -> false
                             }
+                            val reply = (line as? ChatLine.Row)?.row?.takeIf { it.type == "reply" }?.item?.item
+                            val streaming = reply != null && (textUpdates[reply.id]?.streaming == true ||
+                                reply.id in replyStreams.ids || reply.id in replyStreams.text)
+                            var wasStreaming by remember(reply?.id) { mutableStateOf(streaming) }
+                            if (streaming && !wasStreaming) SideEffect { wasStreaming = true }
+                            val hold = (streaming || wasStreaming) && isReplyReadingAnchor(chatList, line.contentKey)
                             ChatLineContent(line, key, loader,
                                 line.recordedDuration(snapshot.recordedTurnDurations),
                                 onToggle, onExpand, folding, foldErrors,
@@ -341,7 +350,7 @@ internal fun ChatPageReaderContent(
                                 turnLauncher = turnLauncher,
                                 onLastLine = { extent -> chatList.reportLastLine(line.contentKey, extent) }, onFullText = onFullText,
                                 style = renderStyle, agentSession = session, textUpdates = textUpdates,
-                                liveText = snapshot.liveText, streamingItemIds = snapshot.streamingItemIds,
+                                liveText = replyStreams.text, streamingItemIds = replyStreams.ids, holdWholeReply = hold,
                                 userImages = pictures, openingSource = if (isOpening) openingSource else null,
                                 imagesInUserBubble = line.id in contentHiddenImages,
                                 workRunning = (line as? ChatLine.Step)?.let { contentWorkGroups[it.groupId]?.live } == true,
@@ -421,6 +430,37 @@ private sealed interface TranscriptListRow {
         override val key: String get() = "outbox-${message.clientMessageId}"
         override val contentType: String get() = "outbox"
     }
+}
+
+private data class ReplyStreams(val text: Map<String, StateFlow<String>>, val ids: Set<String>)
+
+@Composable
+private fun isReplyReadingAnchor(chatList: ChatListState, rowKey: String): Boolean = remember(chatList, rowKey) {
+    derivedStateOf {
+        val list = chatList.list
+        !chatList.followsEnd && list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.key == rowKey
+    }
+}.value
+
+/** The async timeline can still be showing the draft when the newest snapshot clears its holder. */
+@Composable
+private fun rememberProjectedReplyStreams(key: SessionKey, snapshot: ChatSnapshot, projectedFrom: List<Item>?): ReplyStreams {
+    val latest = remember(snapshot.liveText, snapshot.streamingItemIds) { ReplyStreams(snapshot.liveText, snapshot.streamingItemIds) }
+    var previous by remember(key) { mutableStateOf(latest) }
+    val visible = if (projectedFrom === snapshot.items || projectedFrom == null) latest
+    else remember(previous, latest, projectedFrom, snapshot.items) {
+        // An equal structural row is ready even when the snapshot list has a new instance.
+        val cleared = (previous.text.keys + previous.ids) - (latest.text.keys + latest.ids)
+        val stale = cleared.filterTo(hashSetOf()) { id ->
+            val projected = projectedFrom.lastOrNull { it.id == id }
+            projected != null && projected != snapshot.items.lastOrNull { it.id == id }
+        }
+        val text = previous.text.filterKeys { it in stale } + latest.text
+        val ids = previous.ids.filterTo(hashSetOf()) { it in stale } + latest.ids
+        ReplyStreams(text, ids)
+    }
+    SideEffect { previous = visible }
+    return visible
 }
 
 /** The same plan-return and latest-message navigation slot, with the page's plan and timeline state holders. */
