@@ -130,12 +130,14 @@ func (n *Node) renameFile(path, cwd, name string) (map[string]any, error) {
 	if err := n.writableTree(to); err != nil {
 		return nil, err
 	}
-	if st, err := os.Lstat(to); err == nil && os.SameFile(st, e.info) {
-		// Only the case changes, on a disk that ignores case: the same file under the other name.
-		if err := os.Rename(e.real, to); err != nil {
-			return nil, err
+	if strings.EqualFold(filepath.Base(e.real), name) {
+		if st, err := os.Lstat(to); err == nil && os.SameFile(st, e.info) {
+			// Only the case changes, on a disk that ignores case: the same file under the other name.
+			if err := os.Rename(e.real, to); err != nil {
+				return nil, err
+			}
+			return map[string]any{"path": shown}, nil
 		}
-		return map[string]any{"path": shown}, nil
 	}
 	if err := renameExcl(e.real, to); err != nil {
 		if errors.Is(err, os.ErrExist) {
