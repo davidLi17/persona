@@ -252,7 +252,7 @@ func TestALateRunDoesNotOverwriteANewerStatus(t *testing.T) {
 	setTasks(h, Task{ID: "r", Title: "早报", Prompt: "x", Repeat: repeatDaily, Time: "09:00", Enabled: true,
 		LastRun: at(11, 0).UTC(), LastStatus: runSkipped, LastError: "Persona 停机，错过了时间"})
 
-	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runFailed, Error: "assistant machine is not configured", of: at(9, 1).UTC()})
+	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runFailed, Error: "assistant machine is not configured", Of: at(9, 1).UTC()})
 	r, _ := taskByID(h, "r")
 	if r.LastStatus != runSkipped || r.LastError != "Persona 停机，错过了时间" {
 		t.Fatalf("the late run overwrote the newer status: %+v", r)
@@ -265,11 +265,11 @@ func TestALateRunDoesNotOverwriteANewerStatus(t *testing.T) {
 		t.Fatalf("the late run is not in the history: %d runs", n)
 	}
 	// The run of the current LastRun, and "Run now" (started after it), do set it.
-	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runOK, SessionID: "s2", of: at(11, 0).UTC()})
+	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runOK, SessionID: "s2", Of: at(11, 0).UTC()})
 	if r, _ := taskByID(h, "r"); r.LastStatus != runOK || r.LastSessionID != "s2" {
 		t.Fatalf("the latest run's status: %+v", r)
 	}
-	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runFailed, Error: "x", Manual: true, of: at(11, 30).UTC()})
+	h.recordRun(ScheduleRun{Kind: "routine", RefID: "r", Status: runFailed, Error: "x", Manual: true, Of: at(11, 30).UTC()})
 	if r, _ := taskByID(h, "r"); r.LastStatus != runFailed {
 		t.Fatalf("立即运行 after it: %+v", r)
 	}

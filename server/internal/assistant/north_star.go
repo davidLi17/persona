@@ -473,10 +473,11 @@ func readNorthStar(ctx context.Context, st northStarStore, q northStarQuery) (No
 	}
 	ns.Interruptions = interruptions(q, roles, cards, events, recorded)
 	var runs []struct {
-		At        time.Time `json:"at"`
-		Status    string    `json:"status"`
-		SessionID string    `json:"session_id"`
-		Error     string    `json:"error"`
+		Phase     assistantwire.ScheduleRunPhase `json:"phase"`
+		At        time.Time                      `json:"at"`
+		Status    string                         `json:"status"`
+		SessionID string                         `json:"session_id"`
+		Error     string                         `json:"error"`
 	}
 	if _, err := st.Setting(ctx, runsKey, &runs); err != nil {
 		return ns, err
@@ -488,7 +489,7 @@ func readNorthStar(ctx context.Context, st northStarStore, q northStarQuery) (No
 			truncated = false // the kept runs reach back past the window's start
 		}
 		role := roles.of(r.SessionID)
-		if role == "" || r.At.Before(q.Since) || r.At.After(q.Until) || recorded(r.At) || (r.Status != runOK && r.Status != runFailed) {
+		if r.Phase.Unresolved() || role == "" || r.At.Before(q.Since) || r.At.After(q.Until) || recorded(r.At) || (r.Status != runOK && r.Status != runFailed) {
 			continue
 		}
 		a := nsAttempt{At: r.At, SessionID: r.SessionID, Role: role, Op: "resume", Origin: originScheduledRun, Outcome: outcomeOK}

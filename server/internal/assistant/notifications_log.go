@@ -335,7 +335,7 @@ func (s *Service) recordNotification(ctx context.Context, in notificationEntry) 
 	if runID == "" && taskID != "" && in.sessionID != "" {
 		if run, ok := s.scheduleRunForSession(ctx, in.machineID, in.sessionID, time.Time{}, at); ok {
 			runID = run.ID
-			if runStatus == "" {
+			if runStatus == "" && !run.Phase.Unresolved() {
 				if st := assistantwire.NotificationRunStatus(run.Status); st.Valid() {
 					runStatus = st
 				}
@@ -719,7 +719,7 @@ func (s *Service) listNotifications(w http.ResponseWriter, r *http.Request) {
 		}
 		for i := len(sc.runs) - 1; i >= 0; i-- {
 			run := sc.runs[i]
-			if run.ID == "" || run.OwnerSkipped || run.ConditionSkipped || run.Ended || run.Quiet || pageTasks[run.RefID] {
+			if run.Phase.Unresolved() || run.ID == "" || run.OwnerSkipped || run.ConditionSkipped || run.Ended || run.Quiet || pageTasks[run.RefID] {
 				continue
 			}
 			if run.SessionID == "" && run.Status != runFailed {

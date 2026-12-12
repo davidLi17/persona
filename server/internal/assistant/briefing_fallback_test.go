@@ -129,10 +129,10 @@ func TestBriefFallbackDeduplicatesOccurrenceAcrossRetryAndRestart(t *testing.T) 
 	sc.mu.Lock()
 	sc.runs = make([]ScheduleRun, maxRuns+10)
 	for i := range sc.runs {
-		sc.runs[i] = ScheduleRun{ID: fmt.Sprintf("old-%d", i), RefID: "other", Status: runOK, Due: due, of: due}
+		sc.runs[i] = ScheduleRun{ID: fmt.Sprintf("old-%d", i), RefID: "other", Status: runOK, Due: due, Of: due}
 	}
 	sc.mu.Unlock()
-	s.recordRun(ScheduleRun{RefID: "other", Status: runOK, Due: due, of: due})
+	s.recordRun(ScheduleRun{RefID: "other", Status: runOK, Due: due, Of: due})
 
 	restarted := newServiceOn(t, f, st)
 	initBriefFallbackState(restarted)
