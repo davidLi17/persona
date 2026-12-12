@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -395,8 +396,21 @@ func TestResumeInTerminalPreLaunchFailureClosesTabAndLeavesNoBinding(t *testing.
 			f.reply("pane.send_input", herdrFail{Code: "pane_send_failed", Message: "send failed"})
 			config := filepath.Join(home, ".config", "herdr", "config.toml")
 			t.Setenv("HERDR_CONFIG_PATH", config)
-			if tc.defaultShell != "" {
-				writeFile(t, config, "[terminal]\ndefault_shell = "+strconv.Quote(tc.defaultShell)+"\n")
+			shell := tc.defaultShell
+			if runtime.GOOS == "windows" {
+				// Herdr validates its configured shell before creating a tab. The pane
+				// can still report an unsupported foreground process after creation.
+				pwsh, err := exec.LookPath("pwsh.exe")
+				if err != nil {
+					t.Fatal(err)
+				}
+				shell = pwsh
+				if tc.wantNoSend {
+					f.reply("pane.process_info", foreground([2]string{"cmd.exe", "cmd.exe"}))
+				}
+			}
+			if shell != "" {
+				writeFile(t, config, "[terminal]\ndefault_shell = "+strconv.Quote(shell)+"\n")
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
