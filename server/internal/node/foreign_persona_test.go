@@ -157,8 +157,15 @@ func TestAnotherPersonasProfileIsNotScanned(t *testing.T) {
 func TestOtherManagerOfflineAssistantNotMarkedStopped(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
 	n, _, _ := herdrNode(t)
-	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
-	other := filepath.Join(t.TempDir(), "dev-home")
+	// Claude repeats the home in the project name. Keep both paths short on Windows.
+	root, err := os.MkdirTemp("", "mgr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	n.home = filepath.Join(root, "home")
+	n.dir = filepath.Join(n.home, ".persona")
+	other := filepath.Join(root, "dev-home")
 	projects := filepath.Join(n.home, ".claude", "projects")
 	ownMgrDir := filepath.Join(n.home, ".persona", "assistant-m-0123456789ab")
 	ownHealthDir := filepath.Join(n.home, ".persona", "health-m-0123456789ab")
@@ -177,11 +184,12 @@ func TestOtherManagerOfflineAssistantNotMarkedStopped(t *testing.T) {
 	offlineCache.Lock()
 	offlineCache.at = time.Time{}
 	offlineCache.Unlock()
-	rows := byID(n.sessionList(t.Context(), false))
+	list := n.sessionList(t.Context(), false)
+	rows := byID(list)
 	for _, id := range []string{ownMgr, ownHealth} {
 		row, ok := rows[id]
 		if !ok {
-			t.Fatalf("other manager assistant conversation %s missing from sessionList", id)
+			t.Fatalf("other manager assistant conversation %s missing from sessionList: listed %v, files %v", id, ids(list), n.globProjects("*", "*.jsonl"))
 		}
 		if !n.isAssistantSession(id) {
 			t.Errorf("isAssistantSession(%s) = false, want true", id)

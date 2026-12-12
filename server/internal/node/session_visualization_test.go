@@ -3,13 +3,32 @@ package node
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
 const vizThread = "01a20000-0000-7000-8000-000000000001"
+
+// A Windows directory junction exercises the same path resolution without symlink privileges.
+func linkSessionTestDir(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command",
+			"New-Item -ItemType Junction -Path $env:TEST_LINK -Target $env:TEST_TARGET -ErrorAction Stop")
+		cmd.Env = append(os.Environ(), "TEST_LINK="+link, "TEST_TARGET="+target)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("link test directory: %v: %s", err, out)
+		}
+		t.Cleanup(func() { _ = os.Remove(link) })
+	}
+}
 
 func nodeVizMarker(raw string) string {
 	return string(rune(0xe200)) + "visualize" + string(rune(0xe202)) + raw + string(rune(0xe201))
@@ -55,7 +74,11 @@ func TestVisualizationHTMLGuard(t *testing.T) {
 	}
 	link := filepath.Join(sessDir, "link.html")
 	if err := os.Symlink(outside, link); err != nil {
-		t.Fatal(err)
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		linkSessionTestDir(t, filepath.Dir(outside), link)
+		link = filepath.Join(link, filepath.Base(outside))
 	}
 
 	lines := []string{`{"type":"session_meta","payload":{"id":"` + vizThread + `"}}`}
@@ -101,9 +124,7 @@ func TestVisualizationHTMLGuard(t *testing.T) {
 func TestVisualizationHTMLSymlinkedHome(t *testing.T) {
 	n, physicalHome := testNode(t)
 	link := filepath.Join(t.TempDir(), "home")
-	if err := os.Symlink(physicalHome, link); err != nil {
-		t.Fatal(err)
-	}
+	linkSessionTestDir(t, physicalHome, link)
 	n.home = link
 	codexHome := n.codexHome()
 	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)

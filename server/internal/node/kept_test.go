@@ -142,9 +142,7 @@ func TestAssistantConversationsOutlastOtherDirectories(t *testing.T) {
 func TestIsAssistantProject(t *testing.T) {
 	real := t.TempDir()
 	home := filepath.Join(t.TempDir(), "me")
-	if err := os.Symlink(real, home); err != nil {
-		t.Fatal(err)
-	}
+	linkSessionTestDir(t, real, home)
 	dataDir := filepath.Join(t.TempDir(), "persona-state")
 	t.Setenv("PERSONA_HOME", dataDir)
 	n := &Node{home: home}

@@ -393,8 +393,10 @@ func TestResumeInTerminalPreLaunchFailureClosesTabAndLeavesNoBinding(t *testing.
 			f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": "w1:p2"}})
 			f.reply("pane.process_info", herdrFail{Code: "unsupported", Message: "no process info"})
 			f.reply("pane.send_input", herdrFail{Code: "pane_send_failed", Message: "send failed"})
+			config := filepath.Join(home, ".config", "herdr", "config.toml")
+			t.Setenv("HERDR_CONFIG_PATH", config)
 			if tc.defaultShell != "" {
-				writeFile(t, filepath.Join(home, ".config", "herdr", "config.toml"), "[terminal]\ndefault_shell = "+strconv.Quote(tc.defaultShell)+"\n")
+				writeFile(t, config, "[terminal]\ndefault_shell = "+strconv.Quote(tc.defaultShell)+"\n")
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
