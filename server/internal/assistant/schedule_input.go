@@ -75,7 +75,7 @@ func (s *Service) taskInputContext(ctx context.Context, raw map[string]json.RawM
 			t.SessionID = ""
 		}
 	}
-	for key, dst := range map[string]any{"push": &t.Push, "repeat": &t.Repeat, "cron": &t.Cron, "fresh_each_run": &t.FreshEachRun} {
+	for key, dst := range map[string]any{"push": &t.Push, "repeat": &t.Repeat, "cron": &t.Cron, "fresh_each_run": &t.FreshEachRun, "speed": &t.Speed} {
 		if v, ok := raw[key]; ok {
 			if err := json.Unmarshal(v, dst); err != nil {
 				return taskInputTarget{}, err

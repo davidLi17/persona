@@ -39,6 +39,7 @@ type TaskExecution struct {
 	Agent              string `json:"agent,omitempty"`
 	Model              string `json:"model,omitempty"`
 	Effort             string `json:"effort,omitempty"`
+	Speed              string `json:"speed,omitempty"`
 	Runtime            string `json:"runtime,omitempty"` // legacy Claude execution evidence; new Claude runs use the CLI
 	Cwd                string `json:"cwd,omitempty"`
 	PermissionMode     string `json:"permission_mode,omitempty"`
@@ -69,7 +70,7 @@ func (t Task) continuesSource() bool {
 func taskExecutionNeedsOwnChat(t Task, override ModelBinding) bool {
 	// Legacy launcher/effort fields were inert when continuing a source conversation.
 	// New changes to those fields are refused at save time; unchanged old records may still continue it.
-	return t.continuesSource() && (t.ExecutionMachineID != "" || t.Cwd != "" || t.Tier != "" || override.Model != "" || override.ConfigDir != "")
+	return t.continuesSource() && (t.ExecutionMachineID != "" || t.Cwd != "" || t.Tier != "" || t.Speed != "" || override.Model != "" || override.ConfigDir != "")
 }
 
 // Schedule tools cannot clear the user's execution choices when restoring a task's source conversation.
@@ -139,7 +140,10 @@ func (s *Service) taskExecution(ctx context.Context, t Task, validate bool, bind
 }
 
 func (s *Service) taskExecutionOn(ctx context.Context, t Task, machine string, validate bool, binding ...ModelBinding) (TaskExecution, error) {
-	ex := TaskExecution{MachineID: machine, Cwd: t.Cwd, PermissionMode: cmp.Or(t.PermissionMode, s.settings(ctx).DefaultPermissionMode, "bypassPermissions")}
+	ex := TaskExecution{MachineID: machine, Cwd: t.Cwd, Speed: t.Speed, PermissionMode: cmp.Or(t.PermissionMode, s.settings(ctx).DefaultPermissionMode, "bypassPermissions")}
+	if err := checkTaskSpeed(t); err != nil {
+		return ex, err
+	}
 	if err := checkTaskExecutionSpace(t); err != nil {
 		return ex, err
 	}

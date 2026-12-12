@@ -1,6 +1,6 @@
 {
   "name": "schedule_routine",
-  "description": "Create a routine, or pass `id` from list_followups to edit fields. Use `time` (+ optional `weekdays`) or 5-field `cron` in user's zone (\u003e=5m apart; aliases, 0/7=Sun, Vixie day OR; no seconds/@every/TZ=; check next runs).\n\nInherits Main launcher/model/effort unless set (or `tier`); permission mode is user's. `fresh_each_run: true` starts a new chat per run with state note. `todo_id` links a supervised to-do (omit keeps; \"\" clears; checks progress from run 2, asks on stalls). `page_id` refreshes a dashboard page (1/page, immutable, \u003e=60m, no push/inbox/report/todo_id; held on draft until Keep, data-only on kept). Creating/editing runs directly only when owner explicitly asked this turn (`user_requested: true`, server-verified); inferred, unattended, or cross-turn calls show a phone confirmation card (75s wait, card stays pending). Pure pause (`enabled: false` alone) and `delete_routine` need no card.",
+  "description": "Create or edit (`id` from list_followups). Local `time` (+ `weekdays`) or 5-field `cron` (\u003e=5m apart; aliases, 0/7=Sun, Vixie day OR; no seconds/@every/TZ=; check next runs).\n\nDefaults to Main launcher/model/effort; user sets permissions. `fresh_each_run`: new chat with state note. `todo_id` links a supervised to-do (omit keeps; \"\" clears; checks progress from run 2, asks on stalls). `page_id` refreshes a dashboard page (1/page, immutable, \u003e=60m, no push/inbox/report/todo_id; held on draft until Keep, data-only on kept). Auto-save only on explicit owner request this turn (`user_requested: true`, server-verified); otherwise confirm by phone (75s wait, stays pending). No card for `enabled: false` alone or `delete_routine`.",
   "input_schema": {
     "type": "object",
     "properties": {
@@ -128,6 +128,14 @@
           "max"
         ],
         "description": "thinking effort"
+      },
+      "speed": {
+        "type": "string",
+        "enum": [
+          "standard",
+          ""
+        ],
+        "description": "Codex only; empty=inherit, omit keeps"
       },
       "tier": {
         "type": "string",

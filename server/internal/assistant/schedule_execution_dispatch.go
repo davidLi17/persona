@@ -33,7 +33,12 @@ func taskResumeParams(t Task, text string, ex TaskExecution) map[string]any {
 }
 
 func taskStartParams(t Task, text string, ex TaskExecution) startParams {
-	return startParams{modelSource: modelhttp.Source{Role: "routine", Todo: t.TodoID, Routine: t.ID}, Text: text, Source: taskMessageSource(t), PermissionMode: t.PermissionMode,
+	// Agent speed "standard" normally inherits. Codex needs an explicit native default to override Fast.
+	var serviceTier string
+	if ex.Speed == "standard" {
+		serviceTier = "default"
+	}
+	return startParams{ServiceTier: serviceTier, modelSource: modelhttp.Source{Role: "routine", Todo: t.TodoID, Routine: t.ID}, Text: text, Source: taskMessageSource(t), PermissionMode: t.PermissionMode,
 		Purpose: "task." + t.ID, Space: t.Space, Origin: OriginTask, OriginRef: t.ID, MachineID: ex.MachineID, Cwd: ex.Cwd,
 		TaskExecution: true, LegacyTaskExecution: ex.LegacyCompatible, PromptSelections: t.PromptSelections,
 		TaskModel: &ModelBinding{Provider: launcherProvider(ex.Launcher), Model: ex.Model, Effort: ex.Effort, PermissionMode: ex.PermissionMode}}

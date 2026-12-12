@@ -117,7 +117,7 @@ export function TaskEditor({
         ...current, id: r.task.id, state_note: r.task.state_note, model_revision: r.task.model_revision,
         execution: r.task.execution, execution_error: r.task.execution_error,
       };
-      for (const key of ["launcher", "model", "effort", "cwd", "execution_machine_id"] as const) {
+      for (const key of ["launcher", "model", "effort", "speed", "cwd", "execution_machine_id"] as const) {
         if (current[key] === draft[key]) next[key] = r.task[key];
       }
       return next;

@@ -149,6 +149,8 @@ type Task struct {
 	// Tier names a tier of the model profile in use instead of a launcher and model (schedule_tier.go): each run
 	// resolves it again, as a plan task's tier is. While it is set the task's own launcher / model / effort are empty.
 	Tier string `json:"tier,omitempty"`
+	// Speed is an explicit Codex start choice. Empty keeps the launcher setting.
+	Speed string `json:"speed,omitempty"`
 	// Space is the space of the conversation that set it up (e.g. "health", docs/assistant/health.md): a run that starts a conversation
 	// starts it there. "" is the assistant's own.
 	Space string `json:"space,omitempty"`
@@ -1629,6 +1631,9 @@ func (s *Service) describeScheduleScope(ctx context.Context, callerSpace string,
 		if t.pushesOnlyAsked() {
 			b.WriteString(", " + pushText(t))
 		}
+		if t.Speed != "" {
+			b.WriteString(", speed=" + t.Speed)
+		}
 		if t.Inbox != inboxOff {
 			b.WriteString(", " + inboxModeText(t))
 		}
@@ -1658,6 +1663,7 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 		TodoID       *string         `json:"todo_id"`
 		PageID       *string         `json:"page_id"`
 		FreshEachRun *bool           `json:"fresh_each_run"`
+		Speed        *string         `json:"speed"`
 		ID           string          `json:"id"`
 		Title        string          `json:"title"`
 		Prompt       string          `json:"prompt"`
@@ -1761,7 +1767,7 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 		}
 	}
 	needsOwn := hasTaskModel(a.Launcher, a.Model, a.Effort) || nonEmpty(tier)
-	changesRun := needsOwn || a.Tier != nil || a.Time != "" || a.Weekdays != nil || a.Cron != "" || a.Until != nil ||
+	changesRun := needsOwn || a.Speed != nil || a.Tier != nil || a.Time != "" || a.Weekdays != nil || a.Cron != "" || a.Until != nil ||
 		a.FreshEachRun != nil || a.Push != nil || a.Inbox != nil || a.Report != nil || a.RunIf != nil || a.TodoID != nil || a.PageID != nil || hasDelivery
 	title := strings.TrimSpace(a.Title)
 	requiresOwner := func(t Task) bool {
@@ -1820,7 +1826,7 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 	isPurePause := a.ID != "" && a.Enabled != nil && !*a.Enabled &&
 		a.Title == "" && a.Prompt == "" && a.Time == "" && a.Weekdays == nil && a.Cron == "" &&
 		a.Report == nil && a.Push == nil && a.Inbox == nil && len(a.Until) == 0 && len(a.RunIf) == 0 &&
-		a.FreshEachRun == nil && a.Launcher == nil && a.Model == nil && a.Effort == nil &&
+		a.FreshEachRun == nil && a.Speed == nil && a.Launcher == nil && a.Model == nil && a.Effort == nil &&
 		a.Tier == nil && a.TodoID == nil && a.PageID == nil && !hasDelivery
 
 	applyRoutineArgs := func(applyCtx context.Context, base Task, creating bool, applyNow time.Time, mayBeMain func(string) bool) (Task, error) {
@@ -1859,6 +1865,9 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 		}
 		if len(a.RunIf) != 0 {
 			t.RunIf = runIf
+		}
+		if a.Speed != nil {
+			t.Speed = *a.Speed
 		}
 		if a.FreshEachRun != nil {
 			t.FreshEachRun = *a.FreshEachRun
@@ -2204,9 +2213,25 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 
 var launcherName = lazyre.New(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
+func checkTaskSpeed(t Task) error {
+	if t.Speed == "" {
+		return nil
+	}
+	if t.Speed != "standard" {
+		return errors.New("speed: use standard for Codex or an empty string to inherit")
+	}
+	if t.continuesSource() {
+		return i18n.Err("assistant-schedule.execution_own_chat")
+	}
+	return nil
+}
+
 // checkTask validates what the app or a tool set and tidies it (weekdays sorted, every day = none); the messages
 // are for the app.
 func checkTask(t *Task, now time.Time) error {
+	if err := checkTaskSpeed(*t); err != nil {
+		return err
+	}
 	t.Title, t.Prompt = strings.TrimSpace(t.Title), strings.TrimSpace(t.Prompt)
 	if t.Prompt == "" {
 		return i18n.Err("assistant-schedule.prompt_empty")

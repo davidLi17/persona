@@ -1229,6 +1229,7 @@ func (s *Service) device(ctx context.Context, id string) (Device, bool) {
 type startParams struct {
 	modelSource         modelhttp.Source
 	TaskModel           *ModelBinding
+	ServiceTier         string
 	MachineID           string
 	Cwd                 string
 	TaskExecution       bool
