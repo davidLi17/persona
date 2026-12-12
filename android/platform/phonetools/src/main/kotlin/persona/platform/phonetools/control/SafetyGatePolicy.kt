@@ -29,7 +29,7 @@ sealed interface GateDecision {
  *
  * Rules:
  * 1. Explicit hand_to_user pauses into waiting_on_phone ("hand_to_user").
- * 2. Notification OTP actions respect [SafetyGateConfig.allowNotificationOtpAutoLogin] (default ON).
+ * 2. Notification OTP actions respect [SafetyGateConfig.allowNotificationOtpAutoLogin] (default OFF).
  * 3. Physical biometric / graphic slider / puzzle CAPTCHA blockers ALWAYS pause into "biometric_or_captcha".
  * 4. When OTP auto-login is OFF, login OTP clicks pause into "login_verification".
  * 5. Real payment / fund transfer confirmations pause into "payment_confirmation" while

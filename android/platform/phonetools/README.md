@@ -120,7 +120,7 @@ tap or type while a task runs. It is off by default and needs the app's accessib
   and the extension waits for the person to finish that step on the phone (until its own timeout).
 - Verification codes (`control/PhoneControlNotificationListener`): once the person grants notification access, the
   listener keeps recent notifications in memory (at most 64, never on disk, Persona's own skipped) while Remote screen
-  control and "Verification codes from notifications" (on by default) are both on; turning either off clears them.
+  control and "Verification codes from notifications" (off by default) are both on; turning either off clears them.
   `fill_verification_code` types a code into a field on the phone without returning it. Like `input_text`, it writes
   only into the field its `ref` names (or an editable field inside it): when that element cannot take text, the action
   fails and the code stays unconsumed for a retry, never typed into another field such as a browser's address bar;

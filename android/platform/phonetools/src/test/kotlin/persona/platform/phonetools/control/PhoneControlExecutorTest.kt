@@ -288,7 +288,7 @@ class PhoneControlExecutorTest {
         val executor = PhoneControlExecutor(
             screenFactory = { fake },
             masterEnabledProvider = { true },
-            safetyPolicyProvider = { SafetyGateConfig() },
+            safetyPolicyProvider = { SafetyGateConfig(allowNotificationOtpAutoLogin = true) },
             deviceStateProvider = sampleDeviceState(),
         )
 
@@ -554,7 +554,7 @@ class PhoneControlExecutorTest {
         val executor = PhoneControlExecutor(
             screenFactory = { fake },
             masterEnabledProvider = { true },
-            safetyPolicyProvider = { SafetyGateConfig() },
+            safetyPolicyProvider = { SafetyGateConfig(allowNotificationOtpAutoLogin = true) },
             deviceStateProvider = sampleDeviceState(),
             handedOutCodes = fake.notifications::consumedCodes,
         )
@@ -612,7 +612,7 @@ class PhoneControlExecutorTest {
         val executor = PhoneControlExecutor(
             screenFactory = { fake },
             masterEnabledProvider = { true },
-            safetyPolicyProvider = { SafetyGateConfig() },
+            safetyPolicyProvider = { SafetyGateConfig(allowNotificationOtpAutoLogin = true) },
             deviceStateProvider = sampleDeviceState(),
             handedOutCodes = fake.notifications::consumedCodes,
             screenshotRedactor = redactor,

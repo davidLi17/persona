@@ -29,9 +29,9 @@ class PhoneToolSettings(context: Context, scope: HubScope, coroutineScope: Corou
     /** Remote screen control (`phone_control`): off by default, per pairing. */
     val remoteControlEnabled: StateFlow<Boolean> = store.data.map { it[KEY_REMOTE_CONTROL] == true }
         .stateIn(coroutineScope, SharingStarted.Eagerly, false)
-    /** Remote screen control may read verification codes from notifications to log in (on by default). */
-    val allowNotificationOtpAutoLogin: StateFlow<Boolean> = store.data.map { it[KEY_ALLOW_OTP] ?: true }
-        .stateIn(coroutineScope, SharingStarted.Eagerly, true)
+    /** Remote screen control may read verification codes from notifications to log in (off by default). */
+    val allowNotificationOtpAutoLogin: StateFlow<Boolean> = store.data.map { it[KEY_ALLOW_OTP] == true }
+        .stateIn(coroutineScope, SharingStarted.Eagerly, false)
     /** Remote screen control hands payment and transfer confirmations to the person on the phone (on by default). */
     val blockRealPayment: StateFlow<Boolean> = store.data.map { it[KEY_BLOCK_PAYMENT] ?: true }
         .stateIn(coroutineScope, SharingStarted.Eagerly, true)

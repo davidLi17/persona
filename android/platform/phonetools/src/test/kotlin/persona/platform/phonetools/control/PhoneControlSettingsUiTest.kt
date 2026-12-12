@@ -113,8 +113,12 @@ class PhoneControlSettingsUiTest {
         rule.onNodeWithText(needsA11y).assertExists()
         rule.onNodeWithText(paymentTitle).assertExists()
         rule.onNodeWithText(otpTitle).assertExists()
+        assertFalse("verification codes off by default", settings.allowNotificationOtpAutoLogin.value)
+        rule.onNodeWithText(notificationAccess).assertDoesNotExist()
+        rule.onNodeWithText(otpTitle).performClick()
+        rule.waitUntil(5_000) { settings.allowNotificationOtpAutoLogin.value }
+        rule.waitForIdle()
         rule.onNodeWithText(notificationAccess).assertExists()
-        assertTrue("verification codes on by default", settings.allowNotificationOtpAutoLogin.value)
         for (isDark in listOf(false, true)) {
             dark = isDark
             rule.waitForIdle()

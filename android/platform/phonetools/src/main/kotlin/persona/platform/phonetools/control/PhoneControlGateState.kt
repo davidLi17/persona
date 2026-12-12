@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object PhoneControlGateState {
     private val masterEnabled = AtomicBoolean(false)
-    private val otpAllowed = AtomicBoolean(true)
+    private val otpAllowed = AtomicBoolean(false)
 
     /** Recent notifications for verification codes; memory only, cleared whenever control or OTP reading turns off. */
     val notificationBuffer: NotificationBuffer = NotificationBuffer()
@@ -34,7 +34,7 @@ object PhoneControlGateState {
 
     fun resetForShutdown() {
         masterEnabled.set(false)
-        otpAllowed.set(true)
+        otpAllowed.set(false)
         notificationBuffer.clear()
     }
 }

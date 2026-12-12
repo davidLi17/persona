@@ -158,4 +158,3 @@ internal fun followAssistHandover(owner: LifecycleOwner, window: Window?, root: 
         }
     }
 }
-

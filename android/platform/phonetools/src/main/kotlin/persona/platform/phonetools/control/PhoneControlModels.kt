@@ -38,7 +38,7 @@ data class PhoneControlPermissions(
 
 /** The phone-side safety policy as the extension reads it (read-only on the hub side). */
 data class PhoneControlSafetyPolicy(
-    val allowNotificationOtpAutoLogin: Boolean = true,
+    val allowNotificationOtpAutoLogin: Boolean = false,
     val blockRealPayment: Boolean = true,
     val allowNormalActionsDirectly: Boolean = true,
     val requirePhoneForBiometricOrCaptcha: Boolean = true,
@@ -145,7 +145,7 @@ fun buildPhoneControlRelayMeta(
 
 /** The two safety switches the user controls on the phone. */
 data class SafetyGateConfig(
-    val allowNotificationOtpAutoLogin: Boolean = true,
+    val allowNotificationOtpAutoLogin: Boolean = false,
     val blockRealPayment: Boolean = true,
 ) {
     fun toContract(): PhoneControlSafetyPolicy = PhoneControlSafetyPolicy(
