@@ -103,10 +103,10 @@ async function renderSidebar() {
 }
 
 describe("the 常驻 rows' disclosure", () => {
-  it("starts folded on #4610's row, with its name and what it has going, and no row for the secretary", async () => {
+  it("starts folded on #4610's row, with its name and what it has going, and the main chat above the leaders", async () => {
     await renderSidebar();
     const rows = [...host.querySelectorAll<HTMLElement>("[data-direction]")].map((el) => el.dataset.direction);
-    expect(rows).toEqual(["lead-a", "lead-b"]);
+    expect(rows).toEqual(["main", "lead-a", "lead-b"]);
     const lead = direction("lead-a")!;
     expect(lead.querySelector('a[href="/persona/lead-a"]')!.textContent).toContain("Product");
     // its tasks waiting on you in words, what runs under it as the arc alone (#6626)
@@ -176,11 +176,11 @@ describe("the 常驻 rows' disclosure", () => {
     expect(taskLinks()).toEqual([]);
   });
 
-  it("leaves the sidebar as it was with no leader, the secretary's tasks and all", async () => {
+  it("keeps the main chat expandable without any leaders", async () => {
     leaders = undefined;
     tree = { directions: [TREE.directions[2]] };
     await renderSidebar();
-    expect(host.querySelector("[data-direction]")).toBeNull();
+    expect(disclosure("main").getAttribute("aria-expanded")).toBe("false");
     expect(host.textContent).not.toContain("书记官");
     expect(taskLinks()).toEqual([]);
   });

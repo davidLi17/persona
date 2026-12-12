@@ -170,6 +170,7 @@ describe("hand-off cards", () => {
     ] };
     getFeedState().plans[plan.id] = plan;
     await show({ id: "plan-event", conversation, at, kind: "plan", ref: plan.id }, [linked("broken-task", "Broken task", [], { start_error: "launcher missing", done_at: at })], []);
+    act(() => host.querySelector<HTMLButtonElement>("[data-handoff-group-toggle]")!.click());
     const [broken, removed] = cards();
     act(() => broken!.click());
     expect(getPanel()).toEqual({ kind: "task", todo: "broken-task" });
@@ -271,6 +272,7 @@ describe("hand-off cards", () => {
       const fourth = session("fourth-agent", "Fourth Agent", "working");
       const todo = todoWith([row(fourth, hour(12, 2)), row(third, hour(12, 1)), row(second, hour(9, 1), hour(12)), row(first, hour(8, 1), hour(9))]);
       await show(c, [todo], [first, second, third, fourth]);
+      act(() => host.querySelector<HTMLButtonElement>("[data-handoff-group-toggle]")!.click());
       // in the hub's order (formatTodo: the newest linked first)
       expect(ids()).toEqual([`example-computer/fourth-agent`, `example-computer/third-agent`]);
     });

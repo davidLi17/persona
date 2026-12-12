@@ -61,6 +61,7 @@ export interface TasksListReadOptions {
   manager?: string;
   /** Optional server-side tab filter (`active` | `needs_you` | `closed`); older servers safely ignore it. */
   filter?: TaskListApiFilter;
+  search?: string;
   limit?: number;
   cursor?: string;
   etag?: string;
@@ -186,6 +187,7 @@ function newOpId(prefix = "task"): string {
 export async function listTasks(opts: TasksListReadOptions = {}): Promise<TasksListReadResult> {
   const query: Record<string, string> = {};
   if (opts.filter) query.filter = opts.filter;
+  if (opts.search) query.q = opts.search;
   if (opts.limit !== undefined) query.limit = String(opts.limit);
   if (opts.cursor) query.cursor = opts.cursor;
   const headers: Record<string, string> = { ...(managerHeaders(opts.manager) ?? {}) };
