@@ -154,6 +154,9 @@ func newWorkerSocketTest(t *testing.T, fault string) *workerSocketTest {
 						f.push(map[string]any{"method": "thread/status/changed", "params": map[string]any{"threadId": remoteRaw, "status": map[string]string{"type": status}}})
 					}
 				}
+				if fault == "wrong-thread" {
+					return map[string]any{"thread": map[string]string{"id": remoteOther}}, true
+				}
 			}
 		}
 		return nil, false
@@ -217,6 +220,36 @@ func TestWorkerTransportHerdrFollowup(t *testing.T) {
 	case <-x.notices:
 		t.Fatal("duplicate warning")
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestWorkerTransportGenerationNeedsSameThread(t *testing.T) {
+	for _, fault := range []string{"success", "reject", "subscribed", "wrong-thread"} {
+		t.Run(fault, func(t *testing.T) {
+			x := newWorkerSocketTest(t, fault)
+			x.fallback("initial")
+			if err := x.n.send(t.Context(), x.id, "follow up", nil, sendOpts{}); err != nil {
+				t.Fatal(err)
+			}
+			if starts := x.f.sent("turn/start"); len(starts) != 1 || starts[0]["threadId"] != remoteRaw || inputText(starts[0]) != "follow up" {
+				t.Fatalf("delivery %+v", starts)
+			}
+			x.event("turn/started", "turn-1", "")
+			want := uint64(0)
+			if fault == "success" {
+				want = 1
+			}
+			turn := x.state().turn
+			if turn.PID != 42 || turn.ThreadID != remoteRaw || turn.Generation != want {
+				t.Fatalf("worker turn %+v, want daemon PID 42 and generation %d", turn, want)
+			}
+			x.c.mu.Lock()
+			other := x.c.threads[remoteOther].transport
+			x.c.mu.Unlock()
+			if other.generation != 0 || other.pending {
+				t.Fatalf("another thread changed: %+v", other)
+			}
+		})
 	}
 }
 
