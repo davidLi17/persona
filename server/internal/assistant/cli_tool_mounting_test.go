@@ -20,7 +20,7 @@ type cliSearchFixture struct{}
 func (cliSearchFixture) SearchSessionContent(_ context.Context, p devicewire.SessionsSearchParams) devices.ContentSearchReply {
 	var reply devices.ContentSearchReply
 	if p.Query == "timeout" {
-		_ = json.Unmarshal(`{"results":[{"machine_id":"mac","session_id":"thread-01","hits":[{"item_id":"message-01","snippet":"timeout"}]}]}`, &reply)
+		_ = json.Unmarshal([]byte(`{"results":[{"machine_id":"mac","session_id":"thread-01","hits":[{"item_id":"message-01","snippet":"timeout"}]}]}`), &reply)
 	}
 	return reply
 }
