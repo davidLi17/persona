@@ -421,7 +421,7 @@ export function ChatView(props: Parameters<typeof ActiveChatView>[0]) {
   return <ApprovalHostChat.Provider value={props}><ActiveChatView {...props} /></ApprovalHostChat.Provider>;
 }
 
-function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launching, onToggleSidebar, topCenter, inPage, embedded, embeddedPanel, panel: chrome, terminalAvailable, banner, offline, mainCache, onFirstItemsRead, refreshError, onRefresh, headerActions, landAt: requestedAt, findSource, placeholder: askPlaceholder }: {
+function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launching, onToggleSidebar, topCenter, inPage, embedded, splitPane, embeddedPanel, panel: chrome, terminalAvailable, banner, offline, mainCache, onFirstItemsRead, refreshError, onRefresh, headerActions, landAt: requestedAt, findSource, placeholder: askPlaceholder }: {
   mid: string;
   sid: string;
   assistant?: boolean;
@@ -437,6 +437,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   /** A worker's conversation in its lead's Team panel (#5180, views/chat/TeamPanel.tsx): no header of its own (the panel's
    *  strip says whose it is), a phone's dock, and Esc there closes the panel rather than stopping the worker. */
   embedded?: boolean;
+  /** Multiple live conversations share the page. Let the user choose which input to focus. */
+  splitPane?: boolean;
   /** A task's or an Agent's side panel (TaskPanel, AgentPanel): the header is the panel's (PanelChrome). */
   panel?: PanelChrome;
   /** The SidePanel that owns an embedded chat with its own header. */
@@ -4183,7 +4185,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           suggestionRisky={session?.suggestion_risky}
           suggestionHidden={cardWaits}
           mention={mention}
-          autoFocus
+          autoFocus={!splitPane}
           carryDraft={Boolean(assistant)}
           onFocusChange={setTyping}
           blocked={composerBlocked}

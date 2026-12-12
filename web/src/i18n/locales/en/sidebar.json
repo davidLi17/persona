@@ -211,6 +211,7 @@
   "module_screen_share_hint": "Open a computer's live screen from its page in Resources and control it from the browser.",
   "subagents_running": "{count} running",
   "subagents_need_you": "{count} need you",
+  "open_split": "Split view",
   "sort_title": "Sort",
   "sort_priority": "Priority",
   "sort_updated": "Recently updated",

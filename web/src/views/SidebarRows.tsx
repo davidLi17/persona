@@ -11,7 +11,9 @@ import { useHerdrTabName } from "../lib/agents-display";
 import { firstAndCurrent } from "../lib/persona-nav";
 import { executionMachineId, isSwitchedMachine, machineWithHub } from "../lib/mesh";
 import { pickMainChat } from "../lib/handoff";
-import { href, navigate, routePath, type Route } from "../lib/router";
+import { stripBase } from "../lib/base";
+import { href, navigate, parse, routePath, type Route } from "../lib/router";
+import { endSplitDrag, startSplitDrag } from "../lib/split-drag";
 import { rememberSessionRow, useStore } from "../lib/store";
 import { draftLine, rowLine } from "../lib/row-line";
 import { usageLimitLabel } from "../lib/usage-limit";
@@ -91,7 +93,15 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
   const draft = draftLine(useLeftDraft(main ? `${main.machine_id}/${main.session_id}` : null));
   const open = (e: React.MouseEvent) => {
     // set to Full page, picked from another place it opens the page the conversation kept over it (#13164)
-    go(to, () => pickMainChat(active))(e);
+    go(to, () => {
+      if (main && isSplitStagePath(window.location.pathname)) {
+        void import("../lib/split-stage").then((m) =>
+          m.openInFocusedOrEmptySplitPane({ mid: main.machine_id, sid: main.session_id }),
+        );
+        return true;
+      }
+      return pickMainChat(active);
+    })(e);
     if (e.defaultPrevented && main && pending > 0 && needsYouAutoOpen()) requestDirectWaiting(main.session_id);
   };
   const label = t("sidebar.main_chat");
@@ -104,6 +114,11 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
       <a
         href={href(to)}
         onClick={open}
+        draggable={Boolean(main)}
+        onDragStart={(event) => {
+          if (main) startSplitDrag({ kind: "session", mid: main.machine_id, sid: main.session_id, title: label }, event.dataTransfer);
+        }}
+        onDragEnd={endSplitDrag}
         data-main-chat-row
         {...(onMenu ? contextMenuProps((at, el) => onMenu(el, at)) : {})}
         {...(main && sidebarRowHover(() => ({ title: sessionTitle(main), session: main, draft })))}
@@ -486,6 +501,11 @@ function sameProps<P extends { to: Route | null }>(a: P, b: P): boolean {
   return keys.every((key) => (key === "to" ? (a.to && b.to ? routePath(a.to) === routePath(b.to) : a.to === b.to) : Object.is(a[key], b[key])));
 }
 
+/** Base-aware Split Stage route check (supports reverse-proxy sub-paths like `/persona/split` and trailing slashes). */
+export function isSplitStagePath(pathname: string, base?: string): boolean {
+  return parse(stripBase(pathname, base)).name === "split";
+}
+
 export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, active, to, go, tab, tabFallback, label, prefix, prefixClass, arrangeId, hint, hintFull, host, showState = true, showTodoTag, onMenu, menuLabel = t("sidebar.agent_actions"), endRoom, icon = "chat", workingMark = false, keepTrailing = false, leading, subline, pinned = false }: SessionRowProps) {
   // a parent of child sessions in its folded state (#5120): one of them waiting makes it need you, one working makes it
   // work; the rows of the paged list come as the hub sends them, the other lists' folded already (lib/folded-rows.ts)
@@ -653,12 +673,40 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   const inFill = useContext(InGroupFill);
   const destination = to ? {
     href: href(to),
-    onClick: (event: React.MouseEvent) => { rememberSessionRow(row); go(to)(event); },
+    onClick: (event: React.MouseEvent) => {
+      rememberSessionRow(row);
+      // While on Split Stage (/split), a plain click opens or focuses the session inside the active split pane
+      // instead of kicking the user out of Split Stage (still running useGo's drawer-close callback on narrow screens);
+      // Cmd/Ctrl/Shift+Click still opens the full single-chat page.
+      if (!row.assistant && isSplitStagePath(window.location.pathname)) {
+        go(to, () => {
+          void import("../lib/split-stage").then((m) =>
+            m.openInFocusedOrEmptySplitPane({ mid: row.machine_id, sid: row.session_id }),
+          );
+          return true;
+        })(event);
+        return;
+      }
+      go(to)(event);
+    },
+  } : {};
+  const splitDragProps = !row.assistant && to ? {
+    draggable: true,
+    onDragStart: (event: React.DragEvent) => {
+      startSplitDrag(
+        { kind: "session", mid: row.machine_id, sid: row.session_id, title: displayTitle },
+        event.dataTransfer,
+      );
+    },
+    onDragEnd: () => {
+      endSplitDrag();
+    },
   } : {};
   const link = (
     <RowTag
       ref={unified ? undefined : regRow}
       {...destination}
+      {...splitDragProps}
       data-arrange-row={arrangeId}
       // right click (at the pointer), the menu key and Shift+F10 (beside the row): the row's menu, the same as its ⋯
       {...(onMenu ? contextMenuProps((at, el) => onMenu(s, el, at, readSource)) : {})}
