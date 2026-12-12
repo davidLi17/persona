@@ -25,7 +25,6 @@ func (s *Service) ownerDecisionTurn(ctx context.Context, p ContextParams) string
 			return ""
 		}
 	}
-	s.ownerMemory.wait(ctx, p.SessionID, p.Query)
 	return s.ownerDecisionSection(ctx, project)
 }
 
@@ -45,7 +44,6 @@ func (s *Service) ownerDecisionHandoff(ctx context.Context, machine string, t *P
 			project = d.Project
 		}
 	}
-	s.ownerMemory.wait(ctx, "", "")
 	return s.ownerDecisionSection(ctx, project)
 }
 
