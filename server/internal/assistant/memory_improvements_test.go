@@ -69,6 +69,43 @@ func putImprovementTask(s *Service, task Todo) {
 	s.todos.todos[task.ID] = &task
 }
 
+func TestMemoryImprovementsPanel(t *testing.T) {
+	s, f, d, task := improvementExample(t)
+	ctx := t.Context()
+	if err := s.recordOwnerDecision(ctx, "server", d.Conversation, d.MessageID, d.Quote, d.At); err != nil {
+		t.Fatal(err)
+	}
+	read := func(want string) improvement {
+		t.Helper()
+		w := serveAs(s, roleFull, http.MethodGet, panelPath, "")
+		var out struct{ Items []improvement }
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Items) != 1 || out.Items[0].Status != want {
+			t.Fatalf("want %s, got %d %s", want, w.Code, w.Body.String())
+		}
+		return out.Items[0]
+	}
+	if before := read("pending"); before.Quote != d.Quote || before.Change == "" || len(before.Conflicts) != 0 {
+		t.Fatalf("decision before scan: %+v", before)
+	}
+	putImprovementTask(s, task)
+	s.memoryDreamTick(ctx)
+	a := read("applied")
+	if len(a.Conflicts) != 1 || a.Conflicts[0].Item != "old" || a.Source == nil || a.Source.Item != "original" ||
+		len(a.Evidence) != 1 || a.Evidence[0].Todo != task.ID || f.judged != 0 {
+		t.Fatalf("incomplete panel: %+v", a)
+	}
+	task.Agents = append(task.Agents, TodoAgent{MachineID: "server", SessionID: "reviewer", Source: sourceReview, Cwd: "/work", LinkedAt: *task.DoneAt})
+	putImprovementTask(s, task)
+	read("recurred")
+	if err := s.guestSet(ctx, "server", d.Conversation, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.memoryDreamTick(ctx)
+	if after := read("recurred"); after.Source != nil && after.Source.Item != "" {
+		t.Fatal("stale guest message location")
+	}
+}
+
 func TestMemoryImprovementsIdle(t *testing.T) {
 	s, f, d, task := improvementExample(t)
 	ctx := t.Context()

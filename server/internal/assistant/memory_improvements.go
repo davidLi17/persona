@@ -84,7 +84,7 @@ func (s *Service) improvements(ctx context.Context, decisions []OwnerDecision, s
 	items := []improvement{}
 	byProject := map[string]OwnerDecision{}
 	for _, d := range decisions {
-		if d.Topic == "post_merge_verification" && d.ID != "" && !d.At.IsZero() && (d.Choice == "self_test" || d.Choice == "independent") {
+		if d.Topic == verificationTopic && d.ID != "" && !d.At.IsZero() && (d.Choice == selfTestChoice || d.Choice == independentChoice) {
 			byProject[d.Project] = d
 		}
 	}
@@ -103,7 +103,7 @@ func (s *Service) improvements(ctx context.Context, decisions []OwnerDecision, s
 		main: cfg.Main, machine: cfg.MachineID,
 		chats: map[string]checklistScan{}, tasks: map[string]checklistScan{}, tests: map[testRunKey]string{},
 	}
-	chats := s.improvementChats(ctx, cfg)
+	chats := s.improvementChats(ctx, cfg, byProject)
 	if scan && (!idleForReview(chats[cfg.Main]) || !s.sameMachine(s.confirmedMainMachine(ctx, cfg), cfg.MachineID)) {
 		return items
 	}
@@ -117,7 +117,7 @@ func (s *Service) improvements(ctx context.Context, decisions []OwnerDecision, s
 		if project != "" {
 			row.Scope = "项目 " + project
 		}
-		if d.Choice == "independent" {
+		if d.Choice == independentChoice {
 			row.Change = "合并后另派独立验收"
 		}
 		if d.Conversation != "" {
@@ -160,7 +160,7 @@ func (s *Service) improvements(ctx context.Context, decisions []OwnerDecision, s
 			next.tasks[t.ID] = seen
 			row.Conflicts = append(row.Conflicts, seen.conflicts...)
 		}
-		if d.Choice == "self_test" {
+		if d.Choice == selfTestChoice {
 			s.checkDelivery(ctx, d, tasks[project], &row, prev, next, scan)
 		}
 		items = append(items, row)
@@ -176,8 +176,9 @@ func idleForReview(c proto.Session) bool {
 	return c.Assistant && (c.Status == proto.StatusDone || c.Status == proto.StatusIdle) && c.State != proto.StateWorking && c.State != proto.StateNeedsYou && c.PendingInteractions == 0
 }
 
-// Only this manager's main and its recorded side chats on the same machine.
-func (s *Service) improvementChats(ctx context.Context, cfg Settings) map[string]proto.Session {
+// Only the owner's main, its recorded side chats and the authenticated
+// source of a current decision on the same machine.
+func (s *Service) improvementChats(ctx context.Context, cfg Settings, decisions map[string]OwnerDecision) map[string]proto.Session {
 	chats := map[string]proto.Session{}
 	if cfg.Main == "" || cfg.MachineID == "" || cfg.MainMachineID != "" && !s.sameMachine(cfg.MainMachineID, cfg.MachineID) {
 		return chats
@@ -186,6 +187,12 @@ func (s *Service) improvementChats(ctx context.Context, cfg Settings) map[string
 	if err != nil {
 		return chats
 	}
+	sources := map[string]string{}
+	for project, d := range decisions {
+		if d.Conversation != "" {
+			sources[d.Conversation] = project
+		}
+	}
 	for _, c := range list {
 		if !c.Assistant || c.IsDeleted() || c.Archived || c.PaneID != "" || c.OpenedBy != "" || runSpace(c) != "" {
 			continue
@@ -193,8 +200,17 @@ func (s *Service) improvementChats(ctx context.Context, cfg Settings) map[string
 		if c.SessionID != cfg.Main {
 			parent, aside, known := s.asideParent(ctx, cfg.MachineID, c.SessionID)
 			if !known || !aside || parent != cfg.Main {
-				continue
+				project, source := sources[c.SessionID]
+				if !source {
+					continue
+				}
+				if scope, ok := s.ownerDecisionScope(ctx, cfg.MachineID, c.SessionID); !ok || scope != project {
+					continue
+				}
 			}
+		}
+		if !s.ownersPersonal(ctx, cfg.MachineID, c.SessionID) {
+			continue
 		}
 		chats[c.SessionID] = c
 	}
