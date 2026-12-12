@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/nwverse/persona/server/internal/codexws"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
 	"os"
@@ -34,6 +35,7 @@ const (
 )
 
 type codexRegistry struct {
+	workerFallback    codexws.Tracker
 	mu                sync.Mutex
 	index             codexHomeIndex
 	paneReads         codexPaneReads

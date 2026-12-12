@@ -159,6 +159,14 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		opts.ApplySwitch = true
 	}
 	if opts.TerminalInstance == "" {
+		if !opts.SwitchNow && !strings.HasPrefix(strings.TrimSpace(text), "/") && (strings.TrimSpace(text) != "" || len(images) > 0) {
+			if owner := n.reconnectWorker(ctx, id); owner != nil {
+				// The old terminal client may have detached. Keep this one send
+				// on its original server even while the terminal is coming back.
+				route := proto.SessionRouteRef{Kind: proto.SessionRouteAppServer, ID: remoteRouteID(owner)}
+				return n.sendCodex(withSessionRoute(ctx, route), id, text, images)
+			}
+		}
 		if route, ok := sessionRouteFrom(ctx); ok && route.Kind == proto.SessionRouteAppServer {
 			return n.sendCodex(ctx, id, text, images)
 		}
