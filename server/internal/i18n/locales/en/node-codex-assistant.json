@@ -1,3 +1,5 @@
 {
+  "connection_title": "The assistant connection is still unstable",
+  "connection_body": "This chat is still using a backup connection after reconnecting and may use more data. You can keep chatting. The assistant will retry on the next turn.",
   "compaction_loop_stopped": "Stopped: this conversation is too long for the current model. It was compressed twice and still didn’t fit. Switch to a model that can hold longer conversations, or start a new chat."
 }

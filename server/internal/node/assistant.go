@@ -1541,6 +1541,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		}
 		fresh = true
 	}
+	if hasInput && resume && !fresh && recovery == nil && p.agent == "codex" && p.cx != nil {
+		p = n.reconnectAssistantCodex(ctx, p, execution)
+	}
 	n.noteAssistantRecoveryProcess(ctx, p)
 	if !hasInput && p.cx != nil {
 		// Codex has no startup settings controls; do not allocate a turn for an empty start.

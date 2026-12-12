@@ -25,6 +25,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/codexws"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/imessagewire"
@@ -251,6 +252,7 @@ type Node struct {
 	idAlias             map[string]paneAlias              // fallback row id -> the session the pane turned out to run (pifamily.go)
 	layouts             map[string]layout                 // host kind -> space / slot names from its last snapshot
 	procs               map[string]*assistantProc         // headless assistant conversations (assistant.go)
+	assistantWS         codexws.Tracker                   // transport failures across assistant process replacements
 	exitErrors          map[string]assistantExitError     // unexpected mid-turn assistant exits (assistant_turn_failure.go)
 	assistantCategories map[string]sessionCategoriesState // session id -> last manager-attested categories (categories_env.go)
 	titles              map[string]string                 // session id -> title given before its transcript existed (rename.go retitle)
