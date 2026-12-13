@@ -733,7 +733,7 @@ func (s *Service) pruneRelayLaterLocked(now time.Time) {
 }
 
 // conversationSend: m is a message conversation_send sent another conversation, the kind a look-by watches when kept.
-func (m relayMsg) conversationSend() bool { return m.Tool == "conversation_send" && m.From != "" }
+func (m relayMsg) conversationSend() bool { return keptwatch.WatchedSend(m.Tool, m.From) }
 
 // sameKept: a and b are the same kept message, whatever its look-by notice did meanwhile.
 func sameKept(a, b relayMsg) bool {
@@ -766,7 +766,7 @@ func (s *Service) sweepKeptRelays(ctx context.Context, now time.Time) {
 	notes, due := b.st.KeptNotes, []keptwatch.Note(nil)
 	for to, q := range b.st.Later {
 		for i := range q {
-			if m := &q[i]; m.conversationSend() && !m.LookBy.IsZero() && !m.LookByTold && !now.Before(m.LookBy) {
+			if m := &q[i]; keptwatch.ShouldNotifyUnread(m.Tool, m.From, m.LookBy, m.LookByTold, now) {
 				m.LookByTold = true
 				due = append(due, keptwatch.NewNote(keptwatch.Unread, to, m.From, m.FromTitle, m.At, m.LookBy, "", m.Text))
 			}

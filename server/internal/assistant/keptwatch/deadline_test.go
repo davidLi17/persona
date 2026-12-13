@@ -133,21 +133,21 @@ func TestWakeByLongDeadlineDoesNotPrematurelyTriggerLookBy(t *testing.T) {
 	}
 
 	// At queued+24h the legacy 24h watch would be due, but the deadline-anchored LookBy is still 48h away.
-	if ShouldNotifyUnread("conversation_send", "sender-a", false, lookBy, false, queued.Add(24*time.Hour)) {
+	if ShouldNotifyUnread("conversation_send", "sender-a", lookBy, false, queued.Add(24*time.Hour)) {
 		t.Fatal("relay_kept unread notice fired at T+24h for a 48h wake_by message")
 	}
 	// Just before LookBy it stays quiet; at/after LookBy it is due once.
-	if ShouldNotifyUnread("conversation_send", "sender-a", false, lookBy, false, lookBy.Add(-time.Second)) {
+	if ShouldNotifyUnread("conversation_send", "sender-a", lookBy, false, lookBy.Add(-time.Second)) {
 		t.Fatal("notice fired before LookBy")
 	}
-	if !ShouldNotifyUnread("conversation_send", "sender-a", false, lookBy, false, lookBy) {
+	if !ShouldNotifyUnread("conversation_send", "sender-a", lookBy, false, lookBy) {
 		t.Fatal("notice must be due at LookBy")
 	}
-	if ShouldNotifyUnread("conversation_send", "sender-a", false, lookBy, true, lookBy.Add(time.Hour)) {
+	if ShouldNotifyUnread("conversation_send", "sender-a", lookBy, true, lookBy.Add(time.Hour)) {
 		t.Fatal("already-told notice must not fire again")
 	}
-	// The message remains watched (DeferredWake wake_by is not NoWake), so overflow/refusal visibility is kept.
-	if !WatchedSend("conversation_send", "sender-a", false) {
+	// The message remains watched, so overflow/refusal visibility is kept.
+	if !WatchedSend("conversation_send", "sender-a") {
 		t.Fatal("wake_by conversation_send must remain keptwatch-watched")
 	}
 }
