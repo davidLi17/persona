@@ -3,6 +3,7 @@ package nodeupdate
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -115,6 +116,11 @@ func removeRetired(dir string) {
 // only gets "access denied".
 func syncFile(path string) error {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	// Windows may briefly keep the executable image locked after node-update-check exits.
+	for i := 0; i < 20 && errors.Is(err, windows.ERROR_SHARING_VIOLATION); i++ {
+		time.Sleep(25 * time.Millisecond)
+		f, err = os.OpenFile(path, os.O_RDWR, 0)
+	}
 	if err != nil {
 		return err
 	}

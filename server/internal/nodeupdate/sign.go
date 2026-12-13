@@ -89,10 +89,13 @@ func (m *Manager) signInstalledLocked(ctx context.Context) (string, error) {
 	}
 	signed, err := m.signedCopy(ctx, m.exe, false, func(path string) error {
 		got, err := runCheck(ctx, path)
-		if err == nil && got != want {
-			err = errors.New("the signed copy's node-update-check differs from the installed file's")
+		if err != nil {
+			return err
 		}
-		return err
+		if got != want {
+			return errors.New("the signed copy's node-update-check differs from the installed file's")
+		}
+		return syncFile(path)
 	})
 	if err != nil {
 		return "", err
@@ -110,7 +113,7 @@ func (m *Manager) signInstalledLocked(ctx context.Context) (string, error) {
 		})
 	}
 	if err != nil {
-		_ = os.Remove(signed)
+		discard(signed)
 		return "", err
 	}
 	// Keep the installed identity after signing so a later Commit can detect external replacements.
@@ -124,7 +127,7 @@ func (m *Manager) signInstalledLocked(ctx context.Context) (string, error) {
 // has check run it. A copy: what codesign rewrites is a file nothing has run yet, and the file src stays as it was;
 // named like an upload, so one a crash leaves is swept with stale uploads. Removed when a step fails.
 func (m *Manager) signedCopy(ctx context.Context, src string, adhoc bool, check func(string) error) (string, error) {
-	f, err := os.CreateTemp(filepath.Dir(m.exe), ".node-update-stage-*")
+	f, err := os.CreateTemp(filepath.Dir(m.exe), ".node-update-stage-*"+exeSuffix)
 	if err != nil {
 		return "", err
 	}

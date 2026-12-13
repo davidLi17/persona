@@ -101,9 +101,7 @@ type Settings struct {
 	IdleAutoRotateMinutes     *int  `json:"idle_auto_rotate_minutes,omitempty"`
 	IdleAutoRotateTurns       *int  `json:"idle_auto_rotate_turns,omitempty"`
 	IdleAutoRotateDays        *int  `json:"idle_auto_rotate_days,omitempty"`
-	AgyWorktreeBuildCache     *bool `json:"worktree_build_cache,omitempty"`
-	MacPreventIdleSleep       *bool `json:"mac_prevent_idle_sleep,omitempty"`
-	IdleAutoCompact           *bool `json:"agy_idle_auto_compact,omitempty"`
+	AgyIdleAutoCompact        *bool `json:"agy_idle_auto_compact,omitempty"`
 	AgyIdleAutoCompactMinutes *int  `json:"agy_idle_auto_compact_minutes,omitempty"`
 	AgyIdleAutoCompactTokens  *int  `json:"agy_idle_auto_compact_tokens,omitempty"`
 	CacheKeepalive            *bool `json:"cache_keepalive,omitempty"`

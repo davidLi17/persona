@@ -99,7 +99,7 @@ func testManager(t *testing.T) (*Manager, []byte, *atomic.Int32) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exe := filepath.Join(dir, "resident")
+	exe := filepath.Join(dir, "resident"+exeSuffix)
 	if err := copyFile(old, exe); err != nil {
 		t.Fatal(err)
 	}
