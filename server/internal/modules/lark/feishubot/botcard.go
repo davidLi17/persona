@@ -38,6 +38,7 @@ type (
 )
 
 const (
+	EventBotMenu        = botcard.EventBotMenu
 	AccountsFeishu      = botcard.AccountsFeishu
 	AccountsLark        = botcard.AccountsLark
 	Blue                = botcard.Blue

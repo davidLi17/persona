@@ -228,6 +228,8 @@ type Chat interface {
 	// (feishu.card_action, or a companion's), action being the owner's action for it; Owner is feishu.owner,
 	// Recalled feishu.recalled and View feishu.view.
 	Message(ctx context.Context, p assistantwire.FeishuMessage) error
+	// Menu takes the owner's press on the bot's menu (feishu.menu), in line with the messages.
+	Menu(ctx context.Context, p assistantwire.FeishuMenu) error
 	Action(ctx context.Context, a *botcard.CardAction, action string) *botcard.CardResponse
 	Owner(ctx context.Context, p assistantwire.FeishuOwner)
 	Recalled(p assistantwire.FeishuRecalled)
@@ -338,6 +340,9 @@ type Host interface {
 	// BoardCard is the waiting list as a card (the core's board_rows.go), drawn as of now; said is the card without its
 	// "updated at" note. FleetReady: the pending cards are read (before it a board would say nothing is waiting).
 	BoardCard(ctx context.Context, now time.Time) (card *botcard.Card, fallback, said string)
+	// OverviewDigest exposes the server-owned read-only projection; no module imports its builder.
+	OverviewDigest(ctx context.Context, axis string, limit int) (assistantwire.OverviewDigest, error)
+	FeishuCardChartsEnabled(ctx context.Context) bool
 	FleetReady() bool
 	// InboxDone files an item (dismissed: muted along with it); InboxMute mutes what is tagged tag = value in source.
 	InboxDone(ctx context.Context, id string, dismissed bool) error
@@ -545,6 +550,7 @@ func (None) Message(context.Context, assistantwire.FeishuMessage) error { return
 func (None) DecideTopicTodo(context.Context, channel.Run, string, string) (string, error) {
 	return "", ErrNoChannel
 }
+func (None) Menu(context.Context, assistantwire.FeishuMenu) error { return nil }
 func (None) Action(context.Context, *botcard.CardAction, string) *botcard.CardResponse {
 	return nil
 }

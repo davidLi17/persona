@@ -465,6 +465,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.MainTasksQuiet != nil {
 			v.MainTasksQuiet = in.MainTasksQuiet
 		}
+		if in.FeishuCardCharts != nil {
+			v.FeishuCardCharts = in.FeishuCardCharts
+		}
 		if in.SupervisedTasksQuietUnread != nil {
 			v.SupervisedTasksQuietUnread = in.SupervisedTasksQuietUnread
 		}

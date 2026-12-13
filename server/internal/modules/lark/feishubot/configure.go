@@ -41,6 +41,7 @@ var configureEvents = []string{
 	"p2p_chat_create",
 	"im.message.recalled_v1",
 	EventP2PEntered,
+	EventBotMenu,
 }
 
 // AutoConfigure opens the scopes and events with the long-connection subscription mode, then submits the

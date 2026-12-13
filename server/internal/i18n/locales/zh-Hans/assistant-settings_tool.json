@@ -19,6 +19,8 @@
   "workspace_calling_conversation": "请在 Persona 对话中请求更改工作区配置。",
   "title_notes": "关于我",
   "title_direction_prompt": "方向说明：{name}",
+  "title_feishu_card_charts": "在飞书工作台和简报卡片中显示图表",
+  "change_feishu_card_charts": "在飞书工作台和简报卡片中显示图表 {before} → {after}",
   "title_main_tasks_quiet": "主对话派的任务只在主对话里通知",
   "title_approval_mirror_main": "在主对话里显示审批",
   "title_start_requested_tasks": "我在对话里说过的，直接开始",

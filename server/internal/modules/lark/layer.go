@@ -89,6 +89,9 @@ type Host interface {
 	// BoardCard is the waiting list as a card (the core's board_rows.go), drawn as of now; said is the card without its
 	// "updated at" note. FleetReady: the pending cards are read (before it a board would say nothing is waiting).
 	BoardCard(ctx context.Context, now time.Time) (card *botcard.Card, fallback, said string)
+	// OverviewDigest is the server-owned read-only projection consumed by overviewcard.
+	OverviewDigest(ctx context.Context, axis string, limit int) (assistantwire.OverviewDigest, error)
+	FeishuCardChartsEnabled(ctx context.Context) bool
 	FleetReady() bool
 	// InboxDone files an item (dismissed: muted along with it); InboxMute mutes what is tagged tag = value in source.
 	InboxDone(ctx context.Context, id string, dismissed bool) error
@@ -367,6 +370,12 @@ func (l *Layer) chat() core { return l.turns.sink().s }
 // order they came.
 func (l *Layer) Message(ctx context.Context, p assistantwire.FeishuMessage) error {
 	return l.chat().FeishuMessage(ctx, p)
+}
+
+// Menu takes the owner's press on the bot's menu (feishu.menu): in line with the messages, once, and in the
+// background (menu.go).
+func (l *Layer) Menu(ctx context.Context, p assistantwire.FeishuMenu) error {
+	return l.chat().FeishuMenu(ctx, p)
 }
 
 // Action answers a press of one of the bot's cards (feishu.card_action, or a companion's); action is the owner's

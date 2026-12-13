@@ -75,6 +75,7 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile {
   notes_effective?: string;
   /** "Notify main chat tasks in the main chat only" (#1731): on by default; tasks opened from now on follow it. */
   main_tasks_quiet?: boolean;
+  feishu_card_charts?: boolean;
   /** Show non-private approvals from other Assistant chats in the main chat too; on by default for new cards. */
   approval_mirror_main?: boolean;
   /** "Start what I asked for in the chat right away" (#2559): on by default; tasks the user asked for start without the plan card's "Start". */
@@ -667,14 +668,14 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
     }
   };
 
-  const setQuiet = async (on: boolean) => {
+  const setNotification = async (key: "main_tasks_quiet" | "feishu_card_charts", on: boolean) => {
     setQuietBusy(true);
-    setInfo((i) => (i ? { ...i, main_tasks_quiet: on } : i));
+    setInfo((i) => (i ? { ...i, [key]: on } : i));
     try {
-      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { main_tasks_quiet: on } });
-      setInfo((i) => (i ? { ...i, main_tasks_quiet: r.main_tasks_quiet ?? on } : i));
+      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { [key]: on } });
+      setInfo((i) => (i ? { ...i, [key]: r[key] ?? on } : i));
     } catch (e) {
-      setInfo((i) => (i ? { ...i, main_tasks_quiet: !on } : i));
+      setInfo((i) => (i ? { ...i, [key]: !on } : i));
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally {
       setQuietBusy(false);
@@ -879,8 +880,11 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
       </Group>
 
       <Group title={t("settings-assistantsettings.notifications_title")} footer={t("settings-assistantsettings.notifications_footer")}>
+        <Row label={t("settings-assistantsettings.feishu_card_charts")} anchor="feishu-card-charts">
+          <Switch on={info?.feishu_card_charts ?? true} onChange={(on) => void setNotification("feishu_card_charts", on)} disabled={!info || quietBusy} label={t("settings-assistantsettings.feishu_card_charts")} />
+        </Row>
         <Row label={t("settings-assistantsettings.quiet_tasks")} anchor="quiet-tasks">
-          <Switch on={info?.main_tasks_quiet ?? true} onChange={(on) => void setQuiet(on)} disabled={!info || quietBusy} label={t("settings-assistantsettings.quiet_tasks")} />
+          <Switch on={info?.main_tasks_quiet ?? true} onChange={(on) => void setNotification("main_tasks_quiet", on)} disabled={!info || quietBusy} label={t("settings-assistantsettings.quiet_tasks")} />
         </Row>
       </Group>
 
