@@ -117,13 +117,22 @@ export interface ActionPresentation {
   file?: string;
 }
 
+export function isAdvisorCall(use: Item): boolean {
+  const name = use.tool_name ?? "";
+  return name === "advisor" || name === "consult_advisor" || name.endsWith("__consult_advisor") ||
+    (COMMAND_TOOLS.has(name) && /\btool\s+consult_advisor\b/.test(str(use.tool_input?.command)));
+}
+
 /** How a call reads in its row (cindy's describeToolUse + extractDisplayParam). */
 export function presentAction(use: Item, result?: Item): ActionPresentation {
-  const advisorCommand = COMMAND_TOOLS.has(use.tool_name ?? "") && /\btool\s+consult_advisor\b/.test(str(use.tool_input?.command));
-  if (advisorCommand || use.tool_name?.endsWith("__consult_advisor") || use.tool_name === "consult_advisor") {
+  if (use.tool_name !== "advisor" && isAdvisorCall(use)) {
     const header = result?.text?.match(/已咨询顾问（([^）\n]+)） · ([^\n]+)/);
-    if (header) return { verb: "已咨询顾问（" + advisorName(header[1]) + "）", param: { text: header[2] } };
-    return { verb: result ? "顾问不可用" : "正在咨询顾问" };
+    if (!result) return { verb: "正在咨询顾问" };
+    const reason = result.text?.split("\n").find((line) => line.trim() && !line.includes("已咨询顾问（"))?.trim();
+    if (!header) return { verb: "顾问不可用", param: reason ? { text: reason } : undefined };
+    const status = header[2].trim();
+    const text = status === "不可用" && reason ? status + "（" + reason + "）" : status;
+    return { verb: "已咨询顾问（" + advisorName(header[1]) + "）", param: { text, title: text } };
   }
   if (use.tool_name === "advisor") {
     const model = str(use.tool_input?.model);
@@ -474,7 +483,7 @@ function ActionRowView({
   const rawSummary = str(args.toolSummary);
   const summary = rawSummary || (command ? str(args.description) : "");
   const fileDetails = FILE_TOOLS.has(name) && Boolean(rawSummary) && !trace;
-  const summarized = Boolean(running && (rawSummary || str(args.description)));
+  const summarized = Boolean(running && !isAdvisorCall(use) && (rawSummary || str(args.description)));
   const liveTools = turnCapsule.useModule(summarized);
   const liveLabel = summarized ? liveTools?.liveToolLabel(use) ?? t("chat-actionrow.status_running") : undefined;
   const diffs = useMemo(() => (DIFF_TOOLS.has(name) ? editDiffs(use) : null), [name, use]);

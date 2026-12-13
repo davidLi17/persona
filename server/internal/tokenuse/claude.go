@@ -113,6 +113,11 @@ type claudeParser struct {
 }
 
 func (p *claudeParser) Line(line []byte) (Record, bool) {
+	if hasAdvisorReceipt(line) {
+		if r, ok := advisorLine(line); ok {
+			return r, true
+		}
+	}
 	if !bytes.Contains(line, usageMark) || !bytes.Contains(line, assistantMark) {
 		return Record{}, false
 	}

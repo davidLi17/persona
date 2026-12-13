@@ -1012,6 +1012,10 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 				it := mk(i, "user", proto.KindToolResult)
 				it.ToolUseID = b.ToolUseID
 				it.IsError = b.IsError
+				if clean, usage, ok := tokenuse.ReadAdvisorResult(text); ok {
+					text = clean
+					it.Usage = []proto.TokenUsage{usage.Item()}
+				}
 				it.Text = clip(text)
 				it.Outcome = claudeOutcome(text, b.IsError, record, denial)
 				it.Task = meta.agentResult(it.ToolUseID, it.Text, it.IsError, line)

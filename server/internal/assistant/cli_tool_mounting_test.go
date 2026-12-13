@@ -52,7 +52,7 @@ func TestCLIMountingSettingAndFullCatalog(t *testing.T) {
 	if found.IsError || len(found.Content) == 0 || !strings.Contains(found.Content[0].Text, "/s/mac/thread-01?at=message-01") {
 		t.Fatalf("agent_search did not return a message link: %+v", found)
 	}
-	if len(resident) != 11 || len(full) <= 11 {
+	if len(resident) != len(cliResidentTools) || len(full) <= len(resident) {
 		t.Fatalf("MCP=%d CLI=%d", len(resident), len(full))
 	}
 	for _, tool := range resident {

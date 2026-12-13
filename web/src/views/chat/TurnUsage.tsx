@@ -4,7 +4,7 @@
 // elsewhere, opened by keyboard focus. Without a cost, the tokens ("23.4k tokens"), their lines in cindy's tooltip
 // (500 ms into a hover or at keyboard focus, gone when the pointer leaves). A Persona conversation (super rules 0 and 4)
 // says only "≈ $0.12", its card the same as an Agent's, the value marked as estimated at list prices; without a cost it
-// says nothing. On a touch screen it ends the
+// shows counts for multi-model exchanges. On a touch screen it ends the
 // reply's copy + ⋯ row (MessageActions): a tap opens the card or the tooltip, a second tap closes it. Lines and prices:
 // lib/turn-cost.ts.
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
@@ -55,7 +55,7 @@ export function TurnUsage({ usage: key, ms, ttftMs, persona, touch, onOpen }: {
   if (!usage || !ready) return null;
   const cost = turnCost(usage.models, price);
   const priced = cost && cost.total > 0 ? cost : null;
-  if (persona && !priced) return null;
+  if (persona && !priced && usage.models.length < 2) return null;
   const total = usageTotals(usage.models).total;
   if (!priced && total <= 0) return null;
   const label = priced ? t(persona ? "chat-replybar.approx" : "chat-replybar.worth", { cost: formatCost(priced.total) }) : t("chat-replybar.tokens", { tokens: formatTokens(total) });

@@ -269,7 +269,11 @@ export function usageLines(usage: UsageSummary, cost: TurnCost | null, ms?: numb
   }
   if (ms !== undefined && ms > 0) lines.push(t("chat-replybar.time_line", { duration: workDuration(ms) }));
   if (ttftMs !== undefined && Number.isFinite(ttftMs) && ttftMs >= 0) lines.push(t("chat-replybar.ttft_line", { ttft: formatLatencyMs(ttftMs) }));
-  if (!breakdown) {
+  if (!priced && usage.models.length > 1) {
+    for (const row of usage.models) {
+      lines.push(replyModelName(row.model) + " · " + t("chat-replybar.tokens", { tokens: formatTokens(usageTotals([row]).total) }));
+    }
+  } else if (!breakdown) {
     const names = modelNames(usage.models);
     if (names.length) lines.push(t("chat-replybar.model_line", { model: names.length === 1 ? names[0] : t("chat-replybar.models", { count: names.length }) }));
   }

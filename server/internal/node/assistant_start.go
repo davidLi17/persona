@@ -345,14 +345,27 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume, spare bool, options
 	return n.spawnClaudeWith(id, cwd, launcher, resume, spare, spawnRound{}, options...)
 }
 
+const advisorGuidance = "用户要求时立即咨询。重大架构或长期路线选择、方案分歧且证据不足、多轮排查仍找不到根因、判断失误会导致大面积返工，或需要重新定义目标或验收标准时，先咨询顾问。常规事务不咨询。结合证据独立判断并作最终决定。"
+
+// Like the live snapshot, this is part of the new input. Neither the system
+// prompt, the tool definitions nor the cached conversation prefix is rewritten.
+func (n *Node) advisorTurnContext(selection string) string {
+	note := "本轮顾问已关闭，不调用 consult_advisor。"
+	if assistantwire.RoutedAdvisor(selection) {
+		note = "当前顾问是 " + selection + "。用 mcp__persona__consult_advisor 工具咨询，自动附上本对话及工具调用、结果。用 question 补充要判断的问题和早期背景。" + advisorGuidance
+		if runtime.GOOS == "windows" {
+			note += "如工具列表没有此入口，用 PowerShell 运行同一个工具：\n& " + powerShellQuote(n.bin) + " tool consult_advisor '{}'"
+		}
+	}
+	return "<persona-context>\n" + note + "\n</persona-context>"
+}
+
 func (n *Node) claudeAdvisor(launcher, model, advisor string) string {
-	if advisor == "" || n.agentOf(launcher) != "claude" {
+	// Routed advisors are a turn setting. Only native --advisor changes the process key.
+	if advisor == "" || assistantwire.RoutedAdvisor(advisor) || n.agentOf(launcher) != "claude" {
 		return ""
 	}
 	id := n.claudeModelArg(launcher, model)
-	if assistantwire.RoutedAdvisor(advisor) {
-		return advisor
-	}
 	// The native picker sends a tier ("opus") or an empty default even when
 	// its visible label is a concrete model. Resolve the same launcher catalog.
 	if id == "" || isDefaultAlias(id) || isTierAlias(id) {
@@ -420,20 +433,9 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	if guest || round.anchor != "" || (execution.Origin != "" && execution.Origin != "user") {
 		advisor = ""
 	}
-	routedAdvisor := assistantwire.RoutedAdvisor(advisor)
 	if advisor != "" {
-		if routedAdvisor {
-			prompt += "\n当前顾问是 " + advisor + "。请调用 Persona 的 consult_advisor 工具咨询。工具会自动附上本对话最近十轮文字并返回顾问原文，必要时可用 question 补充问题、关键证据和早期背景。"
-			if runtime.GOOS == "windows" {
-				prompt += "需要咨询时，在 Windows 直接用 PowerShell 工具执行以下命令一次（使用完整路径，这是 Persona 顾问工具的命令行入口，无需另外搜索工具）：\n& " + powerShellQuote(n.bin) + " tool consult_advisor '{}'\n"
-			} else {
-				prompt += "直接调用 mcp__persona__consult_advisor。"
-			}
-		} else {
-			args = append(args, "--advisor", advisor)
-			prompt += "\n请使用原生 advisor 工具咨询顾问。"
-		}
-		prompt += "用户要求时立即咨询。重大架构或长期路线选择、方案分歧且证据不足、多轮排查仍找不到根因、判断失误会导致大面积返工，或需要重新定义目标或验收标准时，先咨询顾问。常规事务不咨询。结合证据独立判断并作最终决定。"
+		args = append(args, "--advisor", advisor)
+		prompt += "\n请使用原生 advisor 工具咨询顾问。" + advisorGuidance
 	}
 	if prompt != "" && !guest {
 		args = append(args, "--append-system-prompt", prompt)
@@ -561,7 +563,7 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		procOrigin = n.assistantOrigin(id)
 	}
 	startEnv := []string{"PERSONA_ASSISTANT=1"}
-	if advisor == "" || routedAdvisor {
+	if advisor == "" {
 		// Ignore a machine-wide advisorModel for this process only.
 		startEnv = append(startEnv, "CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1")
 	}

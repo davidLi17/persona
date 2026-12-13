@@ -71,7 +71,7 @@ export function ClaudeAdvisor({ assistant, machine, model, label }: { assistant:
 
   const style = "h-7 shrink-0 rounded-full px-2 text-[12px] font-medium hover:bg-hover disabled:opacity-50";
   return <>
-    {active && <button type="button" className={style + " text-accent"} disabled={saving || !ask} onClick={() => ask?.(routed ? "Persona 的 consult_advisor（按系统提示使用完整路径命令或直接调用）" : "advisor")}>问问顾问</button>}
+    {active && <button type="button" className={style + " text-accent"} disabled={saving || !ask} onClick={() => ask?.(routed ? "Persona 的 consult_advisor" : "advisor")}>问问顾问</button>}
     <button type="button" className={style + " text-ink-2"} aria-label="顾问模型" aria-haspopup="menu" aria-expanded={!!menu.anchor} disabled={saving} onClick={menu.open}>
       顾问<span className="@[560px]:inline-block hidden max-w-44 truncate align-middle"> · {active ? advisorName(selected) : "关"}</span> ﹀
     </button>

@@ -1079,7 +1079,8 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		return "", err
 	}
 	execution.AdvisorModel = ""
-	if agent == "claude" && guest == nil && (origin == "" || origin == "user") && !public && !requested.Strict {
+	advisorChat := agent == "claude" && guest == nil && (origin == "" || origin == "user") && !public && !requested.Strict
+	if advisorChat {
 		execution.AdvisorModel = n.claudeAdvisor(launcher, execution.Model, requested.AdvisorModel)
 	}
 	if agent == traexAgent {
@@ -1645,6 +1646,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	content := []map[string]any{}
 	if live != "" {
 		content = append(content, map[string]any{"type": "text", "text": live})
+	}
+	if advisorChat && hasInput && execution.AdvisorModel == "" {
+		content = append(content, map[string]any{"type": "text", "text": n.advisorTurnContext(requested.AdvisorModel)})
 	}
 	if len(selected) > 0 {
 		skills := make([]prompts.AssistantSelectedSkill, len(selected))

@@ -22,14 +22,16 @@ const KINDS = [
 ] as const;
 
 /** Each model's share of the cost, a bar each, when there were several. */
-function ModelShares({ cost }: { cost: TurnCost }) {
+function ModelShares({ cost, usage }: { cost: TurnCost; usage: UsageSummary }) {
   return (
     <ul data-usage-models className="flex flex-col gap-1.5">
       {cost.models.map((m) => (
         <li key={m.model} className="flex flex-col gap-1">
           <span className="flex items-baseline justify-between gap-2">
             <span className="min-w-0 truncate text-ink-2">{replyModelName(m.model)}</span>
-            <span className="shrink-0 text-ink tabular-nums">{formatCost(m.cost)}</span>
+            <span className="shrink-0 text-ink tabular-nums">
+              {t("chat-replybar.tokens", { tokens: formatTokens(usageTotals(usage.models.filter((row) => row.model === m.model)).total) })} · {formatCost(m.cost)}
+            </span>
           </span>
           <span aria-hidden className="h-1 overflow-hidden rounded-full bg-hover">
             <span className="block h-full rounded-full bg-accent" style={{ width: `${Math.max(2, (m.cost / cost.total) * 100)}%` }} />
@@ -55,7 +57,7 @@ export function TurnUsageDetails({ usage, cost, ms, ttftMs, estimate }: { usage:
         </p>
       </div>
 
-      {shares.length > 0 && <ModelShares cost={cost} />}
+      {shares.length > 0 && <ModelShares cost={cost} usage={usage} />}
 
       {s.total > 0 && <div data-usage-tokens className="flex flex-col gap-2 border-t border-line pt-3">
         <div className="flex items-center justify-between gap-2">
