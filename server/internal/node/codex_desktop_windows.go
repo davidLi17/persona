@@ -21,17 +21,19 @@ import (
 // codexDesktopPipe is the App's bus. A variable for tests: none of them may reach the user's App.
 var codexDesktopPipe = `\\.\pipe\codex-ipc`
 
-// codexDesktopAvailable: the App runs in this session (its pipe is there) and keeps its sidebar in home (its
+// codexDesktopBusAvailable: the App runs in this session (its pipe is there) and keeps its sidebar in home (its
 // .codex-global-state.sqlite or .codex-global-state.json). The pipe is one per session whatever the home, so the
 // state file is what ties it to one.
-func codexDesktopAvailable(home string) bool {
+func codexDesktopBusAvailable(home string) bool {
 	if home == "" || !codexPipeUp(codexDesktopPipe) {
 		return false
 	}
 	return codexGlobalStateExists(home)
 }
 
-func codexDesktopBusAvailable(home string) bool { return codexDesktopAvailable(home) }
+func codexDesktopAvailable(home string) bool {
+	return codexDesktopBusAvailable(home) || codexDesktopQueueCLI(home) != ""
+}
 
 // codexPipeUp says whether the named pipe exists, from the pipe namespace's listing: opening it (os.Stat does, through
 // CreateFile) would take one of the App's free instances for a moment, or connect to it. Kept a few seconds, as the

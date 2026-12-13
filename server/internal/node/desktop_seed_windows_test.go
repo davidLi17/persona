@@ -94,6 +94,21 @@ func init() {
 			default:
 				os.Exit(7)
 			}
+		case "thread/queue/list":
+			if !strings.HasPrefix(mode, "queue-") {
+				os.Exit(5)
+			}
+			var pending []any
+			if mode == "queue-pending" {
+				pending = append(pending, map[string]any{"clientUserMessageId": "mobile-send"})
+			}
+			result = map[string]any{"data": pending}
+		case "thread/queue/add":
+			client := "mobile-send"
+			if mode == "queue-mismatch" {
+				client = "different"
+			}
+			result = map[string]any{"queuedSubmission": map[string]any{"id": "receipt", "clientUserMessageId": client}}
 		case "thread/start":
 			if mode == "codex-lost" {
 				os.Exit(0)

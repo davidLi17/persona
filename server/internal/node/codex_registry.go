@@ -746,15 +746,15 @@ func (n *Node) codexSharedReadOnlyReason(home, endpoint string) string {
 // row's decoration (ultracodeRow) also resolved the data directory and rebuilt that name. It lives for one pass of one
 // caller, so nothing in it is shared or needs invalidating. A nil pass looks everything up each time.
 type codexListPass struct {
-	unavailable      map[string]bool          // previously observed rows whose filesystem is unavailable on this pass
-	unavailableHomes map[string]bool          // Codex homes whose index or rollout cache mutex was unavailable on this pass
-	liveRows         map[string]proto.Session // healthy live Codex pane rows observed on this pass, for stall fallback
-	real             map[string]string        // directory → realPath
-	stats            map[string]codexStat     // rollout path → os.Stat
-	desktop          map[string]bool          // Codex home → codexDesktopBusAvailable
-	desktopQueue     map[string]string        // Codex home → queue CLI, including a missing route
-	desktopRun       map[string]bool          // Codex home → desktop App process or bus running
-	persona          *ownPersona              // ownPersonaOf, once asked (#22961)
+	unavailable      map[string]bool            // previously observed rows whose filesystem is unavailable on this pass
+	unavailableHomes map[string]bool            // Codex homes whose index or rollout cache mutex was unavailable on this pass
+	liveRows         map[string]proto.Session   // healthy live Codex pane rows observed on this pass, for stall fallback
+	real             map[string]string          // directory → realPath
+	stats            map[string]codexStat       // rollout path → os.Stat
+	desktop          map[string]bool            // Codex home → codexDesktopBusAvailable
+	desktopQueue     map[string]codexQueueRoute // CLI and protocol lookup once per home
+	desktopRun       map[string]bool            // Codex home → desktop App process or bus running
+	persona          *ownPersona                // ownPersonaOf, once asked (#22961)
 	// runtimes is the runtime session each Codex thread is listed as (thread → session, runtimecodex.go): the list
 	// has that session's row, so the thread's own is left out and its subagents hang off the session.
 	runtimes map[string]codexClaim
@@ -808,7 +808,7 @@ type codexStat struct {
 func newCodexListPass() *codexListPass {
 	return &codexListPass{real: map[string]string{}, stats: map[string]codexStat{}, desktop: map[string]bool{},
 		desktopRun: map[string]bool{}, paginated: map[string]map[string]codexAppThread{}, apps: map[string]*codexAppState{},
-		looks: map[string]*missLook{}, desktopQueue: map[string]string{}}
+		looks: map[string]*missLook{}, desktopQueue: map[string]codexQueueRoute{}}
 }
 
 func (p *codexListPass) realPath(dir string) string {
@@ -847,16 +847,27 @@ func (p *codexListPass) desktopBusAvailable(home string) bool {
 	return up
 }
 
-func (p *codexListPass) desktopQueueCLI(home string) string {
-	if p == nil {
-		return codexDesktopQueueCLI(home)
-	}
-	if cli, ok := p.desktopQueue[home]; ok {
-		return cli
+type codexQueueRoute struct {
+	cli     string
+	canOpen bool
+}
+
+func (p *codexListPass) desktopQueueRoute(home string) codexQueueRoute {
+	if p != nil {
+		if route, ok := p.desktopQueue[home]; ok {
+			return route
+		}
 	}
 	cli := codexDesktopQueueCLI(home)
-	p.desktopQueue[home] = cli
-	return cli
+	route := codexQueueRoute{cli: cli, canOpen: cli != "" && codexQueueCanOpen(cli, home)}
+	if p != nil {
+		p.desktopQueue[home] = route
+	}
+	return route
+}
+
+func (p *codexListPass) desktopQueueCLI(home string) string {
+	return p.desktopQueueRoute(home).cli
 }
 
 func (p *codexListPass) desktopAvailable(home string) bool {
