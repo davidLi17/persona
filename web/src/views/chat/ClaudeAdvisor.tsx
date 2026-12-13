@@ -11,13 +11,15 @@ export function advisorName(model: string) {
     family[0].toUpperCase() + family.slice(1) + " " + major + (minor ? "." + minor : ""));
 }
 
-export function ClaudeAdvisor({ assistant, model }: { assistant: AssistantInfo; model: string }) {
+export function ClaudeAdvisor({ assistant, model, label }: { assistant: AssistantInfo; model: string; label?: string }) {
   const menu = useMenu();
   const ask = useContext(AskAdvisor);
   const [saving, setSaving] = useState(false);
   const ranks = assistant.claude_advisor_ranks;
-  const rank = ranks?.[model.toLowerCase().replace(/\[1m\]$/, "")];
-  if (!ranks || !rank) return null;
+  if (!ranks) return null;
+  const id = model.toLowerCase().replace(/\[1m\]$/, "");
+  const rank = ranks[id] ?? ranks[Object.keys(ranks).find((key) => advisorName(key) === label) ?? ""];
+  if (!rank) return null;
   const choices = Object.keys(ranks).filter((id) => ranks[id] >= Math.max(2, rank)).sort((a, b) => ranks[b] - ranks[a]);
   const saved = assistant.claude_advisor_model ?? "";
   const active = assistant.claude_advisor_enabled && choices.includes(saved);

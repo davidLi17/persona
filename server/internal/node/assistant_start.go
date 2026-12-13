@@ -350,10 +350,18 @@ func (n *Node) claudeAdvisor(launcher, model, advisor string) string {
 		return ""
 	}
 	id := n.claudeModelArg(launcher, model)
-	if id == "" || isDefaultAlias(id) {
-		if l, ok := n.managedLauncher(launcher); ok {
-			id = l.Model
+	// The native picker sends a tier ("opus") or an empty default even when
+	// its visible label is a concrete model. Resolve the same launcher catalog.
+	if id == "" || isDefaultAlias(id) || isTierAlias(id) {
+		id = n.resolvedLauncherModel(context.Background(), launcher, proto.TrimModelWindow(id))
+	}
+	if launcher == "claude" && (id == "" || isDefaultAlias(id) || isTierAlias(id)) {
+		settings, _ := n.readClaudeSettings()
+		if id == "" || isDefaultAlias(id) {
+			id = claudeSettingsModel(settings)
 		}
+		env := settingsEnv(settings)
+		id = resolveTier(id, func(k string) string { return env[k] })
 	}
 	return assistantwire.ClaudeAdvisorFor(id, advisor)
 }

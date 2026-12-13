@@ -416,12 +416,15 @@ export const AssistantModelPill = memo(function AssistantModelPill({ session, ma
     }
   }, [mid]);
   if (!mid) return null;
-  const view = assistantPillView(chat, setup, info, realCatalogLauncher ? modelList(mid, catalogLauncher, "assistant", modelHost) : {});
+  const catalog = realCatalogLauncher ? modelList(mid, catalogLauncher, "assistant", modelHost) : {};
+  const view = assistantPillView(chat, setup, info, catalog);
+  const model = setup.model || session?.model || findAssistantLauncher(info, setup.provider)?.model;
+  const row = currentModelRow(catalog.list?.models ?? [], model);
   const workflow = view.engine === "codex" && view.effort === CODEX_ULTRA ? { label: t("ultracode.codex_ultra_title"), title: t("ultracode.codex_ultra_title") } : undefined;
   return (
     <>
       {view.engine === "claude" && assistant && !supervisor && (!session?.origin || session.origin === "user") &&
-        <ClaudeAdvisor assistant={assistant} model={setup.model || session?.model || findAssistantLauncher(info, setup.provider)?.model || ""} />}
+        <ClaudeAdvisor assistant={assistant} model={row?.resolved || model || ""} label={view.model} />}
       <ModelPill current={view} loading={view.loading} failed={view.failed} open={Boolean(anchor)} onOpen={(el) => setAnchor((a) => (a ? null : el))} onPreload={preloadPanel} workflow={workflow} buttonRef={button} />
       {shown && anchor && <AssistantModelPanel chat={chat} mid={mid} defaultMachineId={assistant?.machine_id} anchor={anchor} onClose={close} />}
     </>
