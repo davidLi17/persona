@@ -733,7 +733,9 @@ private fun WorkStep(step: WorkItem, session: SessionKey, loader: ImageLoader, o
                 PlanStep(plan, running)
                 return
             }
-            val presentation = toolPresentation(LocalResources.current, call.use.item, LocalToolNames.current)
+            val presentation = toolPresentation(LocalResources.current, call.use.item, LocalToolNames.current).let {
+                if (call.name == "advisor") it.copy(detail = call.result?.text?.lineSequence()?.firstOrNull()) else it
+            }
             val taskBadge = if (call.results.any { it.task?.kind == "agent" })
                 LocalChatTaskIndex.current.badge(call.use.item.toolUseId, concise = true)?.text?.text() else null
             Column(Modifier.fillMaxWidth()) {

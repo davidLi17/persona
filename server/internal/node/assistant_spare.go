@@ -79,6 +79,7 @@ func (n *Node) assistantWarm(cwd, launcher string, options ...modelExecution) er
 	}
 	// The main chat's spare starts with its window as the main conversation's start carries it (assistantSend, #7314).
 	execution.MainCompactWindow = n.mainWindowOn(launcher, execution.MainCompactWindow)
+	execution.AdvisorModel = n.claudeAdvisor(launcher, execution.Model, execution.AdvisorModel)
 	if agent, err := n.assistantAgent(context.Background(), launcher); err != nil {
 		return err
 	} else if agent == traexAgent || (agent == "claude" && execution.Interactive) {

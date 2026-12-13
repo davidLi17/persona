@@ -99,7 +99,8 @@ type modelExecution struct {
 	// Interactive: run a Claude conversation as interactive Claude Code instead of claude -p (assistant_tui.go), the
 	// assistant's claude_interactive setting. Part of the fingerprint, so a change resumes an idle conversation in a
 	// new process; omitted when off, so fingerprints from before it stay the same.
-	Interactive bool `json:",omitempty"`
+	Interactive  bool   `json:",omitempty"`
+	AdvisorModel string `json:",omitempty"`
 	// NewModelChoice classifies this request against the previous recovery chain. It is per-turn provenance, never
 	// persisted or included in the execution fingerprint, and is committed only when the input is delivered.
 	NewModelChoice bool `json:"-"`
@@ -422,12 +423,13 @@ func (n *Node) assistantModelDecision(ctx context.Context, id string) (string, m
 		DefaultPermissionMode   string                        `json:"default_permission_mode"`
 		PermissionModeExplicit  bool                          `json:"permission_mode_explicit"`
 		SupervisionInstructions *string                       `json:"supervision_instructions"`
+		AdvisorModel            string                        `json:"claude_advisor_model"`
 		ClaudeInteractive       bool                          `json:"claude_interactive"` // #10058: a send's own flag, here for starts no send makes
 	}
 	if n.peer == nil || n.peer.Call(ctx, "assistant.model", map[string]any{"session_id": id}, &res) != nil {
 		return "", modelExecution{}, false
 	}
-	return res.Launcher, (modelExecution{Source: res.Source, Model: res.Model, Effort: res.Effort, UseEffort: res.ModelFingerprint != "", Fingerprint: res.ModelFingerprint, ProcFingerprint: res.ProcFingerprint, Runtime: n.externalRuntime(id, res.Launcher, res.Runtime), IsMain: res.IsMain, CacheKeepalive: res.CacheKeepalive, MainCompactWindow: res.MainCompact, External: res.External, Origin: res.Origin, OriginKnown: res.OriginKnown, InboxPermissionMode: res.InboxPermissionMode, DefaultPermissionMode: res.DefaultPermissionMode, PermissionModeExplicit: res.PermissionModeExplicit, Interactive: res.ClaudeInteractive}).withSupervision(res.SupervisionInstructions), true
+	return res.Launcher, (modelExecution{Source: res.Source, Model: res.Model, Effort: res.Effort, UseEffort: res.ModelFingerprint != "", Fingerprint: res.ModelFingerprint, ProcFingerprint: res.ProcFingerprint, Runtime: n.externalRuntime(id, res.Launcher, res.Runtime), IsMain: res.IsMain, CacheKeepalive: res.CacheKeepalive, MainCompactWindow: res.MainCompact, External: res.External, Origin: res.Origin, OriginKnown: res.OriginKnown, InboxPermissionMode: res.InboxPermissionMode, DefaultPermissionMode: res.DefaultPermissionMode, PermissionModeExplicit: res.PermissionModeExplicit, AdvisorModel: n.claudeAdvisor(res.Launcher, res.Model, res.AdvisorModel), Interactive: res.ClaudeInteractive}).withSupervision(res.SupervisionInstructions), true
 }
 
 // strictProtectedExecution identifies owner-facing conversations without changing worker/task retry policy.

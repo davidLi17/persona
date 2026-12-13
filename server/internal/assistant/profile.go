@@ -348,7 +348,9 @@ type Settings struct {
 	// (#10058, node/assistant_tui.go). nil is off (the default). Observed, not documented by Anthropic: a Claude
 	// subscription's 5-hour window lasts longer in interactive use; driving the interactive program from Persona may also
 	// be read as a different kind of use than it is, so it is the owner's opt-in.
-	ClaudeInteractive *bool `json:"claude_interactive,omitempty"`
+	ClaudeAdvisorEnabled *bool  `json:"claude_advisor_enabled,omitempty"`
+	ClaudeAdvisorModel   string `json:"claude_advisor_model,omitempty"`
+	ClaudeInteractive    *bool  `json:"claude_interactive,omitempty"`
 	// OwnerReplyApproval enables exact, one-shot approval of server-prepared connector batches. It never creates an
 	// Always rule. PersistentOwnerActionCards independently keeps only reconstructable proposals pending indefinitely.
 	OwnerReplyApproval         *bool `json:"owner_reply_approval,omitempty"`
@@ -1250,7 +1252,10 @@ type assistantView struct {
 	// InterjectBackground is in effect, like DoneNeedsDelivery.
 	InterjectBackground bool `json:"interject_background"`
 	// ClaudeInteractive is in effect, like DoneNeedsDelivery.
-	ClaudeInteractive bool `json:"claude_interactive"`
+	ClaudeAdvisorEnabled bool           `json:"claude_advisor_enabled"`
+	ClaudeAdvisorModel   string         `json:"claude_advisor_model"`
+	ClaudeAdvisorRanks   map[string]int `json:"claude_advisor_ranks"`
+	ClaudeInteractive    bool           `json:"claude_interactive"`
 	// Exact owner-action controls are always visible with their effective values on a hub that supports them.
 	OwnerReplyApproval         bool     `json:"owner_reply_approval"`
 	PersistentOwnerActionCards bool     `json:"persistent_owner_action_cards"`
@@ -1375,6 +1380,9 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ArchiveClosedDays:            int(s.archiveClosedAfter(ctx) / (24 * time.Hour)),
 		ReviewSamplePercent:          s.reviewSamplePercent(ctx),
 		InterjectBackground:          v.InterjectBackground != nil && *v.InterjectBackground,
+		ClaudeAdvisorEnabled:         v.advisorEnabled(),
+		ClaudeAdvisorModel:           v.advisorModel(),
+		ClaudeAdvisorRanks:           assistantwire.ClaudeAdvisorRanks,
 		ClaudeInteractive:            v.ClaudeInteractive != nil && *v.ClaudeInteractive,
 		OwnerReplyApproval:           ownerReplyApprovalOn(v),
 		PersistentOwnerActionCards:   persistentOwnerActionCardsOn(v),

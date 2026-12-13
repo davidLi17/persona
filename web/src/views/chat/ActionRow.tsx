@@ -1,3 +1,4 @@
+import { advisorName } from "./ClaudeAdvisor";
 // One tool call in a work group (cindy's AgentActionRow): [status][verb][what it worked on][+N -N][›]. A command and
 // the like open in place (what went in, what came out, in full); an edit opens the changes side panel; a read opens
 // the file in the side panel.
@@ -117,7 +118,12 @@ export interface ActionPresentation {
 }
 
 /** How a call reads in its row (cindy's describeToolUse + extractDisplayParam). */
-export function presentAction(use: Item): ActionPresentation {
+export function presentAction(use: Item, result?: Item): ActionPresentation {
+  if (use.tool_name === "advisor") {
+    const model = str(use.tool_input?.model);
+    const status = result?.text?.split("\n", 1)[0];
+    return { verb: (result ? "已咨询顾问" : "正在咨询顾问") + (model ? "（" + advisorName(model) + "）" : ""), param: status ? { text: status } : undefined };
+  }
   const name = use.tool_name ?? "";
   const inp = (use.tool_input ?? {}) as Record<string, unknown>;
   if (COMMAND_TOOLS.has(name)) {
@@ -456,7 +462,7 @@ function ActionRowView({
   const readOnly = useReadOnlyFile();
   const name = use.tool_name ?? "";
   const narrow = useMedia(NARROW);
-  const p = useMemo(() => presentAction(use), [use]);
+  const p = useMemo(() => presentAction(use, result), [use, result]);
   const args = (use.tool_input ?? {}) as Record<string, unknown>;
   const command = COMMAND_TOOLS.has(name);
   const rawSummary = str(args.toolSummary);
@@ -505,7 +511,7 @@ function ActionRowView({
   // A supervision trace is historical: show the original parameters/result, never today's file in the side panel.
   const structured = !trace && hasStepDetail(use);
   const detail = open && structured;
-  const input = open && (!detail || rawSummary)
+  const input = open && name !== "advisor" && (!detail || rawSummary)
     ? trace || (rawSummary && !command) ? JSON.stringify(use.tool_input ?? {}, null, 2) : inlineInput(use)
     : "";
   const output = result && (trace || showsResult(name, result)) ? fullText : "";

@@ -1041,7 +1041,9 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		// window (and never adopts the spare). Put on every send, a value a caller set included: the node applies the
 		// window that comes with any conversation, so only this manager says which ones are held to it.
 		id, _ := p["session_id"].(string)
-		putMainCompactWindow(s.settings(ctx), p, s.isLeader(ctx, id))
+		cfg := s.settings(ctx)
+		putClaudeAdvisor(cfg, p)
+		putMainCompactWindow(cfg, p, s.isLeader(ctx, id))
 		// Interactive Claude Code (#10058) is part of what a process runs: every send and warm carries it, or the node
 		// restarts a conversation between the two kinds as messages without it come.
 		if _, set := p["claude_interactive"]; !set && s.claudeInteractive(ctx) {

@@ -61,6 +61,7 @@ type entry struct {
 	Version        string `json:"version"`
 	Entrypoint     string `json:"entrypoint"` // the client Claude Code runs in: "cli", "claude-desktop", "sdk-cli"…
 	PermissionMode string `json:"permissionMode"`
+	AdvisorModel   string `json:"advisorModel"`
 	Effort         string `json:"effort"` // assistant lines: the effort level the reply was generated with
 	Operation      string `json:"operation"`
 	Attachment     *struct {
@@ -1075,6 +1076,11 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 					it.Kind, it.Narration = proto.KindText, true
 				}
 				out = append(out, it)
+			case "advisor_tool_result":
+				it := mk(i, "user", proto.KindToolResult)
+				it.ToolUseID = b.ToolUseID
+				it.Text, it.IsError = advisorResult(b.Content)
+				out = append(out, it)
 			case "tool_use", "server_tool_use":
 				meta.ContextStats.ToolOutputBytes += int64(len(b.Name)) + estimateWeightedBytes(string(b.Input))
 				if b.Name == handbackTool {
@@ -1092,6 +1098,9 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 				it.ToolUseID = b.ID
 				it.ToolName = b.Name
 				it.ToolInput = clipJSON(b.Input)
+				if b.Type == "server_tool_use" && b.Name == "advisor" && e.AdvisorModel != "" {
+					it.ToolInput, _ = json.Marshal(map[string]string{"model": e.AdvisorModel})
+				}
 				out = append(out, it)
 				meta.trackBackground(b.ID, b.Name, b.Input, e.Timestamp)
 			}
@@ -1106,6 +1115,33 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		return out
 	}
 	return nil
+}
+
+// Keep only the readable fields. Encrypted advice stays in Claude Code's own transcript.
+func advisorResult(raw json.RawMessage) (string, bool) {
+	var r struct {
+		Type       string `json:"type"`
+		Text       string `json:"text"`
+		StopReason string `json:"stop_reason"`
+		ErrorCode  string `json:"error_code"`
+	}
+	_ = json.Unmarshal(raw, &r)
+	status := "给了建议"
+	switch {
+	case r.StopReason == "refusal":
+		status = "拒绝提供建议"
+	case r.Type == "advisor_redacted_result":
+		return "给了建议（原文加密）", false
+	case r.Type != "advisor_result":
+		if r.ErrorCode != "" {
+			return "不可用（" + r.ErrorCode + "）", true
+		}
+		return "不可用", true
+	}
+	if r.Text != "" {
+		return status + "\n" + r.Text, false
+	}
+	return status, false
 }
 
 // said notes the agent writing at ts: LastText (when t has words) and what its branch said.

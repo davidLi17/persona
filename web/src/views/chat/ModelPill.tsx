@@ -37,6 +37,7 @@ import { Icon } from "../../ui/icons";
 import { ProviderMark } from "../../ui/model-panel/ProviderMark";
 import { SpeedMark } from "../../ui/model-panel/SpeedMark";
 import { lazyOverlay } from "../LazyOverlay";
+import { ClaudeAdvisor } from "./ClaudeAdvisor";
 import { UltraMark } from "./Ultracode";
 
 // the panel (and what it is built from) loads on the pill's first tap, not with every chat's composer
@@ -419,6 +420,8 @@ export const AssistantModelPill = memo(function AssistantModelPill({ session, ma
   const workflow = view.engine === "codex" && view.effort === CODEX_ULTRA ? { label: t("ultracode.codex_ultra_title"), title: t("ultracode.codex_ultra_title") } : undefined;
   return (
     <>
+      {view.engine === "claude" && assistant && !supervisor && (!session?.origin || session.origin === "user") &&
+        <ClaudeAdvisor assistant={assistant} model={setup.model || session?.model || findAssistantLauncher(info, setup.provider)?.model || ""} />}
       <ModelPill current={view} loading={view.loading} failed={view.failed} open={Boolean(anchor)} onOpen={(el) => setAnchor((a) => (a ? null : el))} onPreload={preloadPanel} workflow={workflow} buttonRef={button} />
       {shown && anchor && <AssistantModelPanel chat={chat} mid={mid} defaultMachineId={assistant?.machine_id} anchor={anchor} onClose={close} />}
     </>

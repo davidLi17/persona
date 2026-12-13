@@ -62,6 +62,10 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
+	if in.ClaudeAdvisorModel != "" && assistantwire.ClaudeAdvisorRanks[in.ClaudeAdvisorModel] < 2 {
+		apierr.Write(w, http.StatusBadRequest, errors.New("不支持这个 Claude 顾问模型"))
+		return
+	}
 	labsSeen, err := normalizeLabsSeen(in.LabsSeen)
 	if err != nil {
 		apierr.Write(w, http.StatusBadRequest, err)
@@ -684,6 +688,12 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.InterjectBackground != nil {
 			v.InterjectBackground = in.InterjectBackground
+		}
+		if in.ClaudeAdvisorEnabled != nil {
+			v.ClaudeAdvisorEnabled = in.ClaudeAdvisorEnabled
+		}
+		if in.ClaudeAdvisorModel != "" {
+			v.ClaudeAdvisorModel = in.ClaudeAdvisorModel
 		}
 		if in.ClaudeInteractive != nil {
 			v.ClaudeInteractive = in.ClaudeInteractive

@@ -13,6 +13,7 @@ import { promptCommands, type ComposerCommand as Command } from "../../lib/exten
 import { useSavedPromptRows } from "../../lib/saved-prompt-rows";
 import { LOOP_TEXT, loopHint } from "../../lib/loop-command";
 import { WORKFLOWS_COMMAND } from "../../lib/background-panel";
+import { AskAdvisor } from "./ClaudeAdvisor";
 import { credentialOwner } from "../../lib/api";
 import { baseName } from "../../lib/format";
 import { lazyPage } from "../../lib/lazy-page";
@@ -873,7 +874,7 @@ export const Composer = memo(function Composer({
     return opened;
   };
 
-  const submit = async (value = doc, now = false) => {
+  const submit = async (value = doc, now = false, askAdvisor = false) => {
     if (dictating) return;
     if (!canWriteDraft() || ime.tracker.current.active) return;
     const text = editorText(value);
@@ -905,7 +906,10 @@ export const Composer = memo(function Composer({
     const sent = getComposerImages(draftKey);
     const sentPasted = getComposerPasted(draftKey);
     const fullDoc = sentPasted.length ? joinInline([sentPasted.map((b) => b.text).join("\n\n")], text.trim() ? ["\n\n"] : [], text.trim() ? value : []) : value;
-    const fullText = codec?.inlineBody(fullDoc) ?? editorText(fullDoc);
+    const typed = codec?.inlineBody(fullDoc) ?? editorText(fullDoc);
+    const fullText = askAdvisor
+      ? [typed, "请立即调用 advisor 工具咨询一次顾问，针对当前问题转述顾问的建议，再说说你的判断。如果没有收到建议，请直接说明。"].filter(Boolean).join("\n\n")
+      : typed;
     const selected = codec?.inlineReferences(value) ?? [];
     if (editor || disabled || blocked || loadingDraft || (!fullText.trim() && !sent.length && !hasFiles && !refs.length && !q.length)) return;
     const commentImages = q.flatMap((quote) => quote.images ?? []);
@@ -1398,7 +1402,9 @@ export const Composer = memo(function Composer({
           {leading}
           {/* not overflow-hidden: the chips' tap areas reach past this row (touch-hit); the footer truncates its own text */}
           <div className="min-w-0 flex-1 px-1 text-[11.5px] whitespace-nowrap text-ink-3">{footer}</div>
-          {trailing}
+          <AskAdvisor.Provider value={disabled || blocked || loadingDraft || working || uploading ? undefined : () => void submit(doc, false, true)}>
+            {trailing}
+          </AskAdvisor.Provider>
           {/* while the agent works and something is typed, Stop stays left of the action and Send queues (cindy's second slot) */}
           {secondStop && <StopButton stopping={stopping} onStop={onStop!} />}
           {action && !roundAction && (

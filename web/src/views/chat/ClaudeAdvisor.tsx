@@ -1,0 +1,48 @@
+import { createContext, useContext, useState } from "react";
+import { api, errorText } from "../../lib/api";
+import { refreshAssistant } from "../../lib/store";
+import type { AssistantInfo } from "../../lib/types";
+import { Menu, toast, useMenu } from "../../ui/atoms";
+
+export const AskAdvisor = createContext<(() => void) | undefined>(undefined);
+
+export function advisorName(model: string) {
+  return model.replace(/^claude-([a-z]+)-(\d+)(?:-(\d+))?$/, (_, family: string, major: string, minor?: string) =>
+    family[0].toUpperCase() + family.slice(1) + " " + major + (minor ? "." + minor : ""));
+}
+
+export function ClaudeAdvisor({ assistant, model }: { assistant: AssistantInfo; model: string }) {
+  const menu = useMenu();
+  const ask = useContext(AskAdvisor);
+  const [saving, setSaving] = useState(false);
+  const ranks = assistant.claude_advisor_ranks;
+  const rank = ranks?.[model.toLowerCase().replace(/\[1m\]$/, "")];
+  if (!ranks || !rank) return null;
+  const choices = Object.keys(ranks).filter((id) => ranks[id] >= Math.max(2, rank)).sort((a, b) => ranks[b] - ranks[a]);
+  const saved = assistant.claude_advisor_model ?? "";
+  const active = assistant.claude_advisor_enabled && choices.includes(saved);
+
+  async function save(id: string) {
+    setSaving(true);
+    try {
+      await api("/assistant", { method: "PUT", json: { claude_advisor_enabled: Boolean(id), ...(id && { claude_advisor_model: id }) } });
+      await refreshAssistant();
+    } catch (error) {
+      toast(errorText(error), "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const style = "h-7 shrink-0 rounded-full px-2 text-[12px] font-medium hover:bg-hover disabled:opacity-50";
+  return <>
+    {active && <button type="button" className={style + " text-accent"} disabled={saving || !ask} onClick={ask}>问问顾问</button>}
+    <button type="button" className={style + " text-ink-2"} aria-label="顾问模型" aria-haspopup="menu" aria-expanded={!!menu.anchor} disabled={saving} onClick={menu.open}>
+      顾问<span className="@[560px]:inline hidden"> · {active ? advisorName(saved) : "关"}</span> ﹀
+    </button>
+    {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} align="right" side="top" items={[
+      { key: "off", label: "关闭顾问", checked: !assistant.claude_advisor_enabled, onSelect: () => save("") },
+      ...choices.map((id) => ({ key: id, label: advisorName(id), checked: active && saved === id, onSelect: () => save(id) })),
+    ]} />}
+  </>;
+}

@@ -1078,6 +1078,10 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if err != nil {
 		return "", err
 	}
+	execution.AdvisorModel = ""
+	if agent == "claude" && guest == nil && (origin == "" || origin == "user") && !public && !requested.Strict {
+		execution.AdvisorModel = n.claudeAdvisor(launcher, execution.Model, requested.AdvisorModel)
+	}
 	if agent == traexAgent {
 		if !traexAssistantOrigin(origin, originKnown) || (!resume && origin != originInbox && !requested.OriginKnown) {
 			return "", errTraexAssistantOrigin

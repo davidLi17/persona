@@ -638,6 +638,12 @@ func (s *Service) allOwnSettings() []ownSetting {
 			Value: "true or false"},
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.interjectBackground(ctx)), nil },
 			set: s.setInterjectBackground},
+		{Setting: Setting{Key: "assistant.claude_advisor_enabled", Title: "Claude 顾问", Actions: getSet,
+			About: "开关 Claude Code 助手对话的顾问，默认关闭，下次发送生效。仅支持兼容主模型。每次咨询会按顾问价格重新读取完整对话，Claude Code 内部子 Agent 继承。选型号用 assistant.claude_advisor_model。", Value: "true or false"},
+			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.advisorEnabled(ctx)), nil }, set: s.setClaudeAdvisorEnabled},
+		{Setting: Setting{Key: "assistant.claude_advisor_model", Title: "Claude 顾问模型", Actions: getSet,
+			About: "选择顾问型号，默认 claude-fable-5-2。另用 assistant.claude_advisor_enabled 开启。Opus 5.5 主模型可配 Fable 或 Opus 5 及以上，原文加密，由主模型转述。兼容的较早主模型可配 Opus 4.8 查看明文。", Value: "claude-fable-5-2, claude-fable-5-1, claude-fable-5, claude-opus-5-5, claude-opus-5, claude-sonnet-5-5, claude-opus-4-8, claude-opus-4-7, claude-sonnet-5, claude-haiku-5-5, claude-opus-4-6 or claude-sonnet-4-6"},
+			get: func(ctx context.Context) (string, error) { v := s.settings(ctx); return v.advisorModel(), nil }, set: s.setClaudeAdvisorModel},
 		{Setting: Setting{Key: "assistant.claude_interactive", Title: "Run Claude chats in interactive Claude Code", Actions: getSet,
 			About: "off (the default): Claude assistant conversations run Claude Code in print mode (claude -p), as always. on: they run " +
 				"the real interactive Claude Code in a private terminal on their computer instead, with the same instructions, tools, " +

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -344,6 +345,19 @@ func (n *Node) spawnClaude(id, cwd, launcher string, resume, spare bool, options
 	return n.spawnClaudeWith(id, cwd, launcher, resume, spare, spawnRound{}, options...)
 }
 
+func (n *Node) claudeAdvisor(launcher, model, advisor string) string {
+	if advisor == "" || n.agentOf(launcher) != "claude" {
+		return ""
+	}
+	id := n.claudeModelArg(launcher, model)
+	if id == "" || isDefaultAlias(id) {
+		if l, ok := n.managedLauncher(launcher); ok {
+			id = l.Model
+		}
+	}
+	return assistantwire.ClaudeAdvisorFor(id, advisor)
+}
+
 func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, round spawnRound, options ...modelExecution) (*assistantProc, error) {
 	if runtime.GOOS == "windows" {
 		home, _ := os.UserHomeDir()
@@ -390,8 +404,17 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	}
 	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--include-partial-messages"}
-	if execution.SupervisionInstructions != "" && !guest {
-		args = append(args, "--append-system-prompt", execution.SupervisionInstructions)
+	prompt := execution.SupervisionInstructions
+	advisor := execution.AdvisorModel
+	if guest || round.anchor != "" || (execution.Origin != "" && execution.Origin != "user") {
+		advisor = ""
+	}
+	if advisor != "" {
+		args = append(args, "--advisor", advisor)
+		prompt += "\n用户要求时立即调用 advisor 顾问。重大架构或长期路线选择、方案分歧且证据不足、多轮排查仍找不到根因、判断失误会导致大面积返工，或需要重新定义目标或验收标准时，先咨询顾问。常规事务不咨询。结合证据独立判断并作最终决定。"
+	}
+	if prompt != "" && !guest {
+		args = append(args, "--append-system-prompt", prompt)
 	}
 	// Persona's hooks: a plugin, or in --settings for a claude that loads none (hooksplugin.go).
 	settings, hooks := n.claudeStartSettings(context.Background(), launcher, "assistant", cwd, configPath)
@@ -516,6 +539,10 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		procOrigin = n.assistantOrigin(id)
 	}
 	startEnv := []string{"PERSONA_ASSISTANT=1"}
+	if advisor == "" {
+		// Ignore a machine-wide advisorModel for this process only.
+		startEnv = append(startEnv, "CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1")
+	}
 	if procOrigin == originInbox {
 		startEnv = append(startEnv, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
 	}

@@ -480,6 +480,10 @@ internal val LocalToolNames = compositionLocalOf { ToolNames() }
 internal fun toolPresentation(res: Resources, item: Item, names: ToolNames = ToolNames()): ToolPresentation {
     val input = item.toolInput as? JsonObject
     val name = item.toolName.orEmpty()
+    if (name == "advisor") {
+        val model = input?.string("model")?.let { "（$it）" }.orEmpty()
+        return ToolPresentation("已咨询顾问$model", "咨询顾问", kind = ToolVerb.Ask, named = true)
+    }
     val kind = when (name) {
         "Read", "LS", "NotebookRead" -> ToolVerb.Read
         "Edit", "MultiEdit", "NotebookEdit" -> ToolVerb.Edit
