@@ -2894,9 +2894,10 @@ manifest can ask for four things. A hub from before them refuses the manifest, s
   the phone's own settings, where the user manages what Persona may do on that phone. Matched exactly: a trailing slash,
   query, fragment, extra path or other case is refused like any non-https link. The web has no such page, so it shows a
   localized note to open it on the Android phone instead of opening anything.
-- **`open_url: "persona://compose?prompt=<quick prompt id>&text=<url-encoded prompt text>"`** from an action: the web
-  and Android put that prompt's `text` in the assistant's main composer without sending it; Android opens the
-  new-chat page when there is no main conversation yet. The id and text must be exactly one of this extension's own
+- **`open_url: "persona://compose?prompt=<quick prompt id>&text=<url-encoded prompt text>"`** from an action: Web
+  opens a new conversation (`/persona/new`) with an editable draft, leaving the main draft untouched.
+  Android prefills the main conversation, or a new chat if there is none. Neither sends automatically.
+  The id and text must be exactly one of this extension's own
   `quick` prompts; another extension's prompt, an arbitrary text, extra query parameters, a path or a fragment are
   refused. iOS does not yet handle this link.
 
