@@ -94,7 +94,8 @@ func assertNoEmptyToolEnums(t *testing.T, tools []proto.Tool) {
 				t.Errorf("%s.enum must be a non-empty array, got %#v", path, raw)
 			}
 			for _, v := range vals {
-				if s, ok := v.(string); ok && s == "" {
+				// An empty routine speed explicitly restores inheritance. Omitting it keeps the current override.
+				if s, ok := v.(string); ok && s == "" && path != "schedule_routine.properties.speed" {
 					t.Errorf(`%s.enum contains an empty string ""`, path)
 				}
 			}

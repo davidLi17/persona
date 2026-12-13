@@ -1,0 +1,16 @@
+{
+  "name": "task_delete",
+  "description": "提出删除用户指定的任务。删除前须由用户确认。",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "id"
+    ],
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    }
+  }
+}

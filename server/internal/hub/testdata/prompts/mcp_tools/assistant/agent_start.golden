@@ -32,13 +32,26 @@
         "minimum": 0,
         "description": "0/omitted: normal receipt"
       },
+      "work_role": {
+        "type": "string",
+        "enum": [
+          "research",
+          "code",
+          "review"
+        ],
+        "description": "Set for research, implementation or code review. Omit machine/model/tier/effort/speed to inherit project and role defaults."
+      },
+      "project": {
+        "type": "string",
+        "description": "Project slug for task defaults"
+      },
       "pool": {
         "type": "string",
         "description": "pool id or alias; it picks the computer, and a named machine must be in it"
       },
       "machine": {
         "type": "string",
-        "description": "required unless pool is given"
+        "description": "required unless a pool or project/role default supplies the destination"
       },
       "cwd": {
         "type": "string",

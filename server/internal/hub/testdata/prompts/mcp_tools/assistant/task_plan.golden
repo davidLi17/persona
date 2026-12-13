@@ -47,6 +47,15 @@
               "type": "boolean",
               "description": "default false; true skips project/direction memory in prompt"
             },
+            "work_role": {
+              "type": "string",
+              "enum": [
+                "research",
+                "code",
+                "review"
+              ],
+              "description": "Set for research, implementation or code review. Omit machine/model/tier/effort/speed to inherit project and role defaults."
+            },
             "pool": {
               "type": "string",
               "description": "pool id/alias"

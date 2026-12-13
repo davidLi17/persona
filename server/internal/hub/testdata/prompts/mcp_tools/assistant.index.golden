@@ -38,6 +38,7 @@ interaction_answer
 ask_escalate
 inbox_suggest
 inbox_draft
+inbox_draft_agent
 inbox_folders
 inbox_move
 inbox_post
@@ -102,6 +103,7 @@ leader_progress
 decision_record
 decisions_query
 rulebook_read
+agent_search
 kb_history_plan
 kb_history_status
 kb_history_stop
@@ -109,6 +111,17 @@ kb_history_resume
 todo_split
 todo_merge
 todo_external_run
+task_list
+task_get
+task_create
+task_update
+task_complete
+task_reopen
+task_delete
+task_gates
+task_links
+task_decisions
+task_external_run
 subscription_list
 subscription_get
 subscription_sources
