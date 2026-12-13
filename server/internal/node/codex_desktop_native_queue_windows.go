@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -60,6 +61,21 @@ func windowsQueuePair(gui, cli string) bool {
 		strings.EqualFold(cli, filepath.Join(app, "resources", "codex.exe"))
 }
 
+// Remember which server passed the queue probe for the default profile. A list
+// that timed out reading history must not touch the same directory again.
+type windowsQueueOwner struct {
+	home, cli string
+	pid       int
+}
+
+var defaultQueueOwner atomic.Pointer[windowsQueueOwner]
+
+var codexQueueDuringRefresh = func(home string) bool {
+	owner := defaultQueueOwner.Load()
+	return owner != nil && strings.EqualFold(home, owner.home) &&
+		strings.EqualFold(windowsQueueServer(owner.pid), owner.cli) && codexLinkRegistered()
+}
+
 var codexDesktopQueueCLI = func(home string) string {
 	if home == "" || !codexGlobalStateExists(home) {
 		return ""
@@ -82,6 +98,9 @@ var codexDesktopQueueCLI = func(home string) string {
 		}
 		if cli := windowsQueueServer(p.pid); cli != "" {
 			if _, err := codexQueueHelp(context.Background(), cli, home); err == nil {
+				if strings.EqualFold(target, canonicalCodexHome(defaultHome, user)) {
+					defaultQueueOwner.Store(&windowsQueueOwner{home: home, cli: cli, pid: p.pid})
+				}
 				return cli
 			}
 		}

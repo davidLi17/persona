@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// A bundle on disk alone cannot confirm a running queue consumer during a scan gap.
+func codexQueueDuringRefresh(string) bool { return false }
+
 var codexDesktopQueueCLI = func(home string) string {
 	if home == "" {
 		return ""

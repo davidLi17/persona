@@ -393,7 +393,7 @@ func waitCodexScanWithin(done <-chan struct{}, started, deadline time.Time, scan
 
 // A home which is slow to scan retains the identity and context the node last confirmed.
 // Historical display data stays separate from current ownership and operation authority.
-func (n *Node) unavailableCodexRow(s proto.Session) proto.Session {
+func (n *Node) unavailableCodexRow(s proto.Session, pass *codexListPass) proto.Session {
 	row := proto.Session{
 		SessionID: s.SessionID, Agent: s.Agent, AgentName: s.AgentName, AgentSurface: s.AgentSurface,
 		Title: s.Title, Cwd: s.Cwd, WorkspaceCwd: s.WorkspaceCwd, RepoRoot: s.RepoRoot, Worktree: s.Worktree,
@@ -442,6 +442,15 @@ func (n *Node) unavailableCodexRow(s proto.Session) proto.Session {
 			row.Effort = thread.effort
 		}
 		row.ParentThreadID = firstNonEmpty(thread.parent, row.ParentThreadID)
+	} else if err == errCodexNoOwner && pass != nil && s.SourceKind == "codex_history" && s.SpaceKind == "codex_app" &&
+		!s.IsSubagent && s.ParentThreadID == "" && s.PaneID == "" && s.Capabilities != nil && s.Capabilities.Send {
+		// The history reader may miss a refresh while the App can still accept
+		// queued input. Recheck the route independently, never copy old controls.
+		if src, ok := n.codexSource(s.SessionID); ok && src.thread == s.SourceThreadID && pass.queueLiveDuringRefresh(src.home) {
+			row.SpaceKind, row.SpaceID, row.SpaceName = s.SpaceKind, s.SpaceID, s.SpaceName
+			row.Capabilities.Read, row.Capabilities.Send = true, true
+			row.Capabilities.QueueEdit, row.Capabilities.QueueSendNow = proto.Bool(false), proto.Bool(false)
+		}
 	}
 	// Preserve explicit queue denials without restoring cached operation authority.
 	// A missing flag enables legacy client defaults; current owner flags take precedence.
@@ -454,4 +463,16 @@ func (n *Node) unavailableCodexRow(s proto.Session) proto.Session {
 		}
 	}
 	return row
+}
+
+func (p *codexListPass) queueLiveDuringRefresh(home string) bool {
+	if live, ok := p.refreshQueue[home]; ok {
+		return live
+	}
+	if p.refreshQueue == nil {
+		p.refreshQueue = make(map[string]bool)
+	}
+	live := codexQueueDuringRefresh(home)
+	p.refreshQueue[home] = live
+	return live
 }

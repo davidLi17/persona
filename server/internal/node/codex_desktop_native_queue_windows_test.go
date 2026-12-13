@@ -41,8 +41,10 @@ func TestCodexDesktopWindowsQueueForeignWriter(t *testing.T) {
 	}
 }
 
-func TestCodexDesktopWindowsQueueCapabilities(t *testing.T) {
+func windowsQueueChat(t *testing.T) (*Node, codexSource, func()) {
+	t.Helper()
 	noFakeCodexBus(t)
+	t.Setenv("CODEX_HOME", "")
 	n := remoteTestNode(t)
 	home := n.codexHome()
 	path := writeAppRollout(t, home, appChat, t.TempDir(), time.Now())
@@ -55,6 +57,9 @@ func TestCodexDesktopWindowsQueueCapabilities(t *testing.T) {
 	oldCLI, oldWriter := codexDesktopQueueCLI, codexQueueDesktopWriter
 	t.Cleanup(func() { codexDesktopQueueCLI, codexQueueDesktopWriter = oldCLI, oldWriter })
 	live := true
+	oldRefresh := codexQueueDuringRefresh
+	codexQueueDuringRefresh = func(h string) bool { return live && h == src.home }
+	t.Cleanup(func() { codexQueueDuringRefresh = oldRefresh })
 	codexDesktopQueueCLI = func(h string) string {
 		if live && h == src.home {
 			return "codex.exe"
@@ -62,12 +67,49 @@ func TestCodexDesktopWindowsQueueCapabilities(t *testing.T) {
 		return ""
 	}
 	codexQueueDesktopWriter = func(_ context.Context, _ string, s codexSource) bool { return s.thread == appChat }
+	return n, src, func() { live = false }
+}
+
+func TestCodexDesktopWindowsQueueDuringTurnRefresh(t *testing.T) {
+	n, src, exit := windowsQueueChat(t)
+	if row := appChatRow(t, n); row.Status != proto.StatusWorking || !row.Capabilities.Send {
+		t.Fatalf("before refresh: %+v", row)
+	}
+	// The transcript refresh holds the home's cache while the list reads the title.
+	appendLines(t, src.path, event("task_complete"))
+	n.codices.config.Homes = nil // Keep this pass on the registered thread, without starting another scan.
+	cache := rolloutCacheFor(src.home)
+	during := func() proto.Session {
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		pass := newCodexListPass()
+		rows := n.codexSessionsIn(map[string]bool{}, pass)
+		if len(rows) != 1 || !pass.unavailable[rows[0].SessionID] {
+			t.Fatalf("missed refresh window: %d rows", len(rows))
+		}
+		return rows[0]
+	}
+	row := during()
+	if c := row.Capabilities; c == nil || !c.Send || !c.Read || c.Interrupt || c.Model != nil || row.ReadOnlyReason != "" || row.SpaceKind != "codex_app" {
+		t.Errorf("during refresh: status=%s caps=%+v space=%q", row.Status, c, row.SpaceKind)
+	}
+	if row := appChatRow(t, n); !row.Capabilities.Send || row.Status == proto.StatusWorking {
+		t.Fatalf("after refresh: %+v", row)
+	}
+	exit()
+	if during().Capabilities.Send {
+		t.Fatal("restored stale send authority after App exit")
+	}
+}
+
+func TestCodexDesktopWindowsQueueCapabilities(t *testing.T) {
+	n, src, exit := windowsQueueChat(t)
 	row := appChatRow(t, n)
 	c := row.Capabilities
 	if row.Status != proto.StatusWorking || c == nil || !c.Send || c.Interrupt || c.Model != nil || len(row.Efforts) > 0 || row.ReadOnlyReason != "" || codexDesktopBusAvailable(src.home) {
 		t.Fatalf("queue-only row: %s caps=%+v efforts=%v reason=%q", row.Status, c, row.Efforts, row.ReadOnlyReason)
 	}
-	live = false
+	exit()
 	if row := appChatRow(t, n); row.Capabilities.Send || row.ReadOnlyReason == "" || codexDesktopAvailable(src.home) {
 		t.Fatal("still sendable after App exit")
 	}

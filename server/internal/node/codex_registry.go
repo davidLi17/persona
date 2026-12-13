@@ -747,6 +747,7 @@ func (n *Node) codexSharedReadOnlyReason(home, endpoint string) string {
 // caller, so nothing in it is shared or needs invalidating. A nil pass looks everything up each time.
 type codexListPass struct {
 	unavailable      map[string]bool            // previously observed rows whose filesystem is unavailable on this pass
+	refreshQueue     map[string]bool            // live desktop queue rechecked once per home during a scan gap
 	unavailableHomes map[string]bool            // Codex homes whose index or rollout cache mutex was unavailable on this pass
 	liveRows         map[string]proto.Session   // healthy live Codex pane rows observed on this pass, for stall fallback
 	real             map[string]string          // directory → realPath
@@ -1047,7 +1048,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 		if last, ok := previous[id]; ok && !seen[id] && !pass.runtimeOf(src.thread).live &&
 			(!n.agentFiltered("codex", src.path) || n.keptSessions()[id]) {
 			seen[id] = true
-			out = append(out, n.unavailableCodexRow(last))
+			out = append(out, n.unavailableCodexRow(last, pass))
 			if pass.unavailable == nil {
 				pass.unavailable = make(map[string]bool)
 			}
