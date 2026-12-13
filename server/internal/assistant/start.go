@@ -536,6 +536,21 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	// in Persona's profile (#10859).
 	fromSetting := p.GuestTools == nil && purpose != purposeAgent && s.withNewConversationProfile(ctx, machine, params)
 	used, _ := params["launcher"].(string)
+	// A new chat can start without opening the picker. Use the same device setting
+	// as its Claude Code default row, after explicit picks and model settings.
+	if used == "claude" && (purpose == "assistant" || purpose == purposeMain) && !p.TaskExecution && p.GuestTools == nil && p.Origin != OriginInbox {
+		model, _ := params["model"].(string)
+		level, _ := params["effort"].(string)
+		if (model == "" || model == "default") && level == "" {
+			local, ok := s.cachedLocalDefault(machine, used, "")
+			if !ok {
+				local = s.probeLocalCLISettings(ctx, machine, used, used)
+			}
+			if localEffortAppliesToModel(used, model, local, proto.EffortLevels) {
+				params["effort"] = local.Effort
+			}
+		}
+	}
 	// Settle permission_mode after model resolution so Model Configuration's permission_mode applies before falling
 	// back to the assistant default / bypassPermissions, while preserving Inbox and guest safety boundaries.
 	switch {

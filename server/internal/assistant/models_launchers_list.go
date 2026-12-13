@@ -775,6 +775,9 @@ func (s *Service) askLauncherModels(ctx context.Context, machine, name string, r
 		if claude && len(m.Efforts) == 0 && !m.Custom && !savedModelForEffort(saved, m).NoEffort {
 			res.Models[i].Efforts = catalogClaudeEfforts(id)
 		}
+		if name == "claude" && m.ID == "default" && localEffortAppliesToModel("claude", id, res.LocalDefault, res.Models[i].Efforts) {
+			res.Models[i].DefaultEffort = res.LocalDefault.Effort
+		}
 	}
 	s.cacheLauncherModelRows(ctx, machine, name, res.Models)
 	s.cacheLauncherLocalDefault(ctx, machine, name, res.Agent, res.LocalDefault)
