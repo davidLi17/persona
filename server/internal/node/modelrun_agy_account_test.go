@@ -524,6 +524,11 @@ func TestAgyEffectiveSignInStampCanonicalAndWarmReuse(t *testing.T) {
 		t.Fatalf("force mode must not query keychain")
 	}
 
+	if runtime.GOOS == "windows" {
+		// setupFakeAgyWarm writes a POSIX shell launcher that PowerShell cannot use.
+		t.Log("checked canonical sign-in stamps; warm worker fixture requires a POSIX shell")
+		return
+	}
 	// 2. End-to-end warm worker reuse across file delete/recreate for same account, and replacement on switch / sign-out.
 	fx := setupFakeAgyWarm(t, nil)
 	fxToken := filepath.Join(fx.realAgy, "antigravity-oauth-token")

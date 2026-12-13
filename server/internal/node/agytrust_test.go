@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -294,8 +295,14 @@ func TestAgyStartAcceptsOnlyTheHighlightedColorBeforeDelivering(t *testing.T) {
 		}
 	})
 	x.start(t, agyAgent)
-	if colors.Load() != 1 || len(x.f.trace("agent.prompt")) != 1 {
-		t.Fatalf("color confirmations = %d, first prompts = %d", colors.Load(), len(x.f.trace("agent.prompt")))
+	// Windows submits the pasted prompt with a second Enter.
+	wantEnters, method := int32(1), "agent.prompt"
+	if runtime.GOOS == "windows" {
+		wantEnters, method = 2, "pane.send_text"
+	}
+	prompts := x.f.trace(method)
+	if colors.Load() != wantEnters || len(prompts) != 1 || !strings.Contains(prompts[0], agyFirstMessage) {
+		t.Fatalf("Enter presses = %d, first prompts = %v", colors.Load(), prompts)
 	}
 }
 
