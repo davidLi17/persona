@@ -95,6 +95,7 @@
 | `conversation_send` | Message another conversation; it waits only for the current turn to end, then delivers without waiting for user silence. | `personad tool conversation_send --help` |
 | `conversation_tags_set` | Replace a conversation's tags; [] clears them. | `personad tool conversation_tags_set --help` |
 | `conversation_unarchive` | Bring an archived Persona conversation back into the sidebar's list (find it with conversations_list and include_archived). | `personad tool conversation_unarchive --help` |
+| `side_chats_list` | 列出当前对话或指定 `id` 直接开出的侧边问答，含最后回复开头。用 `conversation_read` 的 `id` 读取返回的 `session_id`。 | `personad tool side_chats_list --help` |
 | `conversations_list` | List your Persona conversations, newest activity first: id, title, tags, last activity, main/running state and last-message gist. | `personad tool conversations_list --help` |
 | `conversations_switch` | Preview switches. | `personad tool conversations_switch --help` |
 | `owner_messages` | What the owner said over a fixed window: their messages in Persona conversations and every reachable computer's Agent sessions, each with `source` and `why`; use it, not transcripts. | `personad tool owner_messages --help` |

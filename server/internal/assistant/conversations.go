@@ -2286,14 +2286,20 @@ func (s *Service) toolConversationRead(ctx context.Context, self string, args js
 	if a.Turns <= 0 {
 		a.Turns = 2
 	}
-	var res struct {
-		Items []proto.Item `json:"items"`
-	}
-	if err := s.call(ctx, c.MachineID, DeviceSessionItems, map[string]any{"session_id": c.SessionID, "turns": min(a.Turns, 10)}, &res); err != nil {
+	items, err := s.conversationItems(ctx, c, a.Turns)
+	if err != nil {
 		return "", err
 	}
 	head := fmt.Sprintf("「%s」 %s (%s)", conversationName(c, s.settings(ctx).Main), c.SessionID, stateNames[c.State])
-	return transcriptText(head, sessionLink(s.webBase(ctx), c.MachineID, c.SessionID, true), res.Items), nil
+	return transcriptText(head, sessionLink(s.webBase(ctx), c.MachineID, c.SessionID, true), items), nil
+}
+
+func (s *Service) conversationItems(ctx context.Context, c proto.Session, turns int) ([]proto.Item, error) {
+	var res struct {
+		Items []proto.Item `json:"items"`
+	}
+	err := s.call(ctx, c.MachineID, DeviceSessionItems, map[string]any{"session_id": c.SessionID, "turns": min(turns, 10)}, &res)
+	return res.Items, err
 }
 
 func (s *Service) toolConversationRename(ctx context.Context, self string, args json.RawMessage) (string, error) {

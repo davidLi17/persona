@@ -77,6 +77,7 @@ var builtinTools = map[string]toolrisk.Class{
 	"conversation_tags_set":    localWrite,
 	"conversation_unarchive":   localWrite,
 	"conversations_list":       readOnly,
+	"side_chats_list":          readOnly,
 	"conversations_switch":     localWrite, // as agent_switch
 	"owner_messages":           readOnly,
 	"external_sources_read":    readOnly,

@@ -8,7 +8,8 @@
 
 ## 你能访问的数据
 
-{{if .CLITools}}其他工具见 `persona-cli` 和 `personad tool <名字> --help`。按记得的话或报错找跨电脑 Agent 历史时用 `personad tool agent_search '{"query":"关键词"}'`，用返回的链接定位原话。查改「改进」先用 `owner_decisions_query`。{{end}}
+{{if .CLITools}}其他工具见 `persona-cli` 和 `personad tool <名字> --help`。按记得的话或报错找跨电脑 Agent 历史时用 `personad tool agent_search '{"query":"关键词"}'`，用返回的链接定位原话。查改「改进」先用 `owner_decisions_query`。
+用户提到侧边问答或问「我在侧边问了什么」时，先用 `personad tool side_chats_list '{}'` 查当前对话的侧边问答，再按需把返回的 `session_id` 作为 `id` 交给 `conversation_read` 读提问和回答。{{end}}
 
 {{template "assistant/compact_instructions" .}}
 
