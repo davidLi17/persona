@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -150,17 +151,17 @@ func TestMinutesWritten(t *testing.T) {
 	hits := e.Search("补上回归测试", false, 40)
 	var files []string
 	for _, h := range hits {
-		files = append(files, h.Path)
+		files = append(files, filepath.ToSlash(h.Path))
 	}
 	if want := "recordings/" + recID + "/minutes.md"; !strings.Contains(strings.Join(files, " "), want) || strings.Contains(strings.Join(files, " "), "minutes.json") {
 		t.Errorf("search hits %v", files)
 	}
 	found := e.Find("保留上限", 10)
-	if len(found) != 1 || found[0].Entry.ID != recID || !strings.HasSuffix(found[0].Hits[0].Path, "/minutes.md") {
+	if len(found) != 1 || found[0].Entry.ID != recID || !strings.HasSuffix(filepath.ToSlash(found[0].Hits[0].Path), "/minutes.md") {
 		t.Errorf("find %+v", found)
 	}
 	// Opening the search result finds what only the minutes say.
-	if ms := e.Matches(KindRecording, recID, "覆盖不到老版本", 40); len(ms) != 1 || !strings.HasSuffix(ms[0].Path, "/minutes.md") {
+	if ms := e.Matches(KindRecording, recID, "覆盖不到老版本", 40); len(ms) != 1 || !strings.HasSuffix(filepath.ToSlash(ms[0].Path), "/minutes.md") {
 		t.Errorf("matches %+v", ms)
 	}
 	// Done: nothing more to write, no second push.
