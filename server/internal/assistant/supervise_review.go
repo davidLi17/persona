@@ -685,6 +685,11 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			}
 			r := TaskReview{At: time.Now().UTC(), Verdict: verdict, Checks: checks, Note: note, UserCheck: a.UserCheck,
 				DeferredScope: a.DeferredScope, FollowUpTodoID: a.FollowUpTodoID, WithdrewNeedsUser: withdraw}
+			// A park timestamp identifies the exact wait an in-flight observer read.
+			// Windows can return the same clock tick for two successive parks.
+			if prev := v.parking(); verdict == reviewParked && prev != nil && !r.At.After(prev.At) {
+				r.At = prev.At.Add(time.Nanosecond)
+			}
 			if verdict == reviewAccepted && t.DoneAt == nil {
 				r.UnconfirmedOwnerInstructions = v.unconfirmedOwnerInstructions(t.Agents)
 			}

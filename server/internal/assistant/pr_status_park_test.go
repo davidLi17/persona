@@ -163,6 +163,7 @@ func TestPRStatusRecordedWaitRejectsInFlightReplacement(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, _, task := newSupervisedService(t)
 			holdDigest(s)
+			s.deploy.forge = &statusForge{status: TodoPRStatus{State: "open"}}
 			ctx := context.Background()
 			s.setTaskStage(ctx, task.ID, "review", source)
 			park := func() {

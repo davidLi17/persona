@@ -251,6 +251,15 @@ func TestScheduledTodoEscalationIdentityResetsWithProgress(t *testing.T) {
 	task := todoProgressTask(todo.ID)
 	setTasks(s, task)
 	assessTodoBaseline(t, s, task.ID)
+	// Put each baseline in the past so the two checks span a positive interval
+	// even when the system clock returns the same tick throughout the test.
+	ageBaseline := func() {
+		s.sched.mu.Lock()
+		defer s.sched.mu.Unlock()
+		p := s.sched.tasks[s.sched.indexLocked(task.ID)].TodoProgress
+		p.Snapshot.At = p.Snapshot.At.Add(-time.Minute)
+	}
+	ageBaseline()
 	assessTodoRun(t, s, task.ID, nil)
 	first, _ := assessTodoRun(t, s, task.ID, nil)
 	assessTodoRun(t, s, task.ID, func() {
@@ -263,6 +272,7 @@ func TestScheduledTodoEscalationIdentityResetsWithProgress(t *testing.T) {
 	if scheduleJSON(t, current.TodoProgress)["escalation_run"] != nil || current.TodoProgress.Escalated {
 		t.Fatal("observable progress retained the prior escalation's identity")
 	}
+	ageBaseline()
 	assessTodoRun(t, s, task.ID, nil)
 	second, _ := assessTodoRun(t, s, task.ID, nil)
 	cur, _ := s.todoNow(todo.ID)

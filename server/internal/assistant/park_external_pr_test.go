@@ -145,6 +145,7 @@ func TestExternalPRParkWakesOnANewSubmittedReview(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, task := newSupervisedService(t)
 			holdDigest(s)
+			s.deploy.forge = &statusForge{status: TodoPRStatus{State: "open"}}
 			args := externalPRParkArgs(externalPRSource)
 			args["evidence"].(map[string]any)["pr_event"] = tc.event
 			if _, err := reviewErr(s, task.ID, args); err != nil {
@@ -199,6 +200,7 @@ func TestExternalPRParkRechecksCapturedWait(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			s, _, task := newSupervisedService(t)
 			holdDigest(s)
+			s.deploy.forge = &statusForge{status: TodoPRStatus{State: "open"}}
 			if _, err := reviewErr(s, task.ID, externalPRParkArgs(externalPRSource)); err != nil {
 				t.Fatal(err)
 			}
