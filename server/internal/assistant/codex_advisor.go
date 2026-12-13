@@ -23,7 +23,7 @@ func (s *Service) advisorTools(ctx context.Context, machine, id string) []proto.
 	if chat, ok := s.session(ctx, machine, id); ok && chat.Agent != "" && chat.Agent != "claude" {
 		return nil
 	}
-	return []proto.Tool{{Name: consultAdvisor, Description: "向选定的 GPT 顾问咨询一次，自动附上本对话最近十轮文字。请概括当前问题、较早的背景和关键证据。返回顾问原文，供你独立判断。", InputSchema: json.RawMessage(`{"type":"object","properties":{"question":{"type":"string","description":"请顾问判断的问题和必要背景"}},"required":["question"],"additionalProperties":false}`)}}
+	return []proto.Tool{{Name: consultAdvisor, Description: "向选定的 GPT 顾问咨询一次，自动附上本对话最近十轮文字。请概括当前问题、较早的背景和关键证据。返回顾问原文，供你独立判断。", InputSchema: json.RawMessage(`{"type":"object","properties":{"question":{"type":"string","description":"请顾问判断的问题和必要背景"}},"additionalProperties":false}`)}}
 }
 
 func (s *Service) toolConsultAdvisor(ctx context.Context, call ToolCall) proto.ToolResult {
@@ -35,15 +35,19 @@ func (s *Service) toolConsultAdvisor(ctx context.Context, call ToolCall) proto.T
 	result := func(status, body string, failed bool) proto.ToolResult {
 		return proto.TextResult("已咨询顾问（"+model+"） · "+status+"\n"+body, failed)
 	}
+	// Session.Agent is also empty for the native Claude launcher (proto.Session).
 	chat, ok := s.session(ctx, call.MachineID, call.SessionID)
-	if !ok || !chat.Assistant || chat.Agent != "claude" || (chat.Origin != "" && chat.Origin != OriginUser) || s.isGuest(ctx, call.MachineID, call.SessionID) {
+	if !ok || !chat.Assistant || (chat.Agent != "" && chat.Agent != "claude") || (chat.Origin != "" && chat.Origin != OriginUser) || s.isGuest(ctx, call.MachineID, call.SessionID) {
 		return proto.TextResult("GPT 顾问只供用户的 Claude Code 助手对话使用。", true)
 	}
 	var input struct {
 		Question string `json:"question"`
 	}
-	if json.Unmarshal(call.Arguments, &input) != nil || strings.TrimSpace(input.Question) == "" {
-		return proto.TextResult("请提供需要咨询的问题。", true)
+	if len(call.Arguments) > 0 && json.Unmarshal(call.Arguments, &input) != nil {
+		return proto.TextResult("无法读取咨询问题。", true)
+	}
+	if strings.TrimSpace(input.Question) == "" {
+		input.Question = "针对用户最后提出的问题提供建议。"
 	}
 	var page struct {
 		Items []proto.Item `json:"items"`

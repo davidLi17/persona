@@ -736,7 +736,7 @@ private fun WorkStep(step: WorkItem, session: SessionKey, loader: ImageLoader, o
             val presentation = toolPresentation(LocalResources.current, call.use.item, LocalToolNames.current).let {
                 when {
                     call.name == "advisor" -> it.copy(detail = call.result?.text?.lineSequence()?.firstOrNull())
-                    call.name.endsWith("__consult_advisor") -> {
+                    call.name.endsWith("__consult_advisor") || (call.name == "PowerShell" && call.use.item.toolInput.toString().contains("tool consult_advisor")) -> {
                         val header = call.result?.text?.lineSequence()?.firstOrNull()
                         val title = header?.substringBefore(" · ") ?: "正在咨询顾问"
                         ToolPresentation(title, title, header?.substringAfter(" · "), kind = ToolVerb.Ask, named = true)

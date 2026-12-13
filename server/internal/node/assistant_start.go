@@ -423,7 +423,12 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	codexAdvisor := assistantwire.CodexAdvisor(advisor)
 	if advisor != "" {
 		if codexAdvisor {
-			prompt += "\n当前顾问是 " + advisor + "。请直接调用 mcp__persona__consult_advisor 工具咨询，用 question 概括问题、关键证据和早期背景。工具会附上最近十轮对话并返回顾问原文。"
+			prompt += "\n当前顾问是 " + advisor + "。请调用 Persona 的 consult_advisor 工具咨询。工具会自动附上本对话最近十轮文字并返回顾问原文，必要时可用 question 补充问题、关键证据和早期背景。"
+			if runtime.GOOS == "windows" {
+				prompt += "需要咨询时，在 Windows 直接用 PowerShell 工具执行以下命令一次（使用完整路径，这是 Persona 顾问工具的命令行入口，无需另外搜索工具）：\n& " + powerShellQuote(n.bin) + " tool consult_advisor '{}'\n"
+			} else {
+				prompt += "直接调用 mcp__persona__consult_advisor。"
+			}
 		} else {
 			args = append(args, "--advisor", advisor)
 			prompt += "\n请使用原生 advisor 工具咨询顾问。"
