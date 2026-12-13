@@ -24,7 +24,6 @@
               "categories": ["study-notes", "data"],
               "tier": "featured",
               "availability": {"state": "available"},
-              "effective": {"usable": true, "state": "ready", "next_action": "none"},
               "contributions": [{"point": "connectors", "count": 1}]
             },
             {
@@ -34,7 +33,6 @@
               "categories": ["models_engines"],
               "tier": "advanced",
               "availability": {"state": "module_off"},
-              "effective": {"usable": false, "state": "disabled", "reason_code": "disabled", "reason": "This capability is turned off.", "next_action": "enable"},
               "module_lifecycle": {
                 "module_id": "execution-pools",
                 "enabled": false,

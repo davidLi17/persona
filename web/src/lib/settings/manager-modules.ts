@@ -1,8 +1,8 @@
-// Lazy-loaded Owner controls for Assistant built-in module switches and Manager restarts (#19908).
-// Kept under views/settings/ so startup and idle bundles stay untouched.
+// Owner controls for the named Manager's built-in modules and process restart (#19908).
+// Browser-only visibility preferences live in core/module-features.ts and core/module-switch.ts.
 import { t } from "../../i18n";
-import { api, ApiError, enc, errorText } from "../../lib/api";
-import { MANAGER_HEADER } from "../../lib/manager-choice";
+import { api, ApiError, enc, errorText } from "../api";
+import { MANAGER_HEADER } from "../manager-choice";
 
 export type AssistantModuleSwitchState = "enabled" | "disabled";
 
@@ -11,6 +11,7 @@ export interface AssistantModulesView {
   disabled: string[];
   opt_in: string[];
   loaded: string[];
+  enabled_after_restart?: string[];
   restart_required: boolean;
 }
 
@@ -30,6 +31,7 @@ function normalizeView(raw: Partial<AssistantModulesView> | null | undefined): A
     disabled: stringList(raw?.disabled),
     opt_in: stringList(raw?.opt_in),
     loaded: stringList(raw?.loaded),
+    enabled_after_restart: raw?.enabled_after_restart && stringList(raw.enabled_after_restart),
     restart_required: raw?.restart_required === true,
   };
 }
@@ -38,7 +40,7 @@ function normalizeView(raw: Partial<AssistantModulesView> | null | undefined): A
 export function isModuleSavedEnabled(view: AssistantModulesView, id: string): boolean {
   if (view.disabled.includes(id)) return false;
   if (view.enabled.includes(id)) return true;
-  return view.loaded.includes(id);
+  return (view.enabled_after_restart ?? view.loaded).includes(id);
 }
 
 /** Older Managers without GET/PUT /api/v1/assistant/modules return 404/405/501; fall back cleanly. */
@@ -76,9 +78,10 @@ export async function setAssistantModuleState(
 }
 
 /** Requests a controlled restart of the named Manager through the Hub. */
-export function restartManager(manager: string): Promise<ManagerRestartResponse> {
+export function restartManager(manager: string, signal?: AbortSignal): Promise<ManagerRestartResponse> {
   return api<ManagerRestartResponse>(`/managers/${enc(manager)}/restart`, {
     method: "POST",
+    signal,
   });
 }
 

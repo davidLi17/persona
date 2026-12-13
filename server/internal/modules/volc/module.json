@@ -3,6 +3,9 @@
   "id": "volc",
   "api": 1,
   "origin": "builtin",
+  "categories": ["voice_media"],
+  "tier": "advanced",
+  "host_target": {"kind": "extension", "id": "volc"},
   "title": "Volcengine speech",
   "feature": "module.volc"
 }

@@ -3,6 +3,8 @@
   "id": "briefing",
   "api": 1,
   "origin": "builtin",
+  "categories": ["apps"],
+  "tier": "featured",
   "title": "Daily briefing",
   "feature": "module.briefing",
   "settings": ["assistant.briefing_waits"],

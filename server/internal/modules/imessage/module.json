@@ -3,6 +3,9 @@
   "id": "imessage",
   "api": 1,
   "origin": "builtin",
+  "categories": ["channels"],
+  "tier": "featured",
+  "host_target": {"kind": "extension", "id": "imessage"},
   "title": "Messages (iMessage)",
   "feature": "module.imessage"
 }

@@ -3,6 +3,8 @@
   "id": "engines-extra",
   "api": 1,
   "origin": "builtin",
+  "categories": ["models_engines"],
+  "tier": "advanced",
   "title": "Extra terminal engines",
   "feature": "module.engines-extra"
 }

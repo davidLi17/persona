@@ -34,4 +34,6 @@ type ModuleSwitchView struct {
 	OptIn           []string `json:"opt_in"`
 	Loaded          []string `json:"loaded"`
 	RestartRequired bool     `json:"restart_required"`
+	// Compiled modules selected for the next start, including defaults and the Tasks Kernel policy.
+	EnabledAfterRestart []string `json:"enabled_after_restart"`
 }

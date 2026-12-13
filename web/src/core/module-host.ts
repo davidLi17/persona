@@ -541,7 +541,7 @@ export function connectModuleHub(get: () => HubState, subscribe: (l: () => void)
     if (s.features !== lastFeatures) rememberHubModules((lastFeatures = s.features));
     refresh();
   });
-  const offManager = manager?.subscribe(refresh);
+  const offManager = manager?.subscribe(changed);
   offHubConn = () => { offHello(); offManager?.(); };
   changed();
 }

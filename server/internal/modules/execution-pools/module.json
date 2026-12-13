@@ -4,6 +4,8 @@
   "api": 1,
   "origin": "builtin",
   "default": "off",
+  "categories": ["models_engines"],
+  "tier": "advanced",
   "title": "Execution pools",
   "feature": "module.execution-pools"
 }

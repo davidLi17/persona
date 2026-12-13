@@ -3,6 +3,8 @@
   "id": "health",
   "api": 1,
   "origin": "builtin",
+  "categories": ["apps"],
+  "tier": "featured",
   "title": "Health",
   "feature": "module.health"
 }

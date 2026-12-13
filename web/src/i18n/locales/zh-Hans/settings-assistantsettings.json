@@ -334,5 +334,7 @@
   "task_workspace_moved_label": "工作区命名、方向笔记与仓库",
   "task_workspace_moved_hint": "已统一在「设置 › 任务工作台」中管理。",
   "task_workspace_enable_label": "在任务工作台中统一管理",
-  "task_workspace_enable_hint": "在实验室中开启任务工作台后，可在专属设置页集中管理工作区命名、方向、仓库与通知偏好。"
+  "task_workspace_enable_hint": "在实验室中开启任务工作台后，可在专属设置页集中管理工作区命名、方向、仓库与通知偏好。",
+  "task_attention_title": "任务注意力",
+  "task_attention_footer": "控制任务动态何时自动清未看、静默等待、合并为摘要或折叠子任务；适用于当前助手在各设备上的体验。"
 }

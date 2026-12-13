@@ -3,6 +3,8 @@
   "id": "office",
   "api": 1,
   "origin": "builtin",
+  "categories": ["skills_tools"],
+  "tier": "featured",
   "title": "Office files",
   "feature": "module.office"
 }

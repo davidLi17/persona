@@ -103,8 +103,15 @@ func (s *Service) writeModuleSwitchView(w http.ResponseWriter, r *http.Request, 
 		loaded = append(loaded, mod.ID)
 	}
 	slices.Sort(loaded)
+	next := []string{}
+	for _, mod := range s.modules.Manifests() {
+		if !slices.Contains(off, mod.ID) {
+			next = append(next, mod.ID)
+		}
+	}
+	slices.Sort(next)
 	apierr.WriteJSON(w, assistantwire.ModuleSwitchView{
 		Enabled: append([]string{}, sw.Enabled...), Disabled: sw.Disabled, OptIn: optIn, Loaded: loaded,
-		RestartRequired: !s.modules.MatchesSwitch(off),
+		RestartRequired: !s.modules.MatchesSwitch(off), EnabledAfterRestart: next,
 	})
 }

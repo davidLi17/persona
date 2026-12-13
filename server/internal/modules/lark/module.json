@@ -3,6 +3,9 @@
   "id": "lark",
   "api": 1,
   "origin": "builtin",
+  "categories": ["channels"],
+  "tier": "featured",
+  "host_target": {"kind": "service", "id": "feishu-bot"},
   "title": "Feishu / Lark",
   "feature": "module.lark",
   "hub_routes": [
