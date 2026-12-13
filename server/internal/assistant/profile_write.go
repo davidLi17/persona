@@ -716,6 +716,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.PhoneControl != nil {
 			v.PhoneControl = in.PhoneControl
 		}
+		if in.TokenSpeed != nil {
+			v.TokenSpeed = in.TokenSpeed
+		}
 		if in.NextSuggestions != nil {
 			v.NextSuggestions = in.NextSuggestions
 		}

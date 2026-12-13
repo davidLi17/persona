@@ -594,7 +594,7 @@ internal class NewProviderModel(
     }
 
     /** The form's "Fetch models": the gateway's models; the first fills an empty default model. */
-    suspend fun discoverForm() {
+    suspend fun discoverForm(catalogOnly: Boolean = false) {
         val probe = state.value.formProbe ?: return
         if (state.value.discovering) return
         mutable.update { it.copy(discovering = true, found = null, foundFailure = null) }
@@ -602,6 +602,8 @@ internal class NewProviderModel(
         catch (cancelled: CancellationException) { mutable.update { it.copy(discovering = false) }; throw cancelled }
         catch (error: Exception) { mutable.update { it.copy(discovering = false, foundFailure = failureReasonText(error)) }; return }
         mutable.update { s ->
+            // Opening an existing provider should only populate the browser, never change its saved selection.
+            if (catalogOnly) return@update s.copy(discovering = false, found = result.takeIf { s.formProbe == probe })
             val first = result.models.firstOrNull()?.id
             val draft = (if (s.draft.model.isBlank() && first != null) s.draft.copy(model = first) else s.draft).withFound(result.models)
             s.copy(discovering = false, found = result, draft = draft)

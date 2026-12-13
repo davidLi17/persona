@@ -593,6 +593,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.form(
             JRow(stringResource(R.string.settings_src_model_effort), value = effortLabel, enabled = editable, onClick = onEffort)
         }
     }
+    if (purpose.supports("speed") && (state.provider?.agent == "codex" || state.provider?.id == "launcher.codex" || draft.speed.isNotEmpty())) item("speed") {
+        JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.m)) {
+            JSwitchRow(
+                title = stringResource(R.string.settings_model_profiles_tier_speed_fast),
+                checked = draft.speed == "fast", enabled = editable,
+                onCheckedChange = { onEdit(draft.copy(speed = if (it) "fast" else "")) },
+            )
+        }
+    }
     if (purpose.kind == "launcher" && purpose.supports("permission_mode")) item("permission-mode") {
         val modeLabel = draft.permissionMode.takeIf(String::isNotBlank)?.let { permissionModeDisplayLabel(res, it) }
             ?: stringResource(R.string.settings_src_model_follow_default)

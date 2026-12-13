@@ -275,7 +275,7 @@ internal class ChatPageContent(
 /** ChatPage's assistant trays and the background-fold setting, with their two effects (moved as is). */
 @Composable
 internal fun rememberChatPageTrays(key: SessionKey, chrome: ChatChromeBindings, renderStyle: ChatRenderStyle,
-    connection: ConnectionState?): ChatPageTrays {
+    connection: ConnectionState?, turnState: String?): ChatPageTrays {
     val assistantTrays = remember(key) { AssistantTrayState() }
     val trayApprovingState = remember(key) { mutableStateOf(false) }
     val traySendingState = remember(key) { mutableStateOf(false) }
@@ -288,10 +288,13 @@ internal fun rememberChatPageTrays(key: SessionKey, chrome: ChatChromeBindings, 
     // #4314 "Fold background rounds" (#6595 widens it to the leader conversations): the hub's switch (until read, the
     // value last read this run, else on; on for a hub without it), the main conversation and the hub's leader ids.
     var foldSetting by remember(chrome.assistantManagement, key) { mutableStateOf(BackgroundFoldSetting.lastKnown(key.sessionId)) }
-    LaunchedEffect(chrome.assistantManagement, connection) {
+    var tokenSpeed by remember(chrome.assistantManagement, key) { mutableStateOf(true) }
+    val speedRevision = persona.core.designsystem.LocalAppStyleStore.current?.tokenSpeedChanges?.collectAsStateWithLifecycle()?.value
+    LaunchedEffect(chrome.assistantManagement, connection, key, renderStyle, turnState, speedRevision) {
         if (renderStyle != ChatRenderStyle.Assistant) return@LaunchedEffect
         try {
             chrome.assistantManagement?.config()?.let {
+                tokenSpeed = it.tokenSpeed ?: true
                 foldSetting = BackgroundFoldSetting(it.backgroundFolded, it.main)
                 BackgroundFoldSetting.store(key.sessionId, foldSetting)
             }
@@ -315,7 +318,7 @@ internal fun rememberChatPageTrays(key: SessionKey, chrome: ChatChromeBindings, 
         }
     }
     return ChatPageTrays(assistantTrays, trayApprovingState, traySendingState, trayPlanState, traySendIds,
-        inboxDraftsState, foldsBackground, supervisingConversation)
+        inboxDraftsState, foldsBackground, supervisingConversation, tokenSpeed)
 }
 
 /** What [rememberChatPageTrays] hands back to ChatPage: plain values, and the state objects ChatPage reads and writes. */
@@ -328,6 +331,7 @@ internal class ChatPageTrays(
     val inboxDrafts: State<List<AssistantInboxDraft>>,
     val foldsBackground: Boolean,
     val supervisingConversation: Boolean,
+    val tokenSpeed: Boolean,
 )
 
 /** ChatPage's lines: the projection as presented, with task cards, subagents and model changes (moved as is). */

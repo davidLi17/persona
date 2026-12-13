@@ -691,7 +691,7 @@ private fun ChatPage(inputs: ChatPageInputs) {
     val actions = remember(key) { ChatPageActions() }
     val chromeOverlay = flags.headerOverlay.value || flags.modeOverlay.value || flags.pillOverlay.value || flags.composerOverlay.value
     val requestFolds = rememberRequestFolds()
-    val pageTrays = rememberChatPageTrays(key, chrome, renderStyle, connection)
+    val pageTrays = rememberChatPageTrays(key, chrome, renderStyle, connection, session?.stateSince)
     val pageRequests = rememberChatPageRequests(
         key, chrome, renderStyle, composerService, snapshot, sessionList, machines, allRequests, allMessages, session,
     )
@@ -1333,6 +1333,23 @@ private fun ChatPageBottomBar(
             terminal = ctx.pageFolds.terminal,
             draftSaveError = inputs.statusBindings.draftSaveError,
             activityInHeader = ctx.activityInHeader,
+        )
+        ChatRunningSpeedRow(
+            assistantTpsEnabled = ctx.pageTrays.tokenSpeed,
+            key = ctx.key,
+            session = session,
+            renderStyle = renderStyle,
+            historyOnly = ctx.historyOnly,
+            readOnly = ctx.readOnly,
+            agentChat = ctx.agentChat,
+            machineOnline = ctx.pageRequests.machine?.online,
+            streaming = ctx.snapshot.streamingItemIds.isNotEmpty(),
+            connectionState = ctx.connection,
+            hubConnection = chrome.connection,
+            lastUserId = ctx.lastUserId,
+            items = ctx.viewSnapshot.items,
+            recordedTurnDurations = ctx.viewSnapshot.recordedTurnDurations,
+            turnDurationSeconds = ctx.viewSnapshot.turnDurationSeconds,
         )
         val interactionFeedback = ctx.pageRequests.interactionFeedback.value
         AnimatedVisibility(interactionFeedback != null, exit = fadeOut()) {

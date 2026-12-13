@@ -815,6 +815,11 @@ func (s *Service) allOwnSettings() []ownSetting {
 			Value: `{"provider":"launcher.codex","model":"gpt-6.3-astra","effort":"low","speed":"fast"}; omit unchanged fields; speed is fast or null`},
 			get: func(ctx context.Context) (string, error) { return s.getModelGroupSetting(ctx, phoneModelPurpose) },
 			set: s.setPhoneModel, cardTitle: func(i18n.Lang) string { return "手机操控模型" }},
+		{Setting: Setting{Key: "assistant.token_speed", Title: "Show token speed in Assistant chats", Actions: getSet,
+			About: "Display live and latest-turn output tokens per second in Android Assistant chats. On by default. Does not change model speed.",
+			Value: "true or false"},
+			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.tokenSpeedEnabled(ctx)), nil },
+			set: s.setTokenSpeed},
 		{Setting: Setting{Key: "assistant.phone_control", Title: "Allow remote phone control", Actions: getSet,
 			About: "Allow extensions granted device.relay:phone_control to operate paired Android phones. Off by default. The owner must also enable remote control and grant accessibility on each phone.",
 			Value: "true or false"},
@@ -1286,6 +1291,7 @@ var settingTitles = map[string]string{modulesKey: "title_modules", standingAutho
 	"assistant.main_auto_compact_tokens": "title_main_auto_compact_tokens",
 	"assistant.agy_idle_auto_compact":    "title_agy_idle_auto_compact", "assistant.agy_idle_auto_compact_minutes": "title_agy_idle_auto_compact_minutes", "assistant.agy_idle_auto_compact_tokens": "title_agy_idle_auto_compact_tokens",
 	"assistant.phone_control":             "title_phone_control",
+	"assistant.token_speed":               "title_token_speed",
 	"assistant.idle_release_minutes":      "title_idle_release_minutes",
 	readonlyModeKey:                       "title_readonly_mode",
 	orchestrationPolicyKey:                "title_orchestration_policy",
@@ -2145,6 +2151,18 @@ func (s *Service) setMainHandoffSkipsBackground(ctx context.Context, v json.RawM
 			return i18n.T(l, "assistant-settings_tool.change_main_handoff_skips_background", i18n.Args{"before": before, "after": after})
 		}, func(v *Settings, on bool) { v.MainHandoffSkipsBackground = on },
 		"assistant.main_handoff_skips_background is %v from the next new main conversation (the current one is unchanged).")
+}
+
+func (s *Service) tokenSpeedEnabled(ctx context.Context) bool {
+	v := s.settings(ctx).TokenSpeed
+	return v == nil || *v
+}
+
+func (s *Service) setTokenSpeed(ctx context.Context, v json.RawMessage) (*ownChange, error) {
+	return s.setBoolSetting(ctx, v, s.tokenSpeedEnabled, "assistant.token_speed is unchanged",
+		func(l i18n.Lang, before, after string) string {
+			return i18n.T(l, "assistant-settings_tool.change_token_speed", i18n.Args{"before": before, "after": after})
+		}, func(v *Settings) **bool { return &v.TokenSpeed }, "assistant.token_speed is %v from now on.")
 }
 
 func (s *Service) phoneControlEnabled(ctx context.Context) bool {

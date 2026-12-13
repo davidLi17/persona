@@ -729,7 +729,7 @@ private fun SettingsPageContent(
         "advanced" -> AdvancedSettingsPage(services, detailKey, ::open, back, deviceFeedback)
         "labs" -> LabsPage(services, assistant, connection, onBack = back, footer = deviceFeedback)
         "style" -> JListPage(title = stringResource(R.string.settings_style_title), onBack = back) {
-            item { AppearanceSettings(agentsDisplay = services.agentsDisplay) }
+            item { AppearanceSettings(agentsDisplay = services.agentsDisplay, management = mine.assistantManagement.takeUnless { services.demo }) }
             item { deviceFeedback() }
         }
         "sidebar-pages" -> SidebarPagesSettingsPage(services.sidebarNavigation, services.sidebarOrganizerPages, onBack = back)

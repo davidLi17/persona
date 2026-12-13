@@ -144,6 +144,11 @@ class AppStyleStore(context: Context) {
         false
     }
 
+    // A settings sheet can overlay an active chat. Invalidate its config without sharing values across assistants.
+    private val tokenSpeedRevision = MutableStateFlow(0L)
+    val tokenSpeedChanges = tokenSpeedRevision.asStateFlow()
+    fun tokenSpeedChanged() { tokenSpeedRevision.value++ }
+
     private val currentSidebarChoice = MutableStateFlow(SidebarLayout.fromKeyOrNull(preferences.getString(KEY_SIDEBAR, null)))
     /** Explicit device-local layout choice, or null when automatic (Merged on regular windows, Separate on compact). */
     val sidebarChoice: StateFlow<SidebarLayout?> = currentSidebarChoice.asStateFlow()

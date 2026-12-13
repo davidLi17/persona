@@ -1,4 +1,6 @@
 {
+  "title_token_speed": "在安卓助手对话中显示每秒输出速度",
+  "change_token_speed": "在安卓助手对话中显示每秒输出速度 ({before} → {after})",
   "title_phone_control": "允许远程操控手机",
   "change_phone_control": "允许获授权的扩展查看和操作已配对的安卓手机（{before} → {after}）",
   "title_dashboards": "让 Persona 做仪表盘",
