@@ -4,7 +4,7 @@ import { isChildSessionStep } from "./child-cards";
 import { fileName } from "./files";
 import { isNestedSubagentStep } from "./tasks";
 import { baseToolName } from "./tool-detail";
-import { canonicalMcpToolName, isPersonaTool, mcpServer } from "./turns";
+import { canonicalMcpToolName, isAdvisorCall, isPersonaTool, mcpServer } from "./turns";
 import type { Item } from "./types";
 import type { ToolStep, WorkGroupNode, WorkNode } from "./work-groups";
 
@@ -95,6 +95,7 @@ function sourceKind(name: string, tool: string): Kind | undefined {
 
 /** A real tool's activity; internal prose only helps when short and in the interface language. */
 export function liveToolLabel(use: Item): string {
+  if (isAdvisorCall(use)) return "正在咨询顾问";
   const name = canonicalMcpToolName(use.tool_name) ?? "";
   const tool = baseToolName(name).toLowerCase();
   const input = (use.tool_input ?? {}) as Input;

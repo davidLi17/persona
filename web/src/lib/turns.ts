@@ -467,6 +467,12 @@ export function segmentIdentity(s: Segment): string {
   return seq !== undefined && Number.isFinite(seq) ? `exchange-${seq}` : s.id;
 }
 
+export function isAdvisorCall(use: Item): boolean {
+  const name = use.tool_name ?? "";
+  return name === "advisor" || name === "consult_advisor" || name.endsWith("__consult_advisor") ||
+    (/^(PowerShell|Bash|Shell|shell|exec_command|run_command)$/.test(name) && /\btool\s+consult_advisor\b/.test(String(use.tool_input?.command ?? "")));
+}
+
 // The first line worth showing for a tool call: the command, the file, the pattern…
 export function toolChip(use: Item): string {
   const inp = (use.tool_input ?? {}) as Record<string, unknown>;

@@ -9,7 +9,7 @@ import type { WorkflowCalls } from "../../lib/workflows";
 import type { Step } from "../../lib/turns";
 import { Collapse, cx, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { ActionRow, isAdvisorCall } from "./ActionRow";
+import { ActionRow } from "./ActionRow";
 import { useFreshWords } from "./fresh-words";
 import { inOpenedFold, openFoldRange, useExpanded, useLiveOverride } from "./expanded";
 import { useReveal } from "./search-reveal";
@@ -169,8 +169,7 @@ export const WorkGroup = memo(function WorkGroup({ g, p, limit, liveAnswerTarget
   // instead of the duration title, avoiding a redundant "Worked for Ns" wrapper
   // under a live "Working…" capsule (#20097).
   const thinkingOnlyHeading = p.nested && isThinkingOnlyGroup(g) ? thinkingOnlyTitle() : "";
-  const advising = topLiveCapsule && collectToolSteps(g.children).some((step) => !step.result && isAdvisorCall(step.use));
-  const heading = advising ? "正在咨询顾问" : p.nested && actions?.text ? actions.text : topLiveCapsule && p.liveLabel ? p.liveLabel : thinkingOnlyHeading || groupTitle(g);
+  const heading = p.nested && actions?.text ? actions.text : topLiveCapsule && p.liveLabel ? p.liveLabel : thinkingOnlyHeading || groupTitle(g);
   const [loading, setLoading] = useState(false);
   // a fetch that failed (the hub restarting, the network): the group says so, and "Retry" runs it again
   const [failed, setFailed] = useState(false);

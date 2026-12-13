@@ -10,7 +10,7 @@ import { bytes } from "../../lib/format";
 import { openPanel, useReadOnlyFile, type Panel } from "../../lib/panel";
 import { getSession } from "../../lib/store";
 import { taskBadge, type TaskIndex } from "../../lib/tasks";
-import { ownEntry, personaToolVerb, SUBJECT_KEYS, toolChip, toolDisplayName, toolLabel } from "../../lib/turns";
+import { isAdvisorCall, ownEntry, personaToolVerb, SUBJECT_KEYS, toolChip, toolDisplayName, toolLabel } from "../../lib/turns";
 import type { Item } from "../../lib/types";
 import { toolDurationLabel, toolDurationMs, type ToolStep } from "../../lib/work-groups";
 import { cx, Spinner } from "../../ui/atoms";
@@ -115,12 +115,6 @@ export interface ActionPresentation {
   param?: { text: string; title?: string };
   /** The path of the file the call worked on. */
   file?: string;
-}
-
-export function isAdvisorCall(use: Item): boolean {
-  const name = use.tool_name ?? "";
-  return name === "advisor" || name === "consult_advisor" || name.endsWith("__consult_advisor") ||
-    (COMMAND_TOOLS.has(name) && /\btool\s+consult_advisor\b/.test(str(use.tool_input?.command)));
 }
 
 /** How a call reads in its row (cindy's describeToolUse + extractDisplayParam). */
