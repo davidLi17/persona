@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -41,8 +42,8 @@ func (s *Service) setClaudeAdvisorEnabled(ctx context.Context, raw json.RawMessa
 
 func (s *Service) setClaudeAdvisorModel(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 	var model string
-	if json.Unmarshal(raw, &model) != nil || assistantwire.ClaudeAdvisorRanks[model] < 2 {
-		return nil, errors.New("unsupported Claude advisor model")
+	if json.Unmarshal(raw, &model) != nil || !assistantwire.ValidAdvisor(model) {
+		return nil, errors.New("unsupported advisor model")
 	}
 	v := s.settings(ctx)
 	before := v.advisorModel()

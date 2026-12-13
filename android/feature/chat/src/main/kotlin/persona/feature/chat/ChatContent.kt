@@ -734,7 +734,15 @@ private fun WorkStep(step: WorkItem, session: SessionKey, loader: ImageLoader, o
                 return
             }
             val presentation = toolPresentation(LocalResources.current, call.use.item, LocalToolNames.current).let {
-                if (call.name == "advisor") it.copy(detail = call.result?.text?.lineSequence()?.firstOrNull()) else it
+                when {
+                    call.name == "advisor" -> it.copy(detail = call.result?.text?.lineSequence()?.firstOrNull())
+                    call.name.endsWith("__consult_advisor") -> {
+                        val header = call.result?.text?.lineSequence()?.firstOrNull()
+                        val title = header?.substringBefore(" · ") ?: "正在咨询顾问"
+                        ToolPresentation(title, title, header?.substringAfter(" · "), kind = ToolVerb.Ask, named = true)
+                    }
+                    else -> it
+                }
             }
             val taskBadge = if (call.results.any { it.task?.kind == "agent" })
                 LocalChatTaskIndex.current.badge(call.use.item.toolUseId, concise = true)?.text?.text() else null

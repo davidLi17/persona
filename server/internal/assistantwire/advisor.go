@@ -1,11 +1,20 @@
 package assistantwire
 
 import (
-	"github.com/nwverse/persona/server/internal/proto"
+	"slices"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const DefaultClaudeAdvisor = "claude-fable-5-2"
+
+// The Codex launcher's local GPT options. These never go to Claude's --advisor.
+var CodexAdvisors = []string{"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna"}
+
+func CodexAdvisor(id string) bool { return slices.Contains(CodexAdvisors, id) }
+
+func ValidAdvisor(id string) bool { return CodexAdvisor(id) || ClaudeAdvisorRanks[id] >= 2 }
 
 // Claude Code accepts advisors at or above the executor's rank.
 // https://code.claude.com/docs/en/advisor#choose-an-advisor-model

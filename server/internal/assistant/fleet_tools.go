@@ -199,6 +199,7 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		if assistant {
 			tools = append(tools, s.healthTools(ctx, machine, session)...)
 			tools = append(tools, s.externalSourceTools(ctx, machine, session)...)
+			tools = append(tools, s.advisorTools(ctx, machine, session)...)
 			tools = append(tools, s.ownerDecisionTools(ctx, machine, session)...)
 			tools = append(tools, s.externalWatchTools(ctx, machine, session)...)
 			tools = exttools.FilterMainSpace(s.guardTools(ctx, machine, session, tools), s.ext, s.agentCallerSpace(ctx, machine, session))
@@ -303,7 +304,7 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 	if res, refused := s.inboxVisibilityToolRefusal(ctx, machine, session, origin, name, args); refused {
 		return res
 	}
-	if isExternalSourceTool(name) || isExternalWatchTool(name) || name == ownerDecisionsQuery || name == ownerDecisionEdit {
+	if name == consultAdvisor || isExternalSourceTool(name) || isExternalWatchTool(name) || name == ownerDecisionsQuery || name == ownerDecisionEdit {
 		if !assistant {
 			return proto.TextResult("unknown tool "+name, true)
 		}

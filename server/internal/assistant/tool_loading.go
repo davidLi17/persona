@@ -72,7 +72,7 @@ func (s *Service) withToolLoading(ctx context.Context, self string, tools []prot
 		// Discovery would add a separate tool call to the grant's transcript check.
 		out[i].WorkGuideTool = guide && (slices.Contains(workGuideTools, name) || (taskKernel && slices.Contains(taskKernelToolNames, name))) &&
 			!(cleanRound && (name == "task_plan" || grantSafeTools[name]))
-		eager := slices.Contains(coreTools, name) || (leader && slices.Contains(leaderCoreTools, name)) ||
+		eager := name == consultAdvisor || slices.Contains(coreTools, name) || (leader && slices.Contains(leaderCoreTools, name)) ||
 			(pageRoutine && name == pageToolName)
 		if deferring && taskKernel {
 			// Load the small, frequent task operations up front. The rest stay discoverable.

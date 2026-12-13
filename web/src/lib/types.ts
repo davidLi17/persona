@@ -1402,6 +1402,7 @@ export interface AssistantInfo extends TodoReadMetadata {
    *  of the user's devices, off by default; absent from an older hub (no switch, and Recent leaves them out). */
   claude_advisor_enabled?: boolean;
   claude_advisor_model?: string;
+  codex_advisors?: string[];
   claude_advisor_ranks?: Record<string, number>;
   recent_task_chats?: boolean;
   /** Exact, one-shot owner replies and persistent proposal cards; off by default and absent from an older hub. */

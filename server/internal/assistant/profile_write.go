@@ -62,8 +62,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
-	if in.ClaudeAdvisorModel != "" && assistantwire.ClaudeAdvisorRanks[in.ClaudeAdvisorModel] < 2 {
-		apierr.Write(w, http.StatusBadRequest, errors.New("不支持这个 Claude 顾问模型"))
+	if in.ClaudeAdvisorModel != "" && !assistantwire.ValidAdvisor(in.ClaudeAdvisorModel) {
+		apierr.Write(w, http.StatusBadRequest, errors.New("不支持这个顾问模型"))
 		return
 	}
 	labsSeen, err := normalizeLabsSeen(in.LabsSeen)

@@ -126,6 +126,8 @@ func (s *Service) tool(ctx context.Context, call ToolCall) (ret proto.ToolResult
 	switch call.Name {
 	case "resource_status", "resource_acquire", "resource_get", "resource_renew", "resource_release", "resource_cancel":
 		return s.resourceTool(ctx, call.MachineID, call.SessionID, call.Name, args)
+	case consultAdvisor:
+		return s.toolConsultAdvisor(ctx, call)
 	case "persona_settings":
 		return s.toolPersonaSettings(ctx, call, args) // settings_tool.go
 	case externalSourcesReadTool, externalSourcesWriteTool:

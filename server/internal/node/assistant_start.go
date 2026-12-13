@@ -350,6 +350,9 @@ func (n *Node) claudeAdvisor(launcher, model, advisor string) string {
 		return ""
 	}
 	id := n.claudeModelArg(launcher, model)
+	if assistantwire.CodexAdvisor(advisor) {
+		return advisor
+	}
 	// The native picker sends a tier ("opus") or an empty default even when
 	// its visible label is a concrete model. Resolve the same launcher catalog.
 	if id == "" || isDefaultAlias(id) || isTierAlias(id) {
@@ -417,9 +420,15 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	if guest || round.anchor != "" || (execution.Origin != "" && execution.Origin != "user") {
 		advisor = ""
 	}
+	codexAdvisor := assistantwire.CodexAdvisor(advisor)
 	if advisor != "" {
-		args = append(args, "--advisor", advisor)
-		prompt += "\n用户要求时立即调用 advisor 顾问。重大架构或长期路线选择、方案分歧且证据不足、多轮排查仍找不到根因、判断失误会导致大面积返工，或需要重新定义目标或验收标准时，先咨询顾问。常规事务不咨询。结合证据独立判断并作最终决定。"
+		if codexAdvisor {
+			prompt += "\n当前顾问是 " + advisor + "。请直接调用 mcp__persona__consult_advisor 工具咨询，用 question 概括问题、关键证据和早期背景。工具会附上最近十轮对话并返回顾问原文。"
+		} else {
+			args = append(args, "--advisor", advisor)
+			prompt += "\n请使用原生 advisor 工具咨询顾问。"
+		}
+		prompt += "用户要求时立即咨询。重大架构或长期路线选择、方案分歧且证据不足、多轮排查仍找不到根因、判断失误会导致大面积返工，或需要重新定义目标或验收标准时，先咨询顾问。常规事务不咨询。结合证据独立判断并作最终决定。"
 	}
 	if prompt != "" && !guest {
 		args = append(args, "--append-system-prompt", prompt)
@@ -547,7 +556,7 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		procOrigin = n.assistantOrigin(id)
 	}
 	startEnv := []string{"PERSONA_ASSISTANT=1"}
-	if advisor == "" {
+	if advisor == "" || codexAdvisor {
 		// Ignore a machine-wide advisorModel for this process only.
 		startEnv = append(startEnv, "CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1")
 	}

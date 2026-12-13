@@ -1254,6 +1254,7 @@ type assistantView struct {
 	// ClaudeInteractive is in effect, like DoneNeedsDelivery.
 	ClaudeAdvisorEnabled bool           `json:"claude_advisor_enabled"`
 	ClaudeAdvisorModel   string         `json:"claude_advisor_model"`
+	CodexAdvisors        []string       `json:"codex_advisors"`
 	ClaudeAdvisorRanks   map[string]int `json:"claude_advisor_ranks"`
 	ClaudeInteractive    bool           `json:"claude_interactive"`
 	// Exact owner-action controls are always visible with their effective values on a hub that supports them.
@@ -1383,6 +1384,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ClaudeAdvisorEnabled:         v.advisorEnabled(),
 		ClaudeAdvisorModel:           v.advisorModel(),
 		ClaudeAdvisorRanks:           assistantwire.ClaudeAdvisorRanks,
+		CodexAdvisors:                assistantwire.CodexAdvisors,
 		ClaudeInteractive:            v.ClaudeInteractive != nil && *v.ClaudeInteractive,
 		OwnerReplyApproval:           ownerReplyApprovalOn(v),
 		PersistentOwnerActionCards:   persistentOwnerActionCardsOn(v),
