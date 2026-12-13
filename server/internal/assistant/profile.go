@@ -78,7 +78,8 @@ type Settings struct {
 	Former []FormerMain `json:"former_main,omitempty"`
 	// MainTasksQuiet: tasks the main conversation opens are told only there, not pushed, on the Live Activity or in
 	// task badges (#1731). nil is on (the default); the view always says what is in effect.
-	MainTasksQuiet *bool `json:"main_tasks_quiet,omitempty"`
+	MainTasksQuiet   *bool `json:"main_tasks_quiet,omitempty"`
+	FeishuCardCharts *bool `json:"feishu_card_charts,omitempty"`
 	// SupervisedTasksQuietUnread is opt-in (nil is off, preserving upstream defaults): when true, assistant/leader
 	// dispatched supervised task sessions (agent_start / task_plan) are treated as digested by their supervisor and
 	// stay out of Unread and finished-turn pushes unless escalated (needs_you) or replied to directly by the owner.

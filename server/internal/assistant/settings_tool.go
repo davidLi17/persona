@@ -344,6 +344,10 @@ func (s *Service) allOwnSettings() []ownSetting {
 			Value: "true or false"},
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.startRequestedTasks(ctx)), nil },
 			set: s.setStartRequestedTasks},
+		{Setting: Setting{Key: assistantwire.FeishuCardChartsSetting, Title: "Charts in Feishu cards", Actions: getSet,
+			About: "Show charts on Feishu workbench and briefing cards (on by default). Turning them off keeps the table or text summary.", Value: "true or false"},
+			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.feishuCardCharts(ctx)), nil },
+			set: s.setFeishuCardCharts},
 		{Setting: Setting{Key: "assistant.supervised_tasks_quiet_unread", Title: "Keep supervised task sessions out of Unread", Actions: getSet,
 			About: "off (the default): supervised task sessions (agent_start / task_plan) appear in Unread as usual. " +
 				"on: treat assistant/leader-dispatched supervised task sessions as digested by their supervisor so they stay out of Unread and finished-turn pushes unless escalated (needs_you) or replied to directly by the owner",
@@ -1281,7 +1285,8 @@ func orNone(s string) string {
 
 // settingTitles are the settings' titles for the card the user approves on, in this file's namespace (Title stays
 // what the assistant reads).
-var settingTitles = map[string]string{modulesKey: "title_modules", standingAuthorizationsKey: "title_standing_authorizations", "assistant.notes": "title_notes", "assistant.main_tasks_quiet": "title_main_tasks_quiet", "assistant.supervised_tasks_quiet_unread": "title_supervised_tasks_quiet_unread",
+var settingTitles = map[string]string{assistantwire.FeishuCardChartsSetting: "title_feishu_card_charts",
+	modulesKey: "title_modules", standingAuthorizationsKey: "title_standing_authorizations", "assistant.notes": "title_notes", "assistant.main_tasks_quiet": "title_main_tasks_quiet", "assistant.supervised_tasks_quiet_unread": "title_supervised_tasks_quiet_unread",
 	"assistant.idle_auto_compact": "title_idle_auto_compact", "assistant.idle_auto_compact_minutes": "title_idle_auto_compact_minutes", "assistant.idle_auto_compact_tokens": "title_idle_auto_compact_tokens",
 	"assistant.main_auto_compact_tokens": "title_main_auto_compact_tokens",
 	"assistant.agy_idle_auto_compact":    "title_agy_idle_auto_compact", "assistant.agy_idle_auto_compact_minutes": "title_agy_idle_auto_compact_minutes", "assistant.agy_idle_auto_compact_tokens": "title_agy_idle_auto_compact_tokens",
@@ -1658,6 +1663,17 @@ func (s *Service) setMainTasksQuiet(ctx context.Context, v json.RawMessage) (*ow
 		return i18n.T(l, "assistant-settings_tool.change_main_tasks_quiet", i18n.Args{"before": before, "after": after})
 	}, func(v *Settings) **bool { return &v.MainTasksQuiet },
 		"assistant.main_tasks_quiet is %v for tasks opened from now on (existing ones keep theirs).")
+}
+
+func (s *Service) feishuCardCharts(ctx context.Context) bool {
+	on := s.settings(ctx).FeishuCardCharts
+	return on == nil || *on
+}
+
+func (s *Service) setFeishuCardCharts(ctx context.Context, v json.RawMessage) (*ownChange, error) {
+	return s.setBoolSetting(ctx, v, s.feishuCardCharts, "feishu.card_charts.enabled is unchanged", func(l i18n.Lang, before, after string) string {
+		return i18n.T(l, "assistant-settings_tool.change_feishu_card_charts", i18n.Args{"before": before, "after": after})
+	}, func(v *Settings) **bool { return &v.FeishuCardCharts }, "feishu.card_charts.enabled is %v now.")
 }
 
 func (s *Service) setSupervisedTasksQuietUnread(ctx context.Context, v json.RawMessage) (*ownChange, error) {
