@@ -114,6 +114,47 @@ func (s *Service) routeTask(ctx context.Context, t *PlanTask, origin string) err
 	return nil
 }
 
+// handoffDefaults previews the same placement and model choices as task_plan.
+// New Agent remains responsible for the owner's final choice and permission mode.
+func (s *Service) handoffDefaults(ctx context.Context, todo Todo, fallback string) (*TaskRoute, error) {
+	if len(s.settings(ctx).TaskRoutes) == 0 {
+		return nil, nil
+	}
+	t := PlanTask{TodoID: todo.ID, Parent: todo.PartOf, Project: todo.Project, DirectionID: todo.DirectionID}
+	if todo.PlanID != "" {
+		if plan, err := s.loadPlan(ctx, todo.PlanID); err == nil {
+			for _, task := range plan.Tasks {
+				if task.TodoID == todo.ID {
+					t.WorkRole = task.WorkRole
+					break
+				}
+			}
+		}
+	}
+	if err := s.routeTask(ctx, &t, todo.Origin); err != nil {
+		return nil, err
+	}
+	if cmp.Or(t.Machine, t.Pool, t.Tier, t.Launcher, t.Model, t.Effort, t.Speed) == "" {
+		return nil, nil
+	}
+	if err := s.applyTaskPool(ctx, &t); err != nil {
+		return nil, err
+	}
+	if t.Machine == "" || t.Machine == "auto" {
+		t.Machine = fallback
+	}
+	if !s.placeTask(ctx, &t) {
+		return nil, i18n.Err("assistant-execution.err_start_destination")
+	}
+	if err := s.applyTaskTier(ctx, &t); err != nil {
+		return nil, err
+	}
+	if t.Launcher == "" && cmp.Or(t.Model, t.Effort, t.Speed) != "" {
+		t.Launcher = s.startLauncher(ctx, "")
+	}
+	return &TaskRoute{Machine: t.Machine, Tier: t.Tier, Launcher: t.Launcher, Model: t.Model, Effort: t.Effort, Speed: t.Speed}, nil
+}
+
 func taskRoutesJSON(routes []TaskRoute) string {
 	if len(routes) == 0 {
 		return "[]"

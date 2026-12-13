@@ -12,7 +12,8 @@ import { agentRowKey, agentRowLabel, agentRowMark, agentRowTone, todoChipLabel, 
 import type { NeedsYouItem } from "../../lib/assistant-entries";
 import { field, removeTask, retryKey, retryTask, startFailure, startInFlight, useFeed, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { backgroundWorkLine, type BackgroundWork } from "../../lib/background-work";
-import { acceptedAtRest, awaitsReview, dockAgents, type DockAgent, isCancelled, isRemovable, mostUrgentAgent, openAsk, orphanedLine, personalVerificationAsk, stoppedReason, todoStatus, todoSupervisorLabel, TODO_STATUS_INFO, updateTodo, waitingLine, type Todo, type TodoStatus } from "../../lib/todos";
+import { acceptedAtRest, awaitsReview, dockAgents, type DockAgent, isCancelled, isRemovable, mostUrgentAgent, openAsk, orphanedLine, personalVerificationAsk, stoppedReason, todoStatus, todoSupervisorLabel, TODO_STATUS_INFO, updateTodo, updateTodoReply, waitingLine, type Todo, type TodoStatus } from "../../lib/todos";
+import { sayStillRunning } from "../../lib/still-running";
 import { errorText } from "../../lib/api";
 import { usageLimitLabel } from "../../lib/usage-limit";
 import { openAgent, openTask } from "../../lib/handoff";
@@ -263,11 +264,14 @@ function VerifyPassRow({ todo, rowKey, countsOpenAttr }: { todo: Todo; rowKey?: 
     if (submitting.current) return;
     submitting.current = true;
     setBusy(true);
-    updateTodo(todo.id, { done: true }).then(
-      (updated) => {
+    const manager = todo.manager;
+    updateTodoReply(todo.id, { done: true }, manager).then(
+      ({ todo: updated, stillRunning }) => {
         putTodo({ ...updated, ask: updated.ask });
         void refreshTodos();
-        toast(t("assistant-brief.accepted"), "ok");
+        // passed while its Agent still runs something (#25811): say what, with View and Undo (reopen)
+        const undo = () => void updateTodo(todo.id, { done: false }, manager).then(() => refreshTodos(), () => {});
+        if (!sayStillRunning(stillRunning, todo.title, true, undo)) toast(t("assistant-brief.accepted"), "ok");
       },
       (e) => {
         submitting.current = false;

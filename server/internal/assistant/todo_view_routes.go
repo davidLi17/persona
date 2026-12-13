@@ -288,7 +288,8 @@ func (s *Service) readTodoList(ctx context.Context, briefs bool) (todoListSnapsh
 type todoItem struct {
 	Todo json.RawMessage `json:"todo"`
 	assistantwire.TodoItemDetail
-	Handoff *TodoContextHandoff `json:"handoff,omitempty"`
+	Handoff         *TodoContextHandoff `json:"handoff,omitempty"`
+	HandoffDefaults *TaskRoute          `json:"handoff_defaults,omitempty"`
 }
 
 // viewedTodo is to-do id as GET /api/v1/todos/{id} answers it: its row as the list has it, with its view and its
@@ -419,6 +420,13 @@ func (s *Service) todoViewRoutes() {
 			}
 			if !ext {
 				item.Handoff = s.latestTodoContextHandoff(r.Context(), t.ID)
+			}
+			if fullRole(r) && r.URL.Query().Get("handoff_defaults") == "1" {
+				item.HandoffDefaults, err = s.handoffDefaults(r.Context(), t.Todo, r.URL.Query().Get("machine"))
+				if err != nil {
+					apierr.Write(w, http.StatusBadRequest, err)
+					return
+				}
 			}
 			apierr.WriteJSON(w, item)
 		}

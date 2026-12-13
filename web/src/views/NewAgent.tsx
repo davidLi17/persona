@@ -615,8 +615,12 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
           const expectedSource = preset?.launcher === "codex-app" ? "codex_app" : preset?.launcher === "claude-desktop" ? "claude_desktop" : undefined;
           if (!card && !carry && !touched.current && preset?.machineId === mid && preset.launcher && ls.some((l) => l.name === preset.launcher && (!expectedSource || l.source === expectedSource))) {
             setLauncher(preset.launcher);
-            setModel("");
-            setEffort("");
+            const defaults = preset.taskDefaults;
+            setModel(defaults?.model ?? "");
+            setEffort(defaults?.effort ?? "");
+            if (defaults?.tier) {
+              setTier({ name: defaults.tier, launcher: preset.launcher, model: defaults.model, effort: defaults.effort });
+            }
           }
         })
         // the computer read last only: another one picked meanwhile aborted this read
@@ -1090,9 +1094,11 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     : undefined;
   const speedOptions = startSpeedOptions(speedModel);
   const speedKey = speedOptions && JSON.stringify([mid, startHost, listLauncher, speedModel?.id]);
+  const routeSpeed = preset?.machineId === mid && preset.launcher === listLauncher && !touched.current
+    ? preset.taskDefaults?.speed : undefined;
   const speed = speedOptions?.some(({ id }) => id === speedChoice?.value) && speedChoice?.key === speedKey
     ? speedChoice?.value
-    : "standard";
+    : speedOptions?.find(({ id }) => id === routeSpeed)?.id ?? "standard";
   useEffect(() => {
     setSpeedChoice((choice) => choice?.key === speedKey ? choice : undefined);
   }, [speedKey]);

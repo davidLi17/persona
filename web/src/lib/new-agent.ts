@@ -168,6 +168,7 @@ export interface NewAgentPreset {
   /** Prefer the source's host and launcher when the chosen computer still offers them. */
   host?: string;
   launcher?: string;
+  taskDefaults?: { tier?: string; model?: string; effort?: string; speed?: string };
   /** The exact native desktop project selected by the source page. */
   desktopProjectId?: string;
   /** Messages forwarded to a new Agent (#3899; several at once, #3838): their card over the first message, which carries
