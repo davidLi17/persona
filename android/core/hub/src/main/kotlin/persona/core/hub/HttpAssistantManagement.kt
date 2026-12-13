@@ -367,6 +367,14 @@ class HttpAssistantManagement private constructor(
     override suspend fun runs(): List<Run> = assistant("GET", "runs").let { reply ->
         reply.list<Run>(if (reply["run_states"] is JsonArray) "run_states" else "runs")
     }
+    override suspend fun previewCron(expression: String): CronPreview =
+        JsonCodec.decodeFromJsonElement(
+            request("GET", listOf("api", "v1", "assistant", "tasks", "cron"), query = mapOf("cron" to expression)),
+        )
+    override suspend fun revokeTaskStartGrant(id: String, kind: String?): ScheduledTask {
+        val body = kind?.trim()?.takeIf(String::isNotEmpty)?.let { buildJsonObject { put("kind", it) } }
+        return assistant("DELETE", "tasks", taskId(id), "start-grant", body = body).task()
+    }
     override suspend fun notes(): AssistantNotes = JsonCodec.decodeFromJsonElement(assistant())
     override suspend fun setNotes(text: String) { assistant("PUT", body = buildJsonObject { put("notes", text) }) }
     override suspend fun memory(): List<MemoryFile> = assistant("GET", "memory").list("files")
