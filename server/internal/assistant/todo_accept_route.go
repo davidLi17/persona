@@ -168,7 +168,11 @@ func (s *Service) todoAcceptRoute() {
 		}
 		if result.delivery == "pending" {
 			reply.Delivered = "pending"
-			apierr.WriteBody(w, http.StatusAccepted, map[string]any{"ok": true, "delivered": "pending"})
+			body := map[string]any{"ok": true, "delivered": "pending"}
+			if reply.StillRunning != nil {
+				body["still_running"] = reply.StillRunning
+			}
+			apierr.WriteBody(w, http.StatusAccepted, body)
 			return
 		}
 		if result.undelivered != nil {

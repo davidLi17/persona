@@ -30,8 +30,12 @@ import { agentRefOf, paneAgentOf, paneDotState, primaryActiveAgent as primaryOf,
 import { TaskPanes, TaskSessionPane, TasksSessionToggle } from "./TaskSessionPane";
 import { setTaskSessionFolded, showTaskAgent, useShownTaskAgentRef, type TaskPaneLayout } from "./tasks-session-layout";
 import { todoStageIndex } from "../../lib/todo-stage";
-import { askOptions, askTake, openAsk, type AskResponse, type TodoAgent, type TodoImage } from "../../lib/todos";
+import { useStore } from "../../lib/store";
+import { askOptions, askTake, openAsk, type AskResponse, type Todo, type TodoAgent, type TodoImage } from "../../lib/todos";
+import { HandoverDialog } from "../../features/todos/dialogs/lazy-dialogs";
 import { Button, cx, Dialog, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
+import type { TaskAcceptReply } from "../../features/tasks";
+import { sayStillRunning } from "../../lib/still-running";
 import { AttachmentTray } from "../../ui/AttachmentTray";
 import { Icon, type IconName } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
@@ -729,6 +733,30 @@ export function TaskDetailView({
 
   const task = detail?.task;
   const targetManager = task?.manager || requestedManager || undefined;
+  // Hand to an Agent (D4, #24893): the To-dos page's own dialog, on the to-do with the task's id (one ledger, one id)
+  const [handingOver, setHandingOver] = useState(false);
+  // its chunk once there is a button to press, off the first screen
+  const offersHandOver = Boolean(canWrite && detail?.task && !isTerminalTaskPhase(detail.task.phase) && !detail.task.agents.some((a) => !a.released_at && !a.dismissed_at));
+  useEffect(() => {
+    if (offersHandOver) void HandoverDialog.preload();
+  }, [offersHandOver]);
+  const machines = useStore((s) => s.machines);
+  const handoverTodo = useMemo<Todo | undefined>(
+    () =>
+      task && {
+        id: task.id,
+        title: task.title,
+        notes: task.notes,
+        created_at: task.created_at,
+        updated_at: task.updated_at,
+        done_at: task.done_at,
+        start_error: task.start_error,
+        agents: task.agents,
+        item_type: "task",
+        ...(task.manager ? { manager: task.manager } : {}),
+      },
+    [task],
+  );
   const notesBody = task?.notes?.trim() ?? "";
 
   useLayoutEffect(() => {
@@ -896,17 +924,27 @@ export function TaskDetailView({
     [busyAction, onMutated, reload],
   );
 
+  const undoClose = useCallback(() => {
+    if (!task || owner !== credentialOwner()) return;
+    void editTask(task.id, { done: false }, targetManager).then((r) => {
+      applyTaskWrittenToCache(r.task);
+      onMutated?.();
+      reload();
+    }, (e) => toast(errorText(e), "error"));
+  }, [task, owner, targetManager, onMutated, reload]);
+
   const toggleDone = useCallback(() => {
     if (!task || !canWrite) return;
     const nextDone = !isTerminalTaskPhase(task.phase);
     void runAction("done", async () => {
       const reply = await editTask(task.id, { done: nextDone }, targetManager);
       applyTaskWrittenToCache(reply.task);
-      toast(t(nextDone ? "tasks-core.marked_done" : "tasks-core.reopened"), "ok");
+      // closed while its Agent still runs something (#25811): say what, with View and Undo
+      if (!nextDone || !sayStillRunning(reply.still_running, task.title, false, undoClose)) toast(t(nextDone ? "tasks-core.marked_done" : "tasks-core.reopened"), "ok");
       onMutated?.();
       reload();
     });
-  }, [task, canWrite, runAction, targetManager, onMutated, reload]);
+  }, [task, canWrite, runAction, targetManager, onMutated, reload, undoClose]);
 
   const toggleQuiet = useCallback(() => {
     if (!task || !canWrite) return;
@@ -969,7 +1007,9 @@ export function TaskDetailView({
 
   // What an answer the hub took says (#25289): on its way while recorded and not yet with the Agent, recorded for the
   // supervisor when no Agent could take it, answered once the Agent has it.
-  const answeredToast = (delivered: string | undefined) => {
+  const answeredToast = (reply?: TaskAcceptReply) => {
+    if (task && sayStillRunning(reply?.still_running, task.title, true, undoClose)) return;
+    const delivered = reply?.delivered;
     const taken = answerTaken(delivered);
     if (taken === "pending") toast(t("assistant-brief.recorded_pending_delivery"));
     else toast(t(taken === "recorded" ? "assistant-brief.recorded_not_delivered" : "tasks-core.ask_answered"), "ok");
@@ -981,7 +1021,7 @@ export function TaskDetailView({
       const res = decisionAskId && ask.outcome === "decide"
         ? await answerTaskAsk(task.id, decisionAskId, { option }, targetManager)
         : await acceptTask(task.id, { asked_at: ask.asked_at, option }, targetManager);
-      answeredToast(res?.delivered);
+      answeredToast(res);
       onMutated?.();
       reload();
     });
@@ -993,7 +1033,7 @@ export function TaskDetailView({
       const res = decisionAskId && ask.outcome === "decide"
         ? await answerTaskAsk(task.id, decisionAskId, { response }, targetManager)
         : await acceptTask(task.id, { asked_at: ask.asked_at, response }, targetManager);
-      answeredToast(res?.delivered);
+      answeredToast(res);
       onMutated?.();
       reload();
     });
@@ -1006,7 +1046,7 @@ export function TaskDetailView({
     void runAction("ask-text", async () => {
       const res = await answerTaskAsk(task.id, decisionAskId, { text }, targetManager);
       setAskReplyText("");
-      answeredToast(res?.delivered);
+      answeredToast(res);
       onMutated?.();
       reload();
     });
@@ -1015,8 +1055,8 @@ export function TaskDetailView({
   const acceptCurrentAsk = () => {
     if (!task || !ask || !canWrite) return;
     void runAction("accept", async () => {
-      await acceptTask(task.id, { asked_at: ask.asked_at }, targetManager);
-      toast(t("tasks-core.ask_answered"), "ok");
+      const reply = await acceptTask(task.id, { asked_at: ask.asked_at }, targetManager);
+      answeredToast(reply);
       onMutated?.();
       reload();
     });
@@ -1637,19 +1677,57 @@ export function TaskDetailView({
                   </Button>
                 )}
               </>
+            ) : canWrite && !terminal ? (
+              <>
+                {/* nobody works on it: hand it to an Agent first, as the To-dos page does; Complete steps back */}
+                <Button
+                  tone="primary"
+                  size="sm"
+                  icon="hand"
+                  testId="task-hand-over"
+                  onClick={() => setHandingOver(true)}
+                  className="whitespace-nowrap"
+                >
+                  {t("tasks-core.action_hand_over")}
+                </Button>
+                <Button
+                  tone="secondary"
+                  size="sm"
+                  icon="check"
+                  busy={busyAction === "done"}
+                  testId="task-toggle-done"
+                  onClick={toggleDone}
+                  className="whitespace-nowrap"
+                >
+                  {t("tasks-core.action_complete")}
+                </Button>
+              </>
             ) : canWrite ? (
               <Button
                 tone="primary"
                 size="sm"
-                icon={terminal ? "undo" : "check"}
+                icon="undo"
                 busy={busyAction === "done"}
                 testId="task-toggle-done"
                 onClick={toggleDone}
                 className="whitespace-nowrap"
               >
-                {terminal ? t("tasks-core.action_reopen") : t("tasks-core.action_complete")}
+                {t("tasks-core.action_reopen")}
               </Button>
             ) : null}
+            {handoverTodo && handingOver && (
+              <HandoverDialog
+                key={handoverTodo.id}
+                open={handingOver}
+                todo={handoverTodo}
+                kind="task"
+                machines={machines}
+                onClose={() => {
+                  setHandingOver(false);
+                  reload();
+                }}
+              />
+            )}
 
             <span data-testid="task-detail-more-menu" className="inline-flex">
               <IconButton
