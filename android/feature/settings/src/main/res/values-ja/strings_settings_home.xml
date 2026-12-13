@@ -70,7 +70,7 @@
     <string name="settings_hide_agent_introduced_unread_saving">未読フィルター設定を保存中…</string>
     <string name="settings_home_integrations">連携と拡張機能</string>
     <string name="settings_home_integrations_detail">チャットチャネル、コネクタ、受信箱のソース、拡張機能</string>
-    <string name="settings_search_integrations_aliases">連携 拡張機能 チャネル チャットチャネル コネクタ 受信箱のソース 購読 マーケット プラグイン メール スマホ Feishu Lark WeChat GitHub 送信履歴</string>
+    <string name="settings_search_integrations_aliases">モジュール 組み込み機能 連携 拡張機能 チャネル チャットチャネル コネクタ 受信箱のソース 購読 マーケット プラグイン メール スマホ Feishu Lark WeChat GitHub 送信履歴</string>
     <string name="settings_integrations_intro">組み込みサービス、チャットチャンネル、データソース、インストール済み拡張機能をまとめて管理します。</string>
     <string name="settings_integrations_filter_all">すべて</string>
     <string name="settings_integrations_filter_attention">対応が必要</string>

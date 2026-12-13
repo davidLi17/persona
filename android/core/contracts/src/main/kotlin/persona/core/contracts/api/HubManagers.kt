@@ -42,6 +42,10 @@ interface HubManagers {
 
     /** `DELETE /api/v1/managers/{id}`: its token stops working at once (an installing one's code is void). */
     suspend fun delete(id: String)
+
+    /** `POST /api/v1/managers/{id}/restart`: requests a controlled restart of the named manager. */
+    suspend fun restart(id: String): ManagerRestartResult =
+        throw UnsupportedOperationException("Manager restart unavailable")
 }
 
 /** A manager name the hub accepts: 1 to 40 characters once trimmed. */
@@ -237,6 +241,8 @@ data class HubManager(
     val hidden: Boolean = false,
     /** This connected assistant publishes a canonical counts view (`counts` WS messages); absent while offline or on older builds. */
     @SerialName("counts_view") val countsView: Boolean? = null,
+    /** Pure `/api/v1/assistant/capabilities` catalog support; absent (false) on older managers. */
+    @SerialName("capabilities_catalog_v1") val capabilitiesCatalogV1: Boolean = false,
 ) {
     val isInstalling: Boolean get() = !installing.isNullOrBlank()
 }
@@ -296,6 +302,14 @@ data class ManagerCode(
 /** Ready-made install commands with the code in them; either may be missing. */
 @Serializable
 data class ManagerCommands(val service: String? = null, val docker: String? = null)
+
+/** `POST /api/v1/managers/{id}/restart`: controlled restart receipt for the named manager. */
+@Serializable
+data class ManagerRestartResult(
+    val ok: Boolean = false,
+    val manager: String = "",
+    val mode: String? = null,
+)
 
 /**
  * The manager the hub requests made inside it are for (an inbox item's, docs/assistant/managers.md "Clients"): the connection

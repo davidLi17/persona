@@ -70,7 +70,7 @@
     <string name="settings_hide_agent_introduced_unread_saving">Saving Unread noise setting…</string>
     <string name="settings_home_integrations">Integrations &amp; Extensions</string>
     <string name="settings_home_integrations_detail">Chat channels, connectors, inbox sources, and extensions</string>
-    <string name="settings_search_integrations_aliases">integrations extensions channels connectors inbox sources subscriptions marketplace plugins mail email phone Lark Feishu WeChat GitHub sent as you</string>
+    <string name="settings_search_integrations_aliases">modules built-in capabilities integrations extensions channels connectors inbox sources subscriptions marketplace plugins mail email phone Lark Feishu WeChat GitHub sent as you</string>
     <string name="settings_integrations_intro">Manage built-in services, chat channels, data sources, and installed extensions in one place.</string>
     <string name="settings_integrations_filter_all">All</string>
     <string name="settings_integrations_filter_attention">Needs attention</string>
