@@ -6,6 +6,7 @@
 // conversation; a link, a task and an Agent stay until closed (they are not tied to the conversation they came from).
 import { createContext, useContext, useSyncExternalStore } from "react";
 import type { DiffScope } from "./comments";
+import type { MessagePinRole } from "./message-pins";
 import { followSubagentLink } from "./subagent-link";
 
 /** Maximum number of previous panels kept in the side-panel back stack. */
@@ -110,7 +111,11 @@ export type Panel =
   | { kind: "screen"; mid: string }
   /** An Inbox chat item's conversation (views/inbox/chat-panel.ts): the item page hands the chat over by its item key
    *  (lib/inbox.ts itemKey) and the panel draws it, beside the item instead of under it (the owner, 2026-12-01). */
-  | { kind: "inbox-chat"; key: string };
+  | { kind: "inbox-chat"; key: string }
+  /** A conversation message opened beside the chat for side-by-side reading (#25420): reads live text from
+   *  `useMessagePins(mid, sid)` when pinned, or falls back to the carried snapshot so opening from the message menu
+   *  works smoothly without pinning first or extra network calls. Session-scoped: closes on conversation switch. */
+  | { kind: "message"; mid: string; sid: string; id: string; lineId?: string; role?: MessagePinRole; text?: string; excerpt?: string; ts?: string; speaker?: string };
 
 /** Files and Git state belongs to a directory even when that workspace has no Agent/session ID. */
 export function directoryPanelKey(panel: { mid: string; sid: string; cwd: string }): string {
@@ -170,6 +175,7 @@ function panelTargetKey(p: Panel): string {
     case "sides":
     case "background":
     case "subagent":
+    case "message":
       return `${p.kind}:${p.mid}/${p.sid}`;
     case "file":
       return `file:${p.mid}:${p.path}${p.readOnly ? ":ro" : ""}`;
@@ -274,7 +280,11 @@ export function togglePanel(p: Panel) {
   const c = current;
   const sameKind = c && c.kind === p.kind && (
     c.kind === "usage"
-    || ("mid" in c && "mid" in p && c.mid === p.mid && ("sid" in c && "sid" in p ? c.sid === p.sid : true))
+    || (
+      "mid" in c && "mid" in p && c.mid === p.mid
+      && ("sid" in c && "sid" in p ? c.sid === p.sid : true)
+      && (c.kind === "message" && p.kind === "message" ? c.id === p.id : true)
+    )
   );
   openPanel(sameKind ? null : p, { push: false });
 }

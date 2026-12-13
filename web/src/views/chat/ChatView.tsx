@@ -133,7 +133,7 @@ import { ChatSidebarButton } from "../ShellSwitch";
 import { appArchiveDeps, offerSessionDelete, restoreAgent, useArchived } from "../../lib/agent-archives";
 import { UltracodeLostNote } from "./Ultracode";
 import { isUltracodeQueued, ultracodeQueueDone } from "../../lib/ultracode";
-import { ChatActionsContext, liveValue, type ChatActions } from "./chat-actions";
+import { ChatActionsContext, liveValue, registerChatActions, type ChatActions } from "./chat-actions";
 import { preloadQueuePanel, QueueStrip } from "./QueueStrip";
 import type { QueueCandidate, QueueSnapshot } from "./queue-entries";
 import { acceptQueuedIds, ownQueuedSlice, partitionPendingForRender, promoteDequeuedToHandoff, removeWithdrawnQueuedIds, setQueuedRemoving } from "./queue-handoff";
@@ -181,6 +181,10 @@ import { currentLanguage, t } from "../../i18n";
 import { lazyDialog, lazyOverlay } from "../LazyOverlay";
 import { AssistantUpdateSlot } from "./AssistantUpdateSlot";
 import { ConversationTopicsSlot } from "./ConversationTopicsSlot";
+import { PinnedAnchorSlot } from "./PinnedAnchorSlot";
+import type { ReturnPosition } from "./PinnedAnchorBar";
+import { registerPinJumper, type MessagePin, type PinJumpTarget } from "../../lib/message-pins";
+const PinnedSidePanelAction = lazy(() => import("./PinnedAnchorBar").then((m) => ({ default: m.PinnedSidePanelAction })));
 import { askChoice } from "../../lib/node-ask";
 import type { RewindEditIntent, RewindEditSnapshot } from "./RewindEditController";
 
@@ -1897,6 +1901,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // internalCompactIds tracks only `/compact` messages sent by that recovery flow (not user slash commands).
   const deliveredPayloads = useRef(new Map<string, OutgoingPayload>());
   const internalCompactIds = useRef(new Set<string>());
+  const [pinSendEpoch, setPinSendEpoch] = useState(0);
   // true: it went, or it stays in the chat as a failed bubble (`failed`); false: it never went and nothing shows it
   const deliver = useCallback(
     async (
@@ -1921,6 +1926,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         const recent = deliveredPayloads.current;
         if (recent.size >= 20) recent.delete(recent.keys().next().value!);
         recent.set(id, { text: out.text, images: out.images.map((img) => ({ mime: img.mime, data: img.data })) });
+        setPinSendEpoch((n) => n + 1);
       }
       const flight = beginMessageSend(mid, sid, id, out.text);
       const queueing = !backgroundEndedRef.current && queuesWhileWorking(row) && !out.sendNow && !out.edit && !meta?.afterRewind &&
@@ -2723,7 +2729,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     else toast(t("chat-chatview.search_origin_changed"));
   };
   const railJump = useCallback(
-    async (lineId: string, indexed?: IndexedJump) => {
+    async (lineId: string, indexed?: IndexedJump, pinItemId?: string) => {
       const current = beginNavigation();
       const target = indexed?.input;
       const epoch = trNow.current.replaceEpoch;
@@ -2732,13 +2738,19 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         epoch !== trNow.current.replaceEpoch ||
         (!allowLoaded && Boolean(indexed?.history && trNow.current.history && indexed.history !== trNow.current.history));
       const locate = () => {
+        if (pinItemId && scroller.current) {
+          const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(pinItemId) : pinItemId.replace(/["\\]/g, "\\$&");
+          const matches = scroller.current.querySelectorAll<HTMLElement>(`[data-items~="${escaped}"]`);
+          const exact = [...matches].find((el) => el.matches("[data-answer], [data-user-bubble]")) ?? matches[0];
+          if (exact) return { y: exact.getBoundingClientRect().top, value: exact };
+        }
         const owner = target ? lineOfItem(linesNow.current, trNow.current.items, target.id) : lineId;
         const row = owner ? scroller.current?.querySelector<HTMLElement>(`[data-line="${CSS.escape(owner)}"]`)?.firstElementChild : null;
         return row instanceof HTMLElement ? { y: row.getBoundingClientRect().top, value: row } : null;
       };
       const landOn = (row: HTMLElement) => {
         landRow(row, -12);
-        lightRow(row.querySelector<HTMLElement>("[data-hit-target]") ?? row);
+        lightRow(row.matches("[data-answer]") ? row : (row.querySelector<HTMLElement>("[data-hit-target]") ?? row));
         return true;
       };
       if (cancelled(true)) return false;
@@ -3122,6 +3134,44 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const jumpToTopicItem = useCallback((itemId: string) => {
     landTarget(itemId, true, beginNavigation());
   }, [beginNavigation, landTarget]);
+  const jumpToPinnedMessage = useCallback((pin: PinJumpTarget) => {
+    const sc = scroller.current;
+    if (sc) {
+      const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(pin.id) : pin.id.replace(/["\\]/g, "\\$&");
+      const matches = sc.querySelectorAll<HTMLElement>(`[data-items~="${escaped}"]`);
+      const exact = [...matches].find((el) => el.matches("[data-answer], [data-user-bubble]")) ?? matches[0];
+      if (exact) {
+        beginNavigation();
+        landRow(exact, -16);
+        lightRow(exact.matches("[data-answer]") ? exact : (exact.querySelector<HTMLElement>("[data-hit-target]") ?? exact));
+        return;
+      }
+    }
+    return landTarget(pin.id, true, beginNavigation());
+  }, [beginNavigation, landRow, lightRow, landTarget]);
+  useEffect(() => {
+    if (notFound || !mid || !sid) return;
+    return registerPinJumper(mid, sid, jumpToPinnedMessage);
+  }, [notFound, mid, sid, jumpToPinnedMessage]);
+  const renderPinExtraActions = useCallback((pin: MessagePin) => (
+    <Suspense fallback={null}>
+      <PinnedSidePanelAction mid={mid} sid={sid} pin={pin} speaker={actions.speaker} panelDrawn={panelDrawn} />
+    </Suspense>
+  ), [mid, sid, actions.speaker, panelDrawn]);
+  const returnFromPin = useCallback((point: ReturnPosition) => {
+    const sc = scroller.current;
+    if (!sc) return;
+    beginNavigation();
+    if (point.line) {
+      const row = chatLineRow(sc, point.line);
+      if (row) {
+        landRow(row, -(point.offset ?? 0));
+        return;
+      }
+    }
+    follow(false);
+    glideTo(() => point.scrollTop);
+  }, [beginNavigation, follow, glideTo, landRow]);
   // a message to open the chat at: a search hit's (`?at=`, #6283) or a forward card's original (#3899, lib/forward.ts
   // jumpWhenOpen). Brought into view once the transcript is in and holds it; one further up is paged back for, as "Load
   // earlier and keep searching" does (at most SEARCH_PAGES pages, the reader scrolling away or another landing stops
@@ -3584,6 +3634,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const addCommentImages = useCallback<CommentImagePicker>(async (target, files, signal) => {
     await commentImagesRef.current?.(target, files, signal);
   }, []);
+  const commentImagePicker = canCompose && !composerDisabled && !editingLast ? addCommentImages : undefined;
+  useEffect(() => {
+    if (notFound || !mid || !sid) return;
+    return registerChatActions(mid, sid, { actions, onAddCommentImages: commentImagePicker });
+  }, [notFound, mid, sid, actions, commentImagePicker]);
   const composerBlocked = gate.blocked ?? noRowBlock;
   const agentCompactBlocked = Boolean(composerDisabled || composerBlocked || hasTaskRoute);
   // Assistant compaction calls the hub HTTP endpoint directly, so composer send disables (e.g. offlineLine) do not gate it.
@@ -3794,6 +3849,18 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           }}
         />
       )}
+      {!notFound && (
+        <PinnedAnchorSlot
+          mid={mid}
+          sid={sid}
+          scroller={scrollEl}
+          onJumpToPin={jumpToPinnedMessage}
+          onReturnToEnd={toEnd}
+          onReturnToPosition={returnFromPin}
+          sendEpoch={pinSendEpoch}
+          extraActions={!inPanel && !embedded ? renderPinExtraActions : undefined}
+        />
+      )}
       <div className="relative min-h-0 flex-1">
         <ChatActionsContext.Provider value={actions}>
         <div ref={scrollRef} onScroll={onScroll} data-chat-scroll data-chat-draft-key={draftKey} data-chat-context-window={detached || undefined} className="relative h-full overflow-y-auto [overflow-anchor:none]">
@@ -3967,7 +4034,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               </Suspense>
             ) : <ChatTail {...slotPage} />}
           </div>
-          <Suspense fallback={null}><CommentMarks scroller={scroller} jump={landRow} visitMessage={visitCommentMessage} onAddImages={canCompose && !composerDisabled && !editingLast ? addCommentImages : undefined} /></Suspense>
+          <Suspense fallback={null}><CommentMarks scroller={scroller} jump={landRow} visitMessage={visitCommentMessage} onAddImages={commentImagePicker} /></Suspense>
         </div>
         {/* NavRail uses the natural right gutter beside the centered transcript, where the user's own messages sit. */}
         {railOn && (

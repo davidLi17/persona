@@ -74,6 +74,8 @@ describe("the memory", () => {
     expect(belongsTo({ kind: "link", url: "https://example.com" }, A)).toBe(false);
     expect(belongsTo({ kind: "background", mid: "m1", sid: "a" }, A)).toBe(true);
     expect(belongsTo({ kind: "background", mid: "m1", sid: "a" }, B)).toBe(false);
+    expect(belongsTo({ kind: "message", mid: "m1", sid: "a", id: "a1#0" }, A)).toBe(true);
+    expect(belongsTo({ kind: "message", mid: "m1", sid: "a", id: "a1#0" }, B)).toBe(false);
     expect(belongsTo(gitA, null)).toBe(false);
   });
 });
@@ -154,6 +156,19 @@ describe("moving between sessions", () => {
     expect(getPanel()).toBeNull();
     show(A);
     expect(getPanel()).toEqual({ kind: "background", mid: "m1", sid: "a" });
+  });
+
+  it("closes A's message reading panel when switching sessions without persisting its snapshot (#25420)", () => {
+    const msgA: Panel = { kind: "message", mid: "m1", sid: "a", id: "a1#0", text: "Long reference reply" };
+    show(A);
+    act(() => openPanel(msgA));
+    expect(getPanel()).toEqual(msgA);
+    show(B);
+    expect(getPanel()).toBeNull();
+    // Returning to A does not reopen the closed ephemeral message panel or store its payload in panel memory.
+    show(A);
+    expect(getPanel()).toBeNull();
+    expect(sessionStorage.getItem("persona.panel.back")).toBeNull();
   });
 
   it("brings it back through a page that is not a session", () => {
@@ -361,5 +376,16 @@ describe("moving between Persona chats", () => {
     expect(getPanel()).toEqual(screen);
     show("A");
     expect(getPanel()).toEqual(screen);
+  });
+
+  it("closes a Persona chat's message reading panel on switching to another chat (#25420)", () => {
+    const msgA: Panel = { kind: "message", mid: "persona", sid: "A", id: "a1#0", text: "Reference answer" };
+    show("A");
+    act(() => openPanel(msgA));
+    expect(getPanel()).toEqual(msgA);
+    show("B");
+    expect(getPanel()).toBeNull();
+    show("A");
+    expect(getPanel()).toBeNull();
   });
 });
