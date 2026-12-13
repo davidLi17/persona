@@ -23,6 +23,7 @@ Defaults to Main launcher/model/effort; user sets permissions. `fresh_each_run`:
       "type": "string",
       "description": "existing id to edit"
     },
+    "tags": { "type": "array", "items": { "type": "string", "maxLength": 64 }, "maxItems": 16, "description": "Labels, trimmed and deduplicated in order. Omit to keep existing tags; [] clears them." },
     "title": {
       "type": "string",
       "description": "short title, e.g. 早报"

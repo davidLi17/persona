@@ -31,6 +31,7 @@ For recurring work on a supervised to-do, pass `todo_id` (don't guess; omit keep
       "type": "string",
       "description": "self-contained instructions"
     },
+    "tags": { "type": "array", "items": { "type": "string", "maxLength": 64 }, "maxItems": 16, "description": "Labels, trimmed and deduplicated in order. Omit to keep existing tags; [] clears them." },
     "title": {
       "type": "string",
       "description": "short app label"

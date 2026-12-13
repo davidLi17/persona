@@ -54,6 +54,9 @@ type StartGrant struct {
 func (t Task) grantBasis(binding ...ModelBinding) string {
 	parts := []string{strings.TrimSpace(t.Prompt), t.MachineID, t.SessionID, t.Space,
 		strconv.FormatBool(t.Facts), strconv.FormatBool(t.Report)}
+	if t.EveryRunNotice || t.Push != pushEvery {
+		parts = append(parts, "push", t.Push, strconv.FormatBool(t.EveryRunNotice))
+	}
 	// An owner can turn a literal example into a selected reference without changing its bytes.
 	if t.PromptSelections {
 		parts = append(parts, "prompt_selections")
@@ -73,6 +76,37 @@ func (t Task) grantBasis(binding ...ModelBinding) string {
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:])
+}
+
+// ScheduledBriefingAllowed: the task's own first-turn notify_user is a scheduled briefing delivery, and the hub may
+// let it through push grading. An owner-approved every-run notice stays valid only while the task is what the owner
+// approved, and a built-in morning / evening routine with facts is allowed in its default shape.
+func (t Task) ScheduledBriefingAllowed() bool {
+	if t.pushesOnlyAsked() || t.PageID != "" || !(t.EveryRunNotice || t.Facts) {
+		return false
+	}
+	if t.NoticeGrant != "" && t.NoticeGrant == t.NoticeBasis() {
+		return true
+	}
+	if t.ID == "morning" || t.ID == "evening" {
+		for _, lang := range []i18n.Lang{i18n.ZhHans, i18n.En, i18n.Ja} {
+			for _, builtIn := range tasksFrom(defaultRoutines(lang), nil) {
+				if t.ID == builtIn.ID && t.NoticeBasis() == builtIn.NoticeBasis() {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// NoticeBasis names the task configuration a scheduled-briefing notice grant is given under: changing any of these
+// drops the grant rather than letting an unapproved edit keep the exemption.
+func (t Task) NoticeBasis() string {
+	config, _ := json.Marshal([]any{t.ID, t.Title, t.grantBasis(), t.Repeat, t.Time, t.Weekdays,
+		t.Cron, t.EveryMinutes, t.Inbox, t.TodoID, t.Delivery})
+	digest := sha256.Sum256(config)
+	return hex.EncodeToString(digest[:])
 }
 
 // grantEligible: t's rounds can use a grant at all (and its cards offer one): nothing the hub adds to their prompt
@@ -105,6 +139,9 @@ func dropEditedTaskGrants(previous, tasks []Task) {
 		}
 	}
 	for i := range tasks {
+		if tasks[i].NoticeGrant != "" && tasks[i].NoticeGrant != tasks[i].NoticeBasis() {
+			tasks[i].NoticeGrant = ""
+		}
 		if old, ok := bases[tasks[i].ID]; ok && tasks[i].StartGrant != nil && old != tasks[i].grantBasis() {
 			tasks[i].StartGrant = nil
 		}
@@ -260,9 +297,11 @@ func (s *Service) scheduleGrantRoutes() {
 // schedRound is a round the hub sent for scheduled task task into a conversation: what task_plan from that
 // conversation checks its turn against (scheduledRoundOf). In memory only: after a hub restart a round's plan asks.
 type schedRound struct {
-	task  string
-	at    time.Time
-	basis string
+	task     string
+	at       time.Time
+	basis    string
+	label    string
+	briefing bool
 }
 
 // roundTTL bounds how long after it was sent a round's turn may still hand out work under its schedule's grant.
@@ -271,7 +310,7 @@ const roundTTL = 2 * time.Hour
 func roundKey(machine, session string) string { return machine + "\x00" + session }
 
 // noteRound records that the hub is sending a round of task into session on machine.
-func (s *Service) noteRound(machine, session, task, basis string, at time.Time) {
+func (s *Service) noteRound(machine, session, task, basis string, at time.Time, snapshot ...Task) {
 	if machine == "" || session == "" {
 		return
 	}
@@ -283,7 +322,27 @@ func (s *Service) noteRound(machine, session, task, basis string, at time.Time) 
 	k := roundKey(machine, session)
 	// Its own earlier round there is over by now (one round of a task at a time, sched.begin): this one replaces it.
 	list := slices.DeleteFunc(s.sched.rounds[k], func(r schedRound) bool { return r.task == task || at.Sub(r.at) > roundTTL })
-	s.sched.rounds[k] = append(list, schedRound{task: task, at: at, basis: basis})
+	round := schedRound{task: task, at: at, basis: basis}
+	if len(snapshot) == 1 && snapshot[0].ID == task {
+		round.label = snapshot[0].label()
+		round.briefing = snapshot[0].ScheduledBriefingAllowed()
+	}
+	s.sched.rounds[k] = append(list, round)
+}
+
+// ScheduledBriefingTurn reports whether the turn under way in session on machine is a scheduled briefing's own first
+// turn, whose notify_user may carry the scheduled-briefing grading exemption.
+func (s *Service) ScheduledBriefingTurn(ctx context.Context, machine, session string) bool {
+	round, ok := s.liveRound(machine, session, time.Now())
+	if !ok || !round.briefing {
+		return false
+	}
+	items, ok := s.lastTurnItems(ctx, machine, session)
+	if !ok {
+		return false
+	}
+	_, turn := splitLastTurn(items)
+	return roundTurn(turn, round.at, round.label)
 }
 
 // endRound forgets task's round in session once its turn ended (watchScheduledRun), and its clean mark.

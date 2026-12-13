@@ -104,6 +104,7 @@ go server/internal/chatsearch core
 go server/internal/assistant/commandgate core
 go server/internal/assistant/conversationtopics core
 go server/internal/assistant/conversationtopics/conversationtopicsadapt core
+go server/internal/assistant/conversationtopics/topicprogress core
 go server/internal/assistant/custody core
 go server/internal/assistant/custody/custodyadapt core
 go server/internal/assistant/externalbinding core

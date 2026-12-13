@@ -66,6 +66,26 @@ There is no protocol-floor change; older hubs ignore the optional capability and
 keep the conservative behavior for older nodes.
 
 
+## Scheduled task tags
+
+Scheduled tasks accept an optional `tags: string[]` on `POST /api/v1/assistant/tasks`,
+`PUT /api/v1/assistant/tasks/{id}` and `PATCH /api/v1/assistant/tasks/{id}`.
+The server trims surrounding whitespace, drops empty labels and deduplicates case-sensitively in first-seen order.
+After normalization, each tag has at most 64 Unicode code points and a task has at most 16 tags; invalid input returns 400.
+Omitting the field on edit preserves saved tags; `[]` or `null` clears them. Old stored tasks appear with `tags: []` in the task list.
+Old clients may ignore the new field, and Web treats a missing field from an older hub as an empty list.
+
+`GET /api/v1/assistant/tasks?tag=<label>` returns tasks containing that exact case-sensitive label after trimming the query.
+An omitted or blank filter returns the complete existing list; an unknown label returns an empty list.
+The Web page shows tags with the existing pill styling and offers an All/tag filter without changing its complete-list cache.
+Notifications and task titles are unchanged.
+
+The `schedule_routine` and `schedule_followup` MCP tools accept the same optional array.
+The existing CLI, from an OS-verified assistant process, can set or replace it with repeatable flags (normal manager consent still applies):
+`personad tool schedule_routine '{"id":"task_example"}' --tag work --tag daily`.
+Flags override a JSON `tags` field; `--tag=` clears tags, and omitting flags preserves the JSON payload.
+Native client editing, badges and filters remain gaps tracked in issue #28758 and the cross-client inventory.
+
 ## Authentication
 
 - Tell Health (#14714) adds only `POST /api/v1/assistant/health/tell` to the watch's `answer` allowlist. Full devices may also call it; no extension scope opens it. Neighboring paths and other methods remain forbidden to the watch. See "Tell Health".
@@ -6926,6 +6946,7 @@ in plan order (a task without `todo_id` did not start and has no link); no extra
 //          "accept":[{"id":"<to-do id>","title","detail"?:"what changed","from"?,"link"?,"waited_s","asked_at":"…","handled"?:true,"verdict"?:"the verdict line","outcome"?:"done|cannot|decide","recommend"?:"…"}],  // to-dos waiting to be verified, or whose conclusion waits for the owner, the longest waiting first. On reads, handled:true means that exact round has ended.
 //          "later"?:[{"id":"<question id>","title":"what was asked (a line)","from"?,"link"?:"<the Agent's chat>","machine_id"?,"session_id"?,"waited_s"}],"later_total"?:3,  // questions Agents left for a briefing (urgent false), the oldest first, at most 10; both left out when the queue is empty; the Handled button posts the id to POST /api/v1/later/{id}/handled
 //          "progress":[{"id":"<to-do id>","title","stage"?:"plan|develop|review|merge|deploy|verify","stage_kind"?:"code|general"}],"progress_total":2,  // open to-dos whose Agents are working, the longest open first, at most 8
+//          "topic_progress"?:[{"conversation_id","topic_id","title","status","changed"?,"why"?,"next"?,"evidence_item_ids"?,"todo_id"?,"target_conversation_id"?,"source_item_id"?,"next_action"?,"blockers"?,"milestones"?}]  // additive current Conversation Topics deltas; linked next/blockers are canonical Journey facts, omitted when empty and excluded from extension feed projections
 //          "setup"?:[{"id":"delegate|standing_authorizations|task_trust|triage_decide|triage_auto_continue|triage_wake|leaders|review_sample|independent_review|supervisor_tier",
 //                     "setting":"agents.delegate","count":4,"minutes"?:31,"text":"the whole line, in the hub's language","link"?:"<its settings page in the web app>"}]}
 //         setup (#5085, `docs/assistant/assistant.md` ("Recommended setup")): which mechanism that is off would have removed how many (`count`) of the last 7 days' asks or

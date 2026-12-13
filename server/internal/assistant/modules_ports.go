@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/topicprogress"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -20,7 +21,7 @@ import (
 // modulePorts wires the narrow core ports (modapi.Ports) this Service serves to loaded modules.
 func (s *Service) modulePorts() modapi.Ports {
 	return modapi.Ports{
-		Tasks:    briefTaskPort{s: s},
+		Tasks:    briefTaskPort{s: s, BriefingPort: topicprogress.NewBriefingPort(s.scheduledTaskSpace, s.store, s.logf, conversationTopicJourneyReader(s), s.id)},
 		Todos:    briefTodoPort{s: s},
 		Inbox:    briefInboxPort{s: s},
 		Later:    briefLaterPort{s: s},
@@ -57,7 +58,10 @@ func fromBriefBoardRow(r modapi.BriefBoardRow) boardRow {
 
 // ---- TaskPort ----
 
-type briefTaskPort struct{ s *Service }
+type briefTaskPort struct {
+	s *Service
+	topicprogress.BriefingPort
+}
 
 func (p briefTaskPort) BotLang(ctx context.Context) string          { return string(p.s.botLang(ctx)) }
 func (p briefTaskPort) WebBase(ctx context.Context) string          { return p.s.webBase(ctx) }

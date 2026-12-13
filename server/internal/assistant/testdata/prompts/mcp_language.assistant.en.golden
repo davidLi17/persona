@@ -229,6 +229,15 @@
           "type": "string",
           "description": "self-contained instructions"
         },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "maxItems": 16,
+          "description": "Labels, trimmed and deduplicated in order. Omit to keep existing tags; [] clears them."
+        },
         "title": {
           "type": "string",
           "description": "short app label"
@@ -341,6 +350,15 @@
         "id": {
           "type": "string",
           "description": "existing id to edit"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "maxItems": 16,
+          "description": "Labels, trimmed and deduplicated in order. Omit to keep existing tags; [] clears them."
         },
         "title": {
           "type": "string",

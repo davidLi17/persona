@@ -847,13 +847,13 @@ func TestConversationTopicsSourceIndexShortRefsAndCompatibility(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := idx.resolve(tc.candidate)
+			got, ok := idx.Resolve(tc.candidate)
 			if ok != tc.ok || got != tc.want {
 				t.Fatalf("resolve(%+v) = (%q, %v), want (%q, %v)", tc.candidate, got, ok, tc.want, tc.ok)
 			}
 		})
 	}
-	if !idx.isNonWritableExisting("topic-owner") || !idx.isNonWritableExisting("topic-deleted") || idx.isNonWritableExisting("topic-existing") {
+	if !idx.NonWritableExisting("topic-owner") || !idx.NonWritableExisting("topic-deleted") || idx.NonWritableExisting("topic-existing") {
 		t.Fatal("non-writable existing topic classification failed")
 	}
 }

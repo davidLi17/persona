@@ -61,6 +61,9 @@ func (d *DB) PutConversationDeletion(ctx context.Context, machine, session strin
 					return err
 				}
 			}
+			if _, err = tx.Exec(ctx, `DELETE FROM assistant_conversation_topic_progress WHERE logical_conversation_id=$1`, c.SessionID); err != nil {
+				return err
+			}
 			if _, err = tx.Exec(ctx, `DELETE FROM logical_conversations WHERE machine_id=$1 AND session_id=$2`, c.MachineID, c.SessionID); err != nil {
 				return err
 			}
