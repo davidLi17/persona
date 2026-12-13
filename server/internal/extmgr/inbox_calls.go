@@ -386,6 +386,9 @@ func (h *Manager) inboxConfigView(ctx context.Context) (assistantwire.InboxConfi
 		out.Visibility = h.cfg.Inbox.Visibility
 	}
 	out.Agent.Enabled = twin.Enabled
+	if twin.AutoDraft.Enabled {
+		out.AutoDraft = &twin.AutoDraft
+	}
 	out.LarkAccount = h.inboxLarkAccount(ctx)
 	out.AgentPrefixes, out.AgentPrefixesUnreadable = h.inboxAgentPrefixes()
 	if h.mail != nil {

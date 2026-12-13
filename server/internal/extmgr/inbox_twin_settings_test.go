@@ -72,7 +72,7 @@ func TestInboxTwinSettingsHTTP(t *testing.T) {
 			t.Errorf("accepted invalid value %q: %d %v", body, code, out)
 		}
 	}
-	if code, _ := call(t, mux, http.MethodPut, inboxTwinPath, h.cfg.Token, `{"enabled":false}`+strings.Repeat(" ", 1024)); code != http.StatusRequestEntityTooLarge {
+	if code, _ := call(t, mux, http.MethodPut, inboxTwinPath, h.cfg.Token, `{"enabled":false}`+strings.Repeat(" ", 32768)); code != http.StatusRequestEntityTooLarge {
 		t.Errorf("oversized body returned %d", code)
 	}
 	if len(notifications) != 2 {
@@ -176,5 +176,34 @@ func TestInboxTwinToolRequiresApproval(t *testing.T) {
 	}
 	if cards != 2 {
 		t.Fatalf("approval cards: %d, want 2", cards)
+	}
+}
+
+func TestInboxAutoDraftSettings(t *testing.T) {
+	ctx := t.Context()
+	h := newTestManager(t)
+	h.store = newMemStore()
+	mux := h.routes()
+	cfg, err := h.inboxConfigView(ctx)
+	if err != nil || cfg.AutoDraft != nil {
+		t.Fatalf("default %v: %v", cfg.AutoDraft, err)
+	}
+	code, view := call(t, mux, http.MethodPut, inboxTwinPath, h.cfg.Token, `{"auto_draft":{"enabled":true,"delay_seconds":45,"rules":[{"source":"mail","tag":"sender","value":"test@example.org","mode":"auto"}]}}`)
+	if code != 200 {
+		t.Fatalf("web save %d %v", code, view)
+	}
+	cfg, err = h.inboxConfigView(ctx)
+	if err != nil || cfg.AutoDraft == nil || cfg.AutoDraft.DelaySeconds != 45 || len(cfg.AutoDraft.Rules) != 1 || cfg.AutoDraft.Since.IsZero() {
+		t.Fatalf("web config %v: %v", cfg.AutoDraft, err)
+	}
+	hubOf(h).answer = func(ix proto.Interaction) proto.Resolution { yes := true; return proto.Resolution{Allow: &yes} }
+	if _, err := h.personaSettings(ctx, "example", "example", json.RawMessage(`{"action":"set","key":"inbox.agent.auto_draft","value":{"enabled":false,"delay_seconds":30,"rules":[{"source":"mail","tag":"sender","value":"test@example.org","mode":"manual"}]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	code, view = call(t, mux, http.MethodGet, inboxTwinPath, h.cfg.Token, "")
+	raw, _ := json.Marshal(view["auto_draft"])
+	var d assistantwire.InboxAutoDraft
+	if code != 200 || json.Unmarshal(raw, &d) != nil || d.Enabled || d.DelaySeconds != 30 || len(d.Rules) != 1 || d.Rules[0].Mode != "manual" {
+		t.Fatalf("tool -> web %d %s", code, raw)
 	}
 }

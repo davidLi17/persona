@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -256,6 +257,12 @@ func (s *Service) suggestFrom(ctx context.Context, sessionID string, in suggestI
 		b.mu.Unlock()
 		return "", nil, nil, false, err
 	}
+	auto := handoffTo(it, sessionID)
+	automatic := from != nil && auto != nil && auto.AutoDraft
+	if automatic && (in.Kind != SuggestReply || in.Follow != nil || in.Reported != nil || in.Handback || len(in.Changes) > 0) {
+		b.mu.Unlock()
+		return "", nil, nil, false, errCannotReply
+	}
 	if from != nil && in.Kind == SuggestTodo {
 		b.mu.Unlock()
 		return "", nil, nil, false, errTodoFromHandoff
@@ -417,6 +424,13 @@ func (s *Service) suggestFrom(ctx context.Context, sessionID string, in suggestI
 			return "", nil, nil, false, replyPolicySuggestionErr(snap, errReplyPolicyStaleSnapshot)
 		}
 		policySnap = snap
+	}
+	if automatic {
+		auto = handoffTo(it, sessionID)
+		if auto == nil || !auto.AutoDraft || !auto.PendingSuggestion || auto.SourceOf != suggestionReplyTarget(it) || it.OwnerResponse != nil || it.RepliedOf == it.Last || ownSend(it, "") || autoDraftMode(cfg.AutoDraft, it) != "auto" || currentSuggestion(it) != nil || b.policyTwin(it) == TwinNever {
+			b.mu.Unlock()
+			return "", nil, nil, false, errSuggestionStale
+		}
 	}
 	now := time.Now().UTC()
 	w := beginWrite(it)
@@ -585,6 +599,7 @@ suggestionKept:
 	}
 	id := it.ID
 	version := it.SuggestSeq
+	title := it.Title
 	b.settle(w)
 	b.mu.Unlock()
 	// An undone suggestion gets no card, and the conversation hears it failed: the inbox must not promise what a
@@ -593,7 +608,9 @@ suggestionKept:
 	if s.saveWrites(ctx, []*inboxWrite{w}, "its suggestion"); w.undone {
 		return id, nil, from, titleIgnored, errInboxNotPersisted
 	}
-	if sent, err := s.autoSendSuggestion(ctx, id, version); sent || err != nil {
+	if automatic {
+		s.push(ctx, inboxautoagent.BuildReadyNotification(s.lang(ctx), id, title, in.Text, in.Note, from.MachineID, from.SessionID, version))
+	} else if sent, err := s.autoSendSuggestion(ctx, id, version); sent || err != nil {
 		return id, nil, from, titleIgnored, err
 	}
 	if card != nil {

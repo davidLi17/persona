@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -15,6 +16,9 @@ import (
 
 // inboxBook is the inbox's state.
 type inboxBook struct {
+	autoDraftAlarm  inboxautoagent.WakeAlarm
+	autoDraftConfig *assistantwire.InboxAutoDraft // under mu, for the ordinary twin pass
+
 	draftAgentStarting    inboxcontext.DraftAgentTracker
 	lang                  func() i18n.Lang // the user's language, for the reasons it writes on items (nil: the default)
 	larkAccount           int              // lark.account (InboxConfig.LarkAccount); zero is primary account 1

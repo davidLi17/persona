@@ -50,6 +50,11 @@ const (
 )
 
 type InboxItem struct {
+	// ResponseTierOf and AutoDraftOf bind the classification and launch to a single source position.
+	ResponseTier   assistantwire.InboxResponseTier `json:"response_tier,omitempty"`
+	ResponseTierOf string                          `json:"response_tier_of,omitempty"`
+	AutoDraftOf    string                          `json:"auto_draft_of,omitempty"`
+
 	ID          string     `json:"id"`
 	Source      string     `json:"source"` // lark | mail
 	Kind        string     `json:"kind"`
@@ -314,6 +319,7 @@ func (it *InboxItem) listed() InboxItem {
 	c.SuggestionAttempts = listedSuggestionAttempts(it.SuggestionAttempts)
 	c.Context, c.Last, c.TriagedAt, c.BodyOf, c.JudgedAt, c.Rules, c.ArrivedOf, c.FolderOf = "", "", "", "", "", "", "", ""
 	c.TriageRev, c.SettledOf, c.RuleOf, c.RepliedOf = 0, "", "", ""
+	c.ResponseTierOf, c.AutoDraftOf = "", ""
 	c.OwnerResponse = nil
 	c.ReplyContentSources, c.ReplyContextTruncated = nil, false
 	c.VisibilityContentRefs = nil

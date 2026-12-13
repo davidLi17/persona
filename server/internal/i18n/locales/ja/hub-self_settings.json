@@ -1,6 +1,7 @@
 {
   "title_inbox_rules": "受信トレイの仕分けルール",
   "title_agent_rules": "受信トレイのタスク関連付けルール",
+  "title_inbox_auto_draft": "受信箱の自動下書き",
   "title_inbox_twin": "AI 分身",
   "inbox_twin_read_only": "このハブの AI 分身設定は読み取り専用です。",
   "inbox_twin_value": "AI 分身をオンにするかオフにするかを選択してください。",

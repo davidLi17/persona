@@ -157,6 +157,7 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 		return nil
 	case v.state == "":
 		it.Tier, it.Reason = v.tier, v.reason
+		it.setResponseTier(v.responseTier)
 		if !keepsWords(it) { // a title and summary the assistant or the user wrote stay
 			it.Summary = v.summary
 		}
@@ -263,6 +264,7 @@ var triageStates = []string{triageUnconfigured, triagePaused, triageFailed, tria
 // triageVerdict is the model's answer about one item, or (state) why there is none.
 type triageVerdict struct {
 	tier, summary, reason string
+	responseTier          string
 	urgent                bool   // someone waits, a deadline is near (action only)
 	state                 string // "" when answered
 	why                   string // the state for people: "model out of quota"
@@ -310,11 +312,15 @@ func (s *Service) triageModelIn(ctx context.Context, input, rules string, timeou
 	extContext = append(extContext, s.inboxMemoryContext(ctx, input)...) // memory_extension_source.go
 	system := prompts.RenderInboxTriage(prompts.InboxTriage{Owner: hello.Owner, Rules: rules, Language: answerLanguage(hello.Locale),
 		Context: extContext})
+	if s.inboxConfig(ctx).AutoDraft != nil {
+		system += autoDraftTriageInstruction
+	}
 	var out struct {
-		Tier    string `json:"tier"`
-		Summary string `json:"summary"`
-		Reason  string `json:"reason"`
-		Urgent  bool   `json:"urgent"`
+		ResponseTier string `json:"response_tier"`
+		Tier         string `json:"tier"`
+		Summary      string `json:"summary"`
+		Reason       string `json:"reason"`
+		Urgent       bool   `json:"urgent"`
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	err := s.inboxModelJSON(cctx, purposeTriage, system, input, 0, &out)
@@ -330,6 +336,7 @@ func (s *Service) triageModelIn(ctx context.Context, input, rules string, timeou
 		}
 	case out.Tier == TierAction || out.Tier == TierFYI || out.Tier == TierNoise:
 		v.tier, v.summary, v.reason = out.Tier, clip(oneLine(out.Summary), 80), clip(oneLine(out.Reason), 30)
+		v.responseTier = out.ResponseTier
 		v.urgent = out.Urgent && out.Tier == TierAction
 	case modelUnconfigured(err):
 		v.state, v.why = triageUnconfigured, i18n.T(l, "assistant-inbox_triage.unconfigured")
