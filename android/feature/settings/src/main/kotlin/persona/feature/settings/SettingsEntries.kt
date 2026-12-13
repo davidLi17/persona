@@ -121,6 +121,10 @@ data class SettingsServices(
     val hubOps: HubOpsApi? = null,
     /** Push grading, held pushes, attention mode & task attention prefs; null resolves from Hilt when paired. */
     val pushGrading: PushGradingApi? = null,
+    /** Pure `/api/v1/assistant/capabilities` catalog API (per-manager scoped); null in demo or older call sites. */
+    val capabilitiesCatalog: CapabilitiesCatalogApi? = null,
+    /** Per-manager built-in module switches (`GET`/`PUT /api/v1/assistant/modules`); null in demo or older call sites. */
+    val assistantModules: AssistantModulesApi? = null,
 )
 
 fun EntryProviderScope<NavKey>.settingsEntries(navigator: Navigator, services: SettingsServices? = null) {

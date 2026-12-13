@@ -70,7 +70,7 @@
     <string name="settings_hide_agent_introduced_unread_saving">正在保存未读降噪设置…</string>
     <string name="settings_home_integrations">集成与扩展</string>
     <string name="settings_home_integrations_detail">对话渠道、连接器、收件箱来源与扩展</string>
-    <string name="settings_search_integrations_aliases">集成 扩展 渠道 对话渠道 连接器 收件箱来源 订阅 市场 扩展市场 插件 邮箱 邮件 手机 飞书 微信 GitHub 代发记录</string>
+    <string name="settings_search_integrations_aliases">模块 模块开关 内置能力 系统内置 集成 扩展 渠道 对话渠道 连接器 收件箱来源 订阅 市场 扩展市场 插件 邮箱 邮件 手机 飞书 微信 GitHub 代发记录</string>
     <string name="settings_integrations_intro">统一管理内置服务、对话渠道、数据源与已安装扩展。</string>
     <string name="settings_integrations_filter_all">全部</string>
     <string name="settings_integrations_filter_attention">需要处理</string>
