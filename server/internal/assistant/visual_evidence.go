@@ -627,6 +627,14 @@ func (s *Service) readVisualScreenshotBytes(ctx context.Context, t Todo, ss visu
 		if rootErr == nil && pathErr == nil && pathStrictlyUnderAny(realPath, []string{realRoot}) {
 			return readContainedLocalImage(realRoot, realPath)
 		}
+		// Windows EvalSymlinks can leave a directory junction unresolved.
+		// Match the directory identity, then open only the relative suffix
+		// through the trusted root, never through the alias.
+		if rootErr == nil && proto.WindowsPath(cleanPath) {
+			if rel, ok := decisionJunctionPath(realRoot, cleanPath); ok {
+				return readContainedLocalImage(realRoot, rel)
+			}
+		}
 	}
 	// Never read uncontained arbitrary paths from the assistant host's filesystem or personal home
 	// directories. Remote agent artifacts require an absolute canonical path strictly inside a
@@ -648,6 +656,19 @@ func (s *Service) readVisualScreenshotBytes(ctx context.Context, t Todo, ss visu
 		return "", nil, "invalid_path", errors.New("image path is outside the task's bound agent workspace")
 	}
 	return s.readTaskMachineImage(ctx, machine, normPath)
+}
+
+func decisionJunctionPath(root, file string) (string, bool) {
+	want, err := os.Stat(root)
+	if err != nil || !want.IsDir() || proto.NodeSame(root, proto.NodeDir(root)) {
+		return "", false
+	}
+	for dir := filepath.Dir(file); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if info, err := os.Stat(dir); err == nil && os.SameFile(want, info) {
+			return resolveRelUnderRoot(dir, dir, file)
+		}
+	}
+	return "", false
 }
 
 // visualEvidenceRemoteTarget resolves the remote task-bound machine and its valid non-root agent
