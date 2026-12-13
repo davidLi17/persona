@@ -389,7 +389,15 @@ func (e *workspaceExecutor) materialize(ctx context.Context, r *taskworkspace.In
 	if err := e.save(); err != nil {
 		return "persistence_failed"
 	}
-	if _, err := e.git(ctx, r.CommonDir, args...); err != nil {
+	var handled bool
+	var err error
+	if e.n != nil && r.Input.Local != nil && e.n.worktreeBuildCache.Load() {
+		handled, err = e.n.tryCowAddWorktree(ctx, worktreeMainCheckout(ctx, r.CommonDir), r.Path, args...)
+	}
+	if !handled {
+		_, err = e.git(ctx, r.CommonDir, args...)
+	}
+	if err != nil {
 		return "worktree_failed"
 	}
 	id, err := workspaceFileID(r.Path)
@@ -806,6 +814,9 @@ func (e *workspaceExecutor) cleanup(ctx context.Context, req taskworkspace.Reque
 			if req.Force {
 				args = append(args, "--force")
 			}
+			if e.n != nil {
+				e.n.harvestWorktreeTargetCache(ctx, r.Path)
+			}
 			// Detach directory links before Git walks ignored dependencies on Windows.
 			if err := detachWorktreeNodeModules(r.Path); err != nil {
 				return e.fail("cleanup_failed", "cleanup", r.RepoID, r.Path)
@@ -817,6 +828,9 @@ func (e *workspaceExecutor) cleanup(ctx context.Context, req taskworkspace.Reque
 				return e.fail("cleanup_failed", "cleanup", r.RepoID, r.Path)
 			}
 			r.Removed = true
+			if e.n != nil {
+				e.n.pruneOrphanWorktreeCacheByCommon(ctx, r.CommonDir)
+			}
 			if err := e.save(); err != nil {
 				return e.fail("persistence_failed", "cleanup", r.RepoID, r.Path)
 			}

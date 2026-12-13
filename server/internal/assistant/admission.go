@@ -74,7 +74,7 @@ const (
 type AdmissionSettings struct {
 	// Enabled nil means on. Set it false to switch the whole gate off without redeploying.
 	Enabled *bool `json:"enabled,omitempty"`
-	// LoadPerCore refuses when load1 exceeds cores times this (4 by default).
+	// LoadPerCore refuses on non-macOS machines when load1 exceeds cores times this (4 by default).
 	LoadPerCore *float64 `json:"load_per_core,omitempty"`
 	// MaxSwapPercent refuses when swap usage reaches this percent (80 by default) while less than a quarter of memory
 	// is available. Fixed-swap systems compare swap_used against swap_total; macOS compares swap_used against 40% of
@@ -261,10 +261,16 @@ func percentOr(v *float64, def float64) float64 {
 // limitsFor resolves the lines for machineID and the starting task's direction and project.
 func (s *Service) limitsFor(ctx context.Context, machineID, direction, project string, cfg AdmissionSettings) admissionLimits {
 	hubMachine := s.settings(ctx).MachineID
-	minMemory := positiveOr64(cfg.MinMemoryBytes, admissionMinMemoryBytes)
+	normalFloor, hubFloor := admissionMinMemoryBytes, admissionHubMinMemory
+	if s.devs != nil {
+		if m, _, _ := s.devs.MachineResources(machineID); m != nil && machinePlatformOS(m) == "darwin" {
+			normalFloor, hubFloor = 4<<30, 4<<30
+		}
+	}
+	minMemory := positiveOr64(cfg.MinMemoryBytes, normalFloor)
 	maxProcs := positiveOrInt(cfg.MaxClaudeProcs, admissionMaxClaudeProcs)
 	if machineID == hubMachine {
-		minMemory = positiveOr64(cfg.HubMinMemoryBytes, admissionHubMinMemory)
+		minMemory = positiveOr64(cfg.HubMinMemoryBytes, hubFloor)
 		maxProcs = positiveOrInt(cfg.HubMaxClaudeProcs, admissionHubMaxClaudeProcs)
 	}
 	if over, ok := cfg.Machines[machineID]; ok {
@@ -450,7 +456,7 @@ func (s *Service) machineViolationWith(p *placement, machineID string, lim admis
 		hit(admissionMessage("assistant-tasks.admission_procs", i18n.Args{
 			"count": *facts.claudeProcs + claims, "limit": lim.maxProcs}))
 	}
-	if facts.load1 != nil && *facts.load1 > float64(facts.cores)*lim.loadPerCore {
+	if facts.os != "darwin" && facts.load1 != nil && *facts.load1 > float64(facts.cores)*lim.loadPerCore {
 		hit(admissionMessage("assistant-tasks.admission_load", i18n.Args{
 			"load": fmt.Sprintf("%.1f", *facts.load1), "cores": facts.cores, "multiplier": lim.loadPerCore}))
 	}

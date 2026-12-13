@@ -127,5 +127,19 @@
   "sidebar_main_tasks_title": "侧栏主对话展开任务",
   "sidebar_main_tasks_hint": "在宽屏侧栏里，主对话行和常驻行一样，可以展开查看在办任务及其 Agent。",
   "sidebar_main_tasks_activation": "立即生效。",
-  "sidebar_main_tasks_rollback": "关闭后侧栏立即恢复原样。"
+  "sidebar_main_tasks_rollback": "关闭后侧栏立即恢复原样。",
+  "worktree_build_cache_title": "让 Git 工作树复用构建文件",
+  "worktree_build_cache_hint": "默认关闭。开启后，新建 Git 工作树可复用项目已经下载或构建的文件，减少准备时间。",
+  "worktree_build_cache_scope": "适用于所有设备上的当前助手，仅影响开启后新建的 Git worktree。",
+  "worktree_build_cache_activation": "磁盘支持节省空间的复制方式时，Persona 会用它复制可复用的文件。其他磁盘会尽可能共用第三方软件包，其余文件仍在各工作树中分别构建。",
+  "worktree_build_cache_rollback": "随时可以关闭。关闭后新建的 worktree 会恢复为各自构建缓存，已有的 worktree 和代码不受影响。",
+  "worktree_build_cache_saved": "已保存，新建的 Git worktree 将使用此设置。",
+  "worktree_build_cache_unsupported": "请更新此助手后再修改该设置。",
+  "mac_prevent_idle_sleep_title": "防止 Mac 空闲休眠",
+  "mac_prevent_idle_sleep_hint": "让 Mac 在无人操作时也能继续运行 Agent。屏幕仍可熄灭和锁定，使用电池时会增加耗电。",
+  "mac_prevent_idle_sleep_scope": "已连接到当前助手的 Mac 常驻节点。",
+  "mac_prevent_idle_sleep_activation": "在线时立即生效，离线时下次连接生效。",
+  "mac_prevent_idle_sleep_rollback": "关闭后恢复系统的空闲休眠策略。",
+  "mac_prevent_idle_sleep_saved": "已保存 Mac 休眠设置。",
+  "mac_prevent_idle_sleep_unsupported": "请更新此助手后再修改该设置。"
 }

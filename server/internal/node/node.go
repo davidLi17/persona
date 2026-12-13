@@ -154,6 +154,9 @@ type Node struct {
 
 	personaStartedSessionsOnly atomic.Bool
 	sessionListingPending      atomic.Bool
+	worktreeBuildCache         atomic.Bool
+	worktreeCacheSweepRunning  atomic.Bool
+	SetIdleSleepHold           func(bool)
 	sessionConfigReady         chan struct{} // closed once this connection receives its initial session policy
 	assistantConfigReady       chan struct{} // closed by the first full node.configure
 	// Program is what bin is (nodeproto.ProgramPersonad / ProgramPersonaNode), for node.info; "" says nothing.
@@ -811,7 +814,8 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	go n.watchPorts(ctx)
 	go n.modelRecoveryLoop(ctx)
 	go n.closeFinishedLoop(ctx) // finished Agents' terminals after their grace period (finished_close.go)
-	go n.keepProbesFresh(ctx)   // a message after a quiet spell finds its launcher's probe fresh (#9097)
+	go n.runWorktreeCacheSweepLoop(ctx)
+	go n.keepProbesFresh(ctx) // a message after a quiet spell finds its launcher's probe fresh (#9097)
 	n.startTodoTokensReconciler(ctx)
 	defer n.starts.close()
 	defer n.switches().leave(n) // the records of a switch still running go to the next connection's Node
@@ -1852,6 +1856,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			AgyIdleCompaction *assistantwire.AgyIdleCompaction `json:"agy_idle_compaction"`
 			// PendingInteractionSessions: session IDs on this machine currently holding pending hub interaction cards
 			// (ask_user / approval), so idle auto-compaction does not compact sessions waiting on the user.
+			WorktreeBuildCache         *bool     `json:"worktree_build_cache"`
+			MacPreventIdleSleep        *bool     `json:"mac_prevent_idle_sleep"`
 			PendingInteractionSessions *[]string `json:"pending_interaction_sessions"`
 			// BotmuxOwnerUnionID: the BotMux Owner Union ID of Settings › Agents (hostbotmux_owner.go), "" for none;
 			// nil (an older hub, a call that says nothing of it) leaves it as it is.
@@ -1894,7 +1900,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if c.ManagerFeatures != nil || c.MachineID != "" {
 			n.managerOwnerLines.Store(c.ManagerFeatures != nil && slices.Contains(*c.ManagerFeatures, assistantwire.ManagerFeatureOwnerLines))
 		}
-		if c.ClaudeDirs != nil || (c.Keep == nil && c.AgyIdleCompaction == nil && c.PendingInteractionSessions == nil && c.BotmuxOwnerUnionID == nil && c.ManagerFeatures == nil) { // partial updates leave the directories
+		if c.ClaudeDirs != nil || (c.Keep == nil && c.AgyIdleCompaction == nil && c.PendingInteractionSessions == nil && c.WorktreeBuildCache == nil && c.MacPreventIdleSleep == nil && c.BotmuxOwnerUnionID == nil && c.ManagerFeatures == nil) { // partial updates leave the directories
 			n.setKnownClaudeDirsWithExplicit(c.ClaudeDirs, c.ClaudeConfigDirs)
 		}
 		if c.ClaudeDirsBlocked != nil {
@@ -1952,6 +1958,15 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		if c.AgyIdleCompaction != nil {
 			n.setAgyIdleCompaction(*c.AgyIdleCompaction)
+		}
+		if c.WorktreeBuildCache != nil {
+			n.worktreeBuildCache.Store(*c.WorktreeBuildCache)
+			if !*c.WorktreeBuildCache {
+				n.triggerWorktreeCacheSweepAsync(ctx)
+			}
+		}
+		if c.MacPreventIdleSleep != nil && n.SetIdleSleepHold != nil {
+			n.SetIdleSleepHold(*c.MacPreventIdleSleep)
 		}
 		if c.PendingInteractionSessions != nil {
 			n.setPendingInteractionSessions(*c.PendingInteractionSessions)

@@ -16,6 +16,7 @@ import { getTasksKernelState, subscribeTasksKernelState, tasksKernelLabsSource }
 import { SIDEBAR_KEEP_PLACE_ID, sidebarKeepPlaceLabsSource } from "../../lib/labs-sidebar-keep-place";
 import { CODE_PROJECTS_LABS_ID, codeProjectsLabsSource } from "../../lib/labs-code-projects";
 import { SIDEBAR_MAIN_TASKS_ID, sidebarMainTasksLabsSource } from "../../lib/labs-sidebar-main-tasks";
+import { macPreventIdleSleepLabsSource, worktreeBuildCacheLabsSource } from "../../lib/labs-worktree-build-cache";
 import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights";
 import { getTodosV2State, subscribeTodosV2State, todosV2LabsSource } from "../../lib/labs-todos-v2";
 import { sameManager, shownManager, useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
@@ -45,6 +46,8 @@ const assistantSources = {
   tasks_kernel: tasksKernelLabsSource,
   timeline_highlights: timelineHighlightsLabsSource,
   agents_highlights: agentsHighlightsLabsSource,
+  worktree_build_cache: worktreeBuildCacheLabsSource,
+  mac_prevent_idle_sleep: macPreventIdleSleepLabsSource,
 };
 
 function TodosV2AfterFields({ manager }: { manager: string }) {

@@ -60,6 +60,16 @@ class InstallProgramHardeningTests(unittest.TestCase):
                 tools / "codesign",
                 f"#!{BASH}\nprintf '%s\\n' \"$*\" >> {shlex.quote(str(log))}\n",
             )
+            signing = work / "internal/update/macsign.py"
+            signing.parent.mkdir(parents=True)
+            signing.write_text(
+                "from pathlib import Path\nimport sys\n"
+                "assert sys.argv[1] == 'binary'\n"
+                "staged, installed, runtime = map(Path, sys.argv[2:5])\n"
+                "assert staged.is_file() and staged == runtime / 'bin/persona-hub.new'\n"
+                "assert installed == runtime / 'bin/persona-hub'\n"
+                "staged.with_suffix('.checked').touch()\n"
+            )
             for plat, expect_signed in (("darwin-arm64", True), ("darwin-amd64", True), ("linux-amd64", False)):
                 log.write_text("", encoding="utf-8")
                 script = (
@@ -97,6 +107,9 @@ class InstallProgramHardeningTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 recorded = log.read_text(encoding="utf-8").splitlines()
+                checked = state / "bin/persona-hub.checked"
+                self.assertEqual(checked.exists(), expect_signed)
+                checked.unlink(missing_ok=True)
                 if expect_signed:
                     self.assertEqual(
                         recorded,
@@ -191,6 +204,10 @@ class LocalHubDeployTests(unittest.TestCase):
         (self.repo / "server").mkdir()
         (self.repo / "web").mkdir()
         shutil.copy2(ROOT / "server/build-tags.txt", self.repo / "server/build-tags.txt")
+        signing = self.repo / "server/internal/update/macsign.py"
+        signing.parent.mkdir(parents=True)
+        signing.write_text("import sys\nassert sys.argv[1] == 'binary'\n")
+
         shutil.copytree(ROOT / "scripts", self.repo / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
         (self.repo / "web/package.json").write_text("{}", encoding="utf-8")
         (self.repo / "web/package-lock.json").write_text("{}", encoding="utf-8")
@@ -357,6 +374,75 @@ class LocalHubDeployTests(unittest.TestCase):
                 "codesign:--force --sign - --identifier com.nwverse.persona-hub bin/persona-hub-darwin-arm64",
                 log_lines,
             )
+
+
+    @unittest.skipUnless(os.uname().sysname == "Darwin", "Darwin build signing runs on macOS")
+    def test_local_hub_deploy_signs_staged_darwin_packages_and_hub_before_install(self):
+        signing = self.repo / "server/internal/update/macsign.py"
+        signing.write_text(
+            "from pathlib import Path\nimport sys\n"
+            "assert sys.argv[1] == 'binary'\n"
+            "target = Path(sys.argv[2])\n"
+            "if '--if-needed' in sys.argv and target.read_text(encoding='utf-8').endswith('# macsigned\\n'):\n"
+            "    sys.exit(0)\n"
+            "with target.open('a', encoding='utf-8') as f:\n"
+            "    f.write('# macsigned\\n')\n",
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "--admin-access", "lan", "local-hub"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=DEPLOY_TIMEOUT,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + "\n" + result.stderr)
+        for name in (
+            "personad",
+            "persona-hub",
+            "persona-manager",
+            "nodes/personad-darwin-arm64",
+            "nodes/personad-darwin-amd64",
+            "nodes/persona-node-darwin-arm64",
+            "nodes/persona-node-darwin-amd64",
+            "nodes/persona-manager-darwin-arm64",
+            "nodes/persona-link-darwin-arm64",
+        ):
+            content = (self.state / "bin" / name).read_text(encoding="utf-8")
+            self.assertEqual(content.count("# macsigned\n"), 1, f"{name}: {content!r}")
+        # Linux packages are never touched by macsign.py.
+        self.assertNotIn("# macsigned", (self.state / "bin/nodes/personad-linux-amd64").read_text(encoding="utf-8"))
+        # Installed native binary and published package share exact bytes.
+        self.assertEqual(
+            (self.state / "bin/personad").read_bytes(),
+            (self.state / "bin/nodes/personad-darwin-arm64").read_bytes(),
+        )
+
+    @unittest.skipUnless(os.uname().sysname == "Darwin", "Darwin build signing runs on macOS")
+    def test_darwin_signing_failure_aborts_before_touching_live_binaries(self):
+        signing = self.repo / "server/internal/update/macsign.py"
+        signing.write_text(
+            "import sys\n"
+            "if sys.argv[5] == 'persona-hub':\n"
+            "    sys.exit('macsign: keychain locked for persona-hub')\n",
+            encoding="utf-8",
+        )
+        live_dir = self.state / "bin"
+        live_dir.mkdir(exist_ok=True)
+        old = live_dir / "personad"
+        old.write_bytes(b"previous-live-personad")
+        result = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "--admin-access", "lan", "local-hub"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=DEPLOY_TIMEOUT,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("keychain locked for persona-hub", result.stderr)
+        self.assertEqual(old.read_bytes(), b"previous-live-personad")
+        self.assertEqual(list(live_dir.iterdir()), [old])
+        self.assertFalse((self.state / "web").exists())
 
 
 if __name__ == "__main__":

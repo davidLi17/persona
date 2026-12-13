@@ -30,16 +30,18 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var in struct {
 		Settings
-		ConversationTagFilters     json.RawMessage `json:"conversation_tag_filters"`
-		ExpectedWorkGuide          *bool           `json:"expected_work_guide"`
-		ExpectedTodosV2            *bool           `json:"expected_todos_v2"`
-		ExpectedIntegrationsV2     *bool           `json:"expected_integrations_v2"`
-		ExpectedAgentsHighlights   *bool           `json:"expected_agents_highlights"`
-		ExpectedTimelineHighlights *bool           `json:"expected_timeline_highlights"`
-		WorkspaceRulesPatch        json.RawMessage `json:"workspace_rules"`
-		Permission                 json.RawMessage `json:"default_permission_mode"`
-		Readonly                   json.RawMessage `json:"readonly_mode"`
-		OrchestrationPolicyRaw     json.RawMessage `json:"orchestration_policy"`
+		ConversationTagFilters      json.RawMessage `json:"conversation_tag_filters"`
+		ExpectedWorkGuide           *bool           `json:"expected_work_guide"`
+		ExpectedTodosV2             *bool           `json:"expected_todos_v2"`
+		ExpectedIntegrationsV2      *bool           `json:"expected_integrations_v2"`
+		ExpectedAgentsHighlights    *bool           `json:"expected_agents_highlights"`
+		ExpectedWorktreeBuildCache  *bool           `json:"expected_worktree_build_cache"`
+		ExpectedMacPreventIdleSleep *bool           `json:"expected_mac_prevent_idle_sleep"`
+		ExpectedTimelineHighlights  *bool           `json:"expected_timeline_highlights"`
+		WorkspaceRulesPatch         json.RawMessage `json:"workspace_rules"`
+		Permission                  json.RawMessage `json:"default_permission_mode"`
+		Readonly                    json.RawMessage `json:"readonly_mode"`
+		OrchestrationPolicyRaw      json.RawMessage `json:"orchestration_policy"`
 		// Supervision prompts are saved only after the persona_settings approval. Keep ignoring these keys here.
 		LeaderAcceptancePromptIgnored json.RawMessage `json:"leader_acceptance_prompt"`
 		AutoReviewFocusPromptIgnored  json.RawMessage `json:"auto_review_focus_prompt"`
@@ -87,7 +89,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		in.TodosV2AutoSeen != "" || in.TodosV2PendingReviewSLAHours != nil ||
 		in.TodosV2CanWaitSLAHours != nil || in.TodosV2FoldChildren != nil ||
 		in.TodosV2QuietHoursPatch != nil || in.TodosV2DigestWindowMinutes != nil ||
-		in.IntegrationsV2 != nil || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.MemoryExtensionStandingBytes != nil ||
+		in.WorktreeBuildCache != nil || in.MacPreventIdleSleep != nil || in.IntegrationsV2 != nil || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.MemoryExtensionStandingBytes != nil ||
 		in.MemoryDreaming != nil) && !s.explicitSettingsTarget(w, r) {
 		return
 	}
@@ -406,6 +408,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	errGuideChanged := errors.New("work guide setting changed")
 	errTodosV2Changed := errors.New("todos_v2 setting changed")
 	errAgentsHighlightsChanged := errors.New("agents_highlights setting changed")
+	errWorktreeBuildCacheChanged := errors.New("worktree_build_cache setting changed")
+	errMacPreventIdleSleepChanged := errors.New("mac_prevent_idle_sleep setting changed")
 	errTimelineHighlightsChanged := errors.New("timeline_highlights setting changed")
 	var labsSeenChanged bool
 	var beforeTodoSettings Settings
@@ -427,6 +431,12 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.AgentsHighlights != nil && in.ExpectedAgentsHighlights != nil && *in.ExpectedAgentsHighlights != v.agentsHighlightsOn() {
 			return errAgentsHighlightsChanged
+		}
+		if in.WorktreeBuildCache != nil && in.ExpectedWorktreeBuildCache != nil && *in.ExpectedWorktreeBuildCache != v.worktreeBuildCacheOn() {
+			return errWorktreeBuildCacheChanged
+		}
+		if in.MacPreventIdleSleep != nil && in.ExpectedMacPreventIdleSleep != nil && *in.ExpectedMacPreventIdleSleep != v.macPreventIdleSleepOn() {
+			return errMacPreventIdleSleepChanged
 		}
 		if in.TimelineHighlights != nil && in.ExpectedTimelineHighlights != nil && *in.ExpectedTimelineHighlights != v.timelineHighlightsOn() {
 			return errTimelineHighlightsChanged
@@ -602,6 +612,12 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.AgentsHighlights != nil {
 			v.AgentsHighlights = in.AgentsHighlights
 		}
+		if in.WorktreeBuildCache != nil {
+			v.WorktreeBuildCache = in.WorktreeBuildCache
+		}
+		if in.MacPreventIdleSleep != nil {
+			v.MacPreventIdleSleep = in.MacPreventIdleSleep
+		}
 		if in.TimelineHighlights != nil {
 			v.TimelineHighlights = in.TimelineHighlights
 		}
@@ -766,7 +782,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}, save)
 	if err != nil {
-		if errors.Is(err, errGuideChanged) || errors.Is(err, errTodosV2Changed) || errors.Is(err, errAgentsHighlightsChanged) || errors.Is(err, errTimelineHighlightsChanged) {
+		if errors.Is(err, errGuideChanged) || errors.Is(err, errTodosV2Changed) || errors.Is(err, errAgentsHighlightsChanged) || errors.Is(err, errWorktreeBuildCacheChanged) || errors.Is(err, errMacPreventIdleSleepChanged) || errors.Is(err, errTimelineHighlightsChanged) {
 			apierr.WriteCode(w, http.StatusConflict, "configuration_conflict", err)
 			return
 		}
@@ -796,6 +812,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		saved.todosV2DigestWindowMinutes() != beforeTodoSettings.todosV2DigestWindowMinutes() ||
 		saved.tasksKernelOn() != beforeTodoSettings.tasksKernelOn() ||
 		saved.agentsHighlightsOn() != beforeTodoSettings.agentsHighlightsOn() ||
+		saved.worktreeBuildCacheOn() != beforeTodoSettings.worktreeBuildCacheOn() ||
+		saved.macPreventIdleSleepOn() != beforeTodoSettings.macPreventIdleSleepOn() ||
 		saved.timelineHighlightsOn() != beforeTodoSettings.timelineHighlightsOn() ||
 		saved.supervisedTasksQuietUnreadOn() != beforeTodoSettings.supervisedTasksQuietUnreadOn() {
 		s.broadcastEvent(context.WithoutCancel(ctx), assistantwire.SettingsChangedEvent{
