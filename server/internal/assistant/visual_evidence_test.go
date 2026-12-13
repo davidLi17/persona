@@ -13,7 +13,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -148,6 +150,26 @@ func inspectVisualDecisionCard(t *testing.T, raw string) (
 	return
 }
 
+// Directory junctions exercise aliases and escapes on Windows without the
+// privilege required to create a symbolic link.
+func linkEvidenceDir(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		pwsh, err := exec.LookPath("pwsh")
+		if err != nil {
+			t.Skip("no symlink privilege or PowerShell 7 for a junction")
+		}
+		cmd := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-Command", `New-Item -ItemType Junction -Path $env:TEST_IMAGE_LINK -Target $env:TEST_IMAGE_TARGET -ErrorAction Stop | Out-Null`)
+		cmd.Env = append(os.Environ(), "TEST_IMAGE_LINK="+link, "TEST_IMAGE_TARGET="+target)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("create junction: %v: %s", err, out)
+		}
+	}
+}
+
 func TestDecisionScratchScreenshotHTTP(t *testing.T) {
 	for _, alias := range []bool{false, true} {
 		name := "real-path"
@@ -172,9 +194,7 @@ func testDecisionScratchScreenshotHTTP(t *testing.T, alias bool) {
 	}
 	if alias {
 		link := filepath.Join(t.TempDir(), "scratch-alias")
-		if err := os.Symlink(s.decisionScratchRoot, link); err != nil {
-			t.Fatal(err)
-		}
+		linkEvidenceDir(t, s.decisionScratchRoot, link)
 		file = filepath.Join(link, filepath.Base(file))
 	}
 	const key = "img_v3_scratch_review"
@@ -869,9 +889,7 @@ func TestVisualEvidenceContainedLocalRootSymlinkAlias(t *testing.T) {
 
 	aliasParent := t.TempDir()
 	aliasRoot := filepath.Join(aliasParent, "var-alias")
-	if err := os.Symlink(realDir, aliasRoot); err != nil {
-		t.Skip("symlinks unsupported:", err)
-	}
+	linkEvidenceDir(t, realDir, aliasRoot)
 
 	// Absolute path through the symlinked root alias succeeds cleanly.
 	name, data, code, err := readContainedLocalImage(aliasRoot, filepath.Join(aliasRoot, "charts", "ok.png"))
@@ -1033,9 +1051,7 @@ func TestVisualEvidenceValidationAndSecurityNegativeCases(t *testing.T) {
 		if err := os.WriteFile(outsidePNG, pngBytes, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(outsidePNG, filepath.Join(root, "escape-link.png")); err != nil {
-			t.Fatal(err)
-		}
+		linkEvidenceDir(t, outsideDir, filepath.Join(root, "escape-link"))
 		// Directory named like a PNG.
 		if err := os.Mkdir(filepath.Join(root, "dir-not-file.png"), 0o755); err != nil {
 			t.Fatal(err)
@@ -1076,7 +1092,7 @@ func TestVisualEvidenceValidationAndSecurityNegativeCases(t *testing.T) {
 			},
 			VisualEvidence: &visualEvidence{
 				Screenshots: []visualScreenshot{
-					{Label: "Symlink escape", Path: "escape-link.png", PreviewURL: "https://preview.example.com/safe-fallback"},
+					{Label: "Symlink escape", Path: "escape-link/secret-outside.png", PreviewURL: "https://preview.example.com/safe-fallback"},
 					{Label: "Dir file", Path: "dir-not-file.png"},
 					{Label: "Oversize", Path: "huge.png"},
 					{Label: "Fake PNG", Path: "fake.png"},
@@ -1108,7 +1124,7 @@ func TestVisualEvidenceValidationAndSecurityNegativeCases(t *testing.T) {
 		if !strings.Contains(panelMD, "https://preview.example.com/safe-fallback") || !strings.Contains(panelMD, "https://preview.example.com/ok") {
 			t.Fatalf("panel markdown missing safe fallback/links:\n%s", panelMD)
 		}
-		for _, forbidden := range []string{"secret-outside.png", "escape-link.png", "dir-not-file.png", "huge.png", "fake.png", "javascript:"} {
+		for _, forbidden := range []string{"secret-outside.png", "escape-link/secret-outside.png", "dir-not-file.png", "huge.png", "fake.png", "javascript:"} {
 			if strings.Contains(cardJSON, forbidden) {
 				t.Errorf("card leaked forbidden string %q:\n%s", forbidden, cardJSON)
 			}

@@ -271,7 +271,14 @@ func validateVisualImagePathSyntax(raw string) (string, error) {
 			return "", errors.New("path must be a file path, not a URL")
 		}
 	}
-	if strings.ContainsRune(p, '\\') {
+	// Only drive-qualified Windows files may use backslashes. Validate before
+	// cleaning so traversal, device paths and alternate streams cannot disappear.
+	if proto.WindowsPath(p) && p[1] == ':' {
+		if hasUnsafeAttachmentPath(p) {
+			return "", errors.New("invalid Windows image path")
+		}
+		p = proto.NodeClean(p)
+	} else if strings.HasPrefix(p, "//") || strings.ContainsRune(p, '\\') {
 		return "", errors.New("path must use forward slashes without backslashes")
 	}
 	for _, seg := range strings.Split(p, "/") {
@@ -626,10 +633,10 @@ func (s *Service) readVisualScreenshotBytes(ctx context.Context, t Todo, ss visu
 	// task-bound agent's working directory (TodoAgent.Cwd) and are fetched via node file.chunk RPC
 	// (which also enforces node/pathguard.go secret protections; note PERSONA_HOME/task-workspaces
 	// and repos are node-internal control directories kept off-limits by pathguard.go).
-	if !strings.HasPrefix(cleanPath, "/") {
+	if !proto.NodeAbs(cleanPath) {
 		return "", nil, "invalid_path", errors.New("remote image path must be an absolute path inside the task workspace")
 	}
-	normPath := path.Clean(cleanPath)
+	normPath := proto.NodeClean(cleanPath)
 	if normPath != cleanPath {
 		return "", nil, "invalid_path", errors.New("image path must be canonical")
 	}
@@ -650,7 +657,10 @@ func (s *Service) visualEvidenceRemoteTarget(t Todo, requested string) (machine 
 	requested = strings.TrimSpace(requested)
 	validCwd := func(raw string) (string, bool) {
 		c := strings.TrimSpace(raw)
-		if c == "" || strings.ContainsRune(c, '\\') || strings.HasPrefix(c, "~") || !strings.HasPrefix(c, "/") {
+		if proto.WindowsPath(c) && c[1] == ':' {
+			c = strings.ReplaceAll(c, "\\", "/")
+		}
+		if !proto.NodeAbs(c) || strings.ContainsRune(c, '\\') {
 			return "", false
 		}
 		for _, seg := range strings.Split(c, "/") {
@@ -658,8 +668,8 @@ func (s *Service) visualEvidenceRemoteTarget(t Todo, requested string) (machine 
 				return "", false
 			}
 		}
-		c = path.Clean(c)
-		if c == "/" || c == "." || c == "" {
+		c = proto.NodeClean(c)
+		if proto.NodeSame(c, proto.NodeDir(c)) {
 			return "", false
 		}
 		return c, true
@@ -711,15 +721,12 @@ func (s *Service) visualEvidenceRemoteTarget(t Todo, requested string) (machine 
 }
 
 func pathStrictlyUnderAny(cleanAbs string, allowedRoots []string) bool {
-	if !strings.HasPrefix(cleanAbs, "/") {
+	if !proto.NodeAbs(cleanAbs) {
 		return false
 	}
 	for _, root := range allowedRoots {
-		if root == "" || root == "/" {
-			continue
-		}
-		prefix := strings.TrimRight(root, "/") + "/"
-		if strings.HasPrefix(cleanAbs, prefix) && len(cleanAbs) > len(prefix) {
+		if proto.NodeAbs(root) && !proto.NodeSame(root, proto.NodeDir(root)) &&
+			!proto.NodeSame(cleanAbs, root) && proto.NodeWithin(cleanAbs, root) {
 			return true
 		}
 	}
