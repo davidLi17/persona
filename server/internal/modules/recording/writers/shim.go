@@ -132,6 +132,15 @@ type (
 	PhotoRef                   = recordingwire.PhotoRef
 	PhotoText                  = recordingwire.PhotoText
 	PhotoUpload                = recordingwire.PhotoUpload
+	Artifact                   = recordingwire.Artifact
+	ArtifactID                 = recordingwire.ArtifactID
+	ArtifactKind               = recordingwire.ArtifactKind
+	ArtifactSource             = recordingwire.ArtifactSource
+	ArtifactText               = recordingwire.ArtifactText
+	ArtifactUpsert             = recordingwire.ArtifactUpsert
+	MinutesReference           = recordingwire.MinutesReference
+	artifactBook               = recordingwire.ArtifactBook
+	storedArtifact             = recordingwire.StoredArtifact
 	MinutesOverview            = recordingwire.MinutesOverview
 	MinutesConclusion          = recordingwire.MinutesConclusion
 	MinutesGroup               = recordingwire.MinutesGroup
@@ -198,6 +207,7 @@ const (
 	MinutesFailUnusable  = recordingwire.MinutesFailUnusable
 	DebateOpen           = recordingwire.DebateOpen
 	DebateSettled        = recordingwire.DebateSettled
+	PartArtifacts        = recordingwire.PartArtifacts
 	PartPhotos           = recordingwire.PartPhotos
 	PartLines            = recordingwire.PartLines
 	PartAsks             = recordingwire.PartAsks
@@ -245,12 +255,22 @@ const (
 	meetingFile      = string(recordingwire.FileMeeting)
 	liveFile         = string(recordingwire.FileLive)
 
-	MaxPhotos       = recordingwire.MaxPhotos
-	MaxPhotoText    = recordingwire.MaxPhotoText
-	MaxPhotoCaption = recordingwire.MaxPhotoCaption
-	MaxPhotoNote    = recordingwire.MaxPhotoNote
-	PhotoJPEG       = recordingwire.PhotoJPEG
-	PhotoPNG        = recordingwire.PhotoPNG
+	MaxPhotos             = recordingwire.MaxPhotos
+	MaxPhotoText          = recordingwire.MaxPhotoText
+	MaxPhotoCaption       = recordingwire.MaxPhotoCaption
+	MaxPhotoNote          = recordingwire.MaxPhotoNote
+	PhotoJPEG             = recordingwire.PhotoJPEG
+	PhotoPNG              = recordingwire.PhotoPNG
+	MaxArtifacts          = recordingwire.MaxArtifacts
+	MaxArtifactTitle      = recordingwire.MaxArtifactTitle
+	MaxArtifactSharer     = recordingwire.MaxArtifactSharer
+	MaxArtifactURL        = recordingwire.MaxArtifactURL
+	MaxArtifactContent    = recordingwire.MaxArtifactContent
+	MaxArtifactCaption    = recordingwire.MaxArtifactCaption
+	MaxArtifactNote       = recordingwire.MaxArtifactNote
+	MaxArtifactReason     = recordingwire.MaxArtifactReason
+	MaxArtifactImageBytes = recordingwire.MaxArtifactImageBytes
+	MaxArtifactImageSide  = recordingwire.MaxArtifactImageSide
 
 	TranscriptionHub         = recordingwire.TranscriptionHub
 	TranscriptionDevice      = recordingwire.TranscriptionDevice
@@ -284,6 +304,9 @@ var (
 	ErrPhotosFull         = recordingwire.ErrPhotosFull
 	ErrOpIDReused         = recordingwire.ErrOpIDReused
 	ErrBadPhoto           = recordingwire.ErrBadPhoto
+	ErrArtifactNotFound   = recordingwire.ErrArtifactNotFound
+	ErrArtifactsFull      = recordingwire.ErrArtifactsFull
+	ErrBadArtifact        = recordingwire.ErrBadArtifact
 	ErrSpeakersStale      = recordingwire.ErrSpeakersStale
 	ErrSpeakersCleared    = recordingwire.ErrSpeakersCleared
 	ErrBadSpeakers        = recordingwire.ErrBadSpeakers
@@ -300,8 +323,10 @@ var (
 	dayStart            = recordingwire.DayStart
 	isMeeting           = recordingwire.GetsMinutes
 	minutesPhotos       = recordingwire.MinutesPhotos
+	minutesArtifacts    = recordingwire.MinutesArtifacts
 	minutesSpan         = recordingwire.MinutesSpan
 	photoLine           = recordingwire.PhotoLine
+	artifactLine        = recordingwire.ArtifactLine
 	planMinutes         = recordingwire.PlanMinutes
 	planRecap           = recordingwire.PlanRecap
 	recapFailed         = recordingwire.RecapFailed
@@ -447,11 +472,18 @@ func (s *store) readRecap(id string) (*DayRecap, error) {
 func (s *store) readPhotos(id string) (photoBook, error) {
 	return s.core.PhotoBook(recordingwire.ID(id))
 }
+func (s *store) readArtifacts(id string) (artifactBook, error) {
+	return s.core.ArtifactBook(recordingwire.ID(id))
+}
 
 // citedPhotos are the photos recording id's current minutes cite; hasMinutes: it has minutes that can be read.
 func (s *store) citedPhotos(id string) map[int]bool {
 	m, _ := s.ReadMinutes(id)
 	return minutesPhotos(m)
+}
+func (s *store) citedArtifacts(id string) map[int]bool {
+	m, _ := s.ReadMinutes(id)
+	return minutesArtifacts(m)
 }
 func (s *store) hasMinutes(id string) bool {
 	_, err := s.ReadMinutes(id)
@@ -514,6 +546,9 @@ func (s *store) putPhotosLocked(id string, b *photoBook, start time.Time, zone *
 func (s *store) putPhotosTextLocked(id string, b *photoBook, start time.Time, zone *time.Location) (bool, error) {
 	return s.core.PutPhotoText(recordingwire.ID(id), b, start, zone)
 }
+func (s *store) putArtifactsLocked(id string, b *artifactBook, start time.Time, zone *time.Location) error {
+	return s.core.PutArtifactBook(recordingwire.ID(id), b, start, zone)
+}
 func (s *store) SearchIndexPurge() { s.core.PurgeSearch() }
 func (s *store) writeRecordingFile(p string, data []byte) error {
 	return s.core.WriteDurable(p, data)
@@ -559,9 +594,15 @@ func (s *store) recoverRecordingLocked(id string) error {
 func (s *store) bumpPhotosRev(id string, start time.Time) error {
 	return s.core.BumpPhotosRev(recordingwire.ID(id), start)
 }
+func (s *store) bumpArtifactsRev(id string, start time.Time) error {
+	return s.core.BumpArtifactsRev(recordingwire.ID(id), start)
+}
 func (s *store) writeFile(p string, data []byte) error { return s.core.WriteFile(p, data) }
 func (s *store) photoWords(p recordingwire.PhotoText, clipped bool) string {
 	return s.core.PhotoWords(p, clipped)
+}
+func (s *store) artifactWords(a recordingwire.ArtifactText, clipped bool) string {
+	return s.core.ArtifactWords(a, clipped)
 }
 func (s *store) TranscriptOfRecord(hubMode bool, device, hub []RecordingSegment) []RecordingSegment {
 	return recordingwire.TranscriptOfRecord(hubMode, device, hub)

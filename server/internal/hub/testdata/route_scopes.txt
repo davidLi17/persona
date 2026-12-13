@@ -510,6 +510,8 @@ notify               GET /api/v1/push/stats/daily
 -                    GET /api/v1/push/web/{device}
 -                    GET /api/v1/ready
 -                    GET /api/v1/recordings
+-                    GET /api/v1/recordings/{id}/artifacts
+-                    GET /api/v1/recordings/{id}/artifacts/{n}
 -                    GET /api/v1/recordings/{id}/audio
 -                    GET /api/v1/recordings/{id}/live
 -                    GET /api/v1/recordings/{id}/photos
@@ -752,6 +754,7 @@ todos.write          POST /api/v1/assistant/workspace-naming/preview
 -                    POST /api/v1/auth/readonly-sessions
 -                    POST /api/v1/auth/tokens
 bots.feishu.handoff  POST /api/v1/bots/feishu/handoffs
+-                    POST /api/v1/bots/feishu/meetings/configure
 -                    POST /api/v1/bots/feishu/pair
 -                    POST /api/v1/bots/feishu/test
 -                    POST /api/v1/channels/{id}/bind

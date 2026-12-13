@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/nwverse/persona/server/internal/recordingwire"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -79,10 +80,10 @@ func TestHubTranscriptPut(t *testing.T) {
 	}
 	// Searched in transcript.md, never in hub_segments.json.
 	hits := e.Search("zebrapricing", true, 40)
-	if len(hits) != 1 || hits[0].Path != "recordings/"+recID+"/transcript.md" {
+	if len(hits) != 1 || filepath.ToSlash(hits[0].Path) != "recordings/"+recID+"/transcript.md" {
 		t.Fatalf("search %+v", hits)
 	}
-	if found := e.Find("zebrapricing", 10); len(found) != 1 || found[0].Hits[0].Path != "recordings/"+recID+"/transcript.md" {
+	if found := e.Find("zebrapricing", 10); len(found) != 1 || filepath.ToSlash(found[0].Hits[0].Path) != "recordings/"+recID+"/transcript.md" {
 		t.Fatalf("find %+v", found)
 	}
 

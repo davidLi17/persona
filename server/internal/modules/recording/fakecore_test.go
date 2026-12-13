@@ -74,6 +74,8 @@ type Service struct {
 	guests             map[string]*guestConv // guest conversations, by session id
 	cards              []string              // NoteCard's sources
 	todos              map[string]string     // ActionTodos' to-dos: id → title
+	channelsPushedCnt  int
+	channelPushToCnt   int
 	timings            map[string]time.Duration
 	lists              map[string][]time.Duration
 	now                func() time.Time
@@ -89,7 +91,6 @@ type Service struct {
 	eng               *kb.Engine
 	ctx               context.Context
 	stop              context.CancelFunc
-	channelsPushedCnt int
 	logs              []string
 }
 
@@ -377,6 +378,9 @@ func (s *Service) FeishuPushKeyed(context.Context, string, string, string, strin
 	return nil
 }
 func (s *Service) ChannelPushTo(context.Context, string, string, string, string, string, func(string) bool) (map[string]error, error) {
+	s.mu.Lock()
+	s.channelPushToCnt++
+	s.mu.Unlock()
 	return nil, nil
 }
 

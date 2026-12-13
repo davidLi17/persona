@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -150,17 +151,17 @@ func TestMinutesWritten(t *testing.T) {
 	hits := e.Search("补上回归测试", false, 40)
 	var files []string
 	for _, h := range hits {
-		files = append(files, h.Path)
+		files = append(files, filepath.ToSlash(h.Path))
 	}
 	if want := "recordings/" + recID + "/minutes.md"; !strings.Contains(strings.Join(files, " "), want) || strings.Contains(strings.Join(files, " "), "minutes.json") {
 		t.Errorf("search hits %v", files)
 	}
 	found := e.Find("保留上限", 10)
-	if len(found) != 1 || found[0].Entry.ID != recID || !strings.HasSuffix(found[0].Hits[0].Path, "/minutes.md") {
+	if len(found) != 1 || found[0].Entry.ID != recID || !strings.HasSuffix(filepath.ToSlash(found[0].Hits[0].Path), "/minutes.md") {
 		t.Errorf("find %+v", found)
 	}
 	// Opening the search result finds what only the minutes say.
-	if ms := e.Matches(KindRecording, recID, "覆盖不到老版本", 40); len(ms) != 1 || !strings.HasSuffix(ms[0].Path, "/minutes.md") {
+	if ms := e.Matches(KindRecording, recID, "覆盖不到老版本", 40); len(ms) != 1 || !strings.HasSuffix(filepath.ToSlash(ms[0].Path), "/minutes.md") {
 		t.Errorf("matches %+v", ms)
 	}
 	// Done: nothing more to write, no second push.
@@ -417,12 +418,15 @@ func TestMinutesChunked(t *testing.T) {
 			            {"title":"收尾","points":[{"text":"收尾","line":300},{"text":"没读到的","line":301}],"decisions":[{"text":"定了","line":150}]}]}`, nil
 		}
 		first := strings.SplitN(strings.SplitN(user, "转写：\n", 2)[1], " ", 2)[0] // "[N]"
+		cited := lineNumRe.FindAllStringSubmatch(user, -1)
+		end := cited[len(cited)-1][1] // the part's last line, so no part stops early (partTail)
 		last := ""
 		if strings.Contains(user, "[300] ") {
 			last = `,"points":[{"text":"收尾","line":300}]`
 		}
 		return fmt.Sprintf(`{"headline":"段落概括","conclusions":[{"text":"段落结论","line":%q}],`+
-			`"topics":[{"title":"**开场**","points":[{"text":"**开场**","line":%q},{"text":"不在这段","line":9999}]}]%s}`, first, first, last), nil
+			`"topics":[{"title":"**开场**","points":[{"text":"**开场**","line":%q},{"text":"**开场**","line":%s},{"text":"不在这段","line":9999}]}]%s}`,
+			first, first, end, last), nil
 	}}
 	e := goldenEngine(t, model)
 	now := time.Date(2026, 11, 10, 18, 0, 0, 0, goldenZone)
