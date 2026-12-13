@@ -187,6 +187,8 @@
   "change_task_trust_add_read": "From now on, tasks that only read files on {machine} in {directory} and its subfolders start right away, without a plan card",
   "change_task_trust_remove_edit": "Tasks that change files on {machine} in {directory} wait for Start on a plan card again",
   "change_task_trust_remove_read": "Tasks that only read files on {machine} in {directory} are no longer remembered (read-only tasks still start right away)",
+  "title_worktree_build_cache": "Reuse worktree build caches",
+  "title_mac_prevent_idle_sleep": "Keep Mac awake",
   "title_idle_auto_compact": "Compact idle conversations",
   "title_idle_auto_compact_minutes": "Idle time before compaction",
   "title_idle_auto_compact_tokens": "Context size before compaction",

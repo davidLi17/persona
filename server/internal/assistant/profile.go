@@ -90,6 +90,8 @@ type Settings struct {
 	// ApprovalMirrorTools replaces the write-tool allowlist for new main-conversation and direct-bot
 	// copies. Nil uses the default; an empty list disables both routes. Existing copies still finish.
 	ApprovalMirrorTools    *[]string `json:"approval_mirror_tools,omitempty"`
+	WorktreeBuildCache     *bool     `json:"worktree_build_cache,omitempty"`
+	MacPreventIdleSleep    *bool     `json:"mac_prevent_idle_sleep,omitempty"`
 	IdleAutoCompact        *bool     `json:"idle_auto_compact,omitempty"`
 	IdleAutoCompactMinutes *int      `json:"idle_auto_compact_minutes,omitempty"`
 	IdleAutoCompactTokens  *int      `json:"idle_auto_compact_tokens,omitempty"`
@@ -569,6 +571,12 @@ func (s *Service) memoryExtensionStandingBytes(ctx context.Context) int {
 	return v.memoryExtensionStandingBytes()
 }
 
+func (v Settings) worktreeBuildCacheOn() bool {
+	return v.WorktreeBuildCache != nil && *v.WorktreeBuildCache
+}
+func (v Settings) macPreventIdleSleepOn() bool {
+	return v.MacPreventIdleSleep != nil && *v.MacPreventIdleSleep
+}
 func (v Settings) workGuideOn() bool { return v.WorkGuide == nil || *v.WorkGuide }
 func (v Settings) cliToolsOn() bool  { return v.CLITools == nil || *v.CLITools }
 func (v Settings) todosV2On() bool   { return v.TodosV2 == nil || *v.TodosV2 }
@@ -1155,6 +1163,8 @@ type assistantView struct {
 	SupervisedTasksQuietUnread bool               `json:"supervised_tasks_quiet_unread"`
 	ApprovalMirrorMain         bool               `json:"approval_mirror_main"`
 	ApprovalMirrorTools        []string           `json:"approval_mirror_tools"`
+	WorktreeBuildCache         bool               `json:"worktree_build_cache"`
+	MacPreventIdleSleep        bool               `json:"mac_prevent_idle_sleep"`
 	IdleAutoCompact            bool               `json:"idle_auto_compact"`
 	IdleAutoCompactMinutes     int                `json:"idle_auto_compact_minutes"`
 	IdleAutoCompactTokens      int                `json:"idle_auto_compact_tokens"`
@@ -1314,7 +1324,9 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ApprovalMirrorTools: approvalMirrorToolNames(v),
 		StartRequestedTasks: quietOn(v.StartRequestedTasks), RecordingDays: recordingAudioDaysOf(v), RecordingAudioDays: recordingAudioDaysOf(v),
 		RecordingTextDays: recordingTextDaysOf(v), MinutesDays: kb.MinutesDaysFor(minutesDaysSetting(v), recordingTextDaysOf(v)),
-		IdleAutoCompact: idleAutoCompactOf(v), IdleAutoCompactMinutes: idleAutoCompactMinutesOf(v), IdleAutoCompactTokens: idleAutoCompactTokensOf(v),
+		WorktreeBuildCache:  v.worktreeBuildCacheOn(),
+		MacPreventIdleSleep: v.macPreventIdleSleepOn(),
+		IdleAutoCompact:     idleAutoCompactOf(v), IdleAutoCompactMinutes: idleAutoCompactMinutesOf(v), IdleAutoCompactTokens: idleAutoCompactTokensOf(v),
 		MainAutoCompactTokens: mainAutoCompactTokensOf(v),
 		IdleAutoRotate:        rotation.enabled, IdleAutoRotateMinutes: rotation.minutes, IdleAutoRotateTurns: rotation.turns, IdleAutoRotateDays: rotation.days,
 		AgyIdleAutoCompact: agyIdleAutoCompactOf(v), AgyIdleAutoCompactMinutes: agyIdleAutoCompactMinutesOf(v), AgyIdleAutoCompactTokens: agyIdleAutoCompactTokensOf(v),

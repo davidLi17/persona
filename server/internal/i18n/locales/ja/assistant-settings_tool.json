@@ -187,6 +187,8 @@
   "change_task_trust_add_read": "今後、「{machine}」の {directory} とそのサブフォルダでファイルを読むだけのタスクは、計画カードなしですぐに開始します",
   "change_task_trust_remove_edit": "「{machine}」の {directory} でファイルを変更するタスクは、再び計画カードで開始を待ちます",
   "change_task_trust_remove_read": "「{machine}」の {directory} の読み取り専用タスクを記憶から外します（読み取り専用タスクは引き続きすぐに開始します）",
+  "title_worktree_build_cache": "作業ツリーのビルドキャッシュを再利用",
+  "title_mac_prevent_idle_sleep": "Mac のアイドルスリープを防ぐ",
   "title_idle_auto_compact": "アイドル時にチャットを圧縮",
   "title_idle_auto_compact_minutes": "整理までのアイドル時間",
   "title_idle_auto_compact_tokens": "整理するコンテキスト量",

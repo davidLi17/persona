@@ -354,6 +354,32 @@ func (s *Service) allOwnSettings() []ownSetting {
 			Value: "true or false"},
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.supervisedTasksQuietUnread(ctx)), nil },
 			set: s.setSupervisedTasksQuietUnread},
+		{Setting: Setting{Key: "assistant.worktree_build_cache", Title: "Reuse worktree build caches", Actions: getSet,
+			About: "Reuse compatible dependency caches and use copy-on-write checkout when supported. Off by default.", Value: "true or false"},
+			get: func(ctx context.Context) (string, error) {
+				return fmt.Sprint(s.settings(ctx).worktreeBuildCacheOn()), nil
+			},
+			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+				if strings.TrimSpace(string(raw)) == "null" {
+					return nil, errors.New("value must be true or false")
+				}
+				return s.setBoolSetting(ctx, raw, func(ctx context.Context) bool { return s.settings(ctx).worktreeBuildCacheOn() }, "Reuse worktree build caches unchanged", func(l i18n.Lang, before, after string) string {
+					return i18n.T(l, "assistant-settings_tool.title_worktree_build_cache") + " " + before + " → " + after
+				}, func(v *Settings) **bool { return &v.WorktreeBuildCache }, "Reuse worktree build caches saved (%v).")
+			}},
+		{Setting: Setting{Key: "assistant.mac_prevent_idle_sleep", Title: "Keep Mac awake", Actions: getSet,
+			About: "Prevent idle system sleep while the resident Mac node runs. Display sleep and screen locking still work. Off by default.", Value: "true or false"},
+			get: func(ctx context.Context) (string, error) {
+				return fmt.Sprint(s.settings(ctx).macPreventIdleSleepOn()), nil
+			},
+			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+				if strings.TrimSpace(string(raw)) == "null" {
+					return nil, errors.New("value must be true or false")
+				}
+				return s.setBoolSetting(ctx, raw, func(ctx context.Context) bool { return s.settings(ctx).macPreventIdleSleepOn() }, "Keep Mac awake unchanged", func(l i18n.Lang, before, after string) string {
+					return i18n.T(l, "assistant-settings_tool.title_mac_prevent_idle_sleep") + " " + before + " → " + after
+				}, func(v *Settings) **bool { return &v.MacPreventIdleSleep }, "Keep Mac awake saved (%v).")
+			}},
 		{Setting: Setting{Key: "assistant.idle_auto_compact", Title: "Compact idle conversations", Actions: getSet,
 			About: "on (the default): compact an idle conversation when the idle time and context size thresholds are both reached. " +
 				"Antigravity assistant chats (the main chat and leader chats among them) follow it and the two settings below too",
@@ -904,7 +930,7 @@ func (s *Service) allOwnSettings() []ownSetting {
 			get: s.getModelTiers,
 			set: s.setModelTiers},
 		{Setting: Setting{Key: admissionSettingsKey, Title: "Execution Agent admission gate", Actions: getSet,
-			About: "the lines an execution Agent's start is checked against on every computer: enabled, load_per_core, min_memory_bytes, " +
+			About: "the lines an execution Agent's start is checked against on every computer: enabled, load_per_core (ranking only on macOS), min_memory_bytes (4 GiB by default on macOS), " +
 				"max_claude_procs, max_swap_percent (and the hub machine's own hub_* lines, per-machine overrides), and the per-direction cap. " +
 				"direction_cap_by_direction keys are a supervisor conversation id or a direction's displayed name and win over " +
 				"direction_cap_by_project, which wins over direction_cap. The global direction_cap defaults to 0 (unlimited); " +
@@ -1292,7 +1318,9 @@ func orNone(s string) string {
 // what the assistant reads).
 var settingTitles = map[string]string{assistantwire.FeishuCardChartsSetting: "title_feishu_card_charts",
 	modulesKey: "title_modules", standingAuthorizationsKey: "title_standing_authorizations", "assistant.notes": "title_notes", "assistant.main_tasks_quiet": "title_main_tasks_quiet", "assistant.supervised_tasks_quiet_unread": "title_supervised_tasks_quiet_unread",
-	"assistant.idle_auto_compact": "title_idle_auto_compact", "assistant.idle_auto_compact_minutes": "title_idle_auto_compact_minutes", "assistant.idle_auto_compact_tokens": "title_idle_auto_compact_tokens",
+	"assistant.worktree_build_cache":   "title_worktree_build_cache",
+	"assistant.mac_prevent_idle_sleep": "title_mac_prevent_idle_sleep",
+	"assistant.idle_auto_compact":      "title_idle_auto_compact", "assistant.idle_auto_compact_minutes": "title_idle_auto_compact_minutes", "assistant.idle_auto_compact_tokens": "title_idle_auto_compact_tokens",
 	"assistant.main_auto_compact_tokens": "title_main_auto_compact_tokens",
 	"assistant.agy_idle_auto_compact":    "title_agy_idle_auto_compact", "assistant.agy_idle_auto_compact_minutes": "title_agy_idle_auto_compact_minutes", "assistant.agy_idle_auto_compact_tokens": "title_agy_idle_auto_compact_tokens",
 	"assistant.phone_control":             "title_phone_control",

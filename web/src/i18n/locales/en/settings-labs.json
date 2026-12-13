@@ -127,5 +127,19 @@
   "sidebar_main_tasks_title": "Expand main chat tasks in the sidebar",
   "sidebar_main_tasks_hint": "In the wide sidebar, expand the main chat row to see its open tasks and their Agents, just like a pinned row.",
   "sidebar_main_tasks_activation": "Immediately.",
-  "sidebar_main_tasks_rollback": "Turn it off to restore the original sidebar."
+  "sidebar_main_tasks_rollback": "Turn it off to restore the original sidebar.",
+  "worktree_build_cache_title": "Reuse build files across Git worktrees",
+  "worktree_build_cache_hint": "Off by default. New Git worktrees can reuse files the project already downloaded or built, saving setup time.",
+  "worktree_build_cache_scope": "This assistant, across your devices. Applies to Git worktrees created after you turn it on.",
+  "worktree_build_cache_activation": "When the disk supports space-saving copies, Persona uses them for reusable files. On other disks it shares third-party packages where possible and builds the rest in each worktree.",
+  "worktree_build_cache_rollback": "Turn this off anytime. New worktrees go back to building their own caches, and existing worktrees and your code are not changed.",
+  "worktree_build_cache_saved": "Saved. New Git worktrees use this setting.",
+  "worktree_build_cache_unsupported": "Update this assistant to change this setting.",
+  "mac_prevent_idle_sleep_title": "Keep Mac awake",
+  "mac_prevent_idle_sleep_hint": "Let Agents run while the Mac is idle. The screen can still sleep and lock. This uses more battery.",
+  "mac_prevent_idle_sleep_scope": "Resident Mac nodes connected to this assistant.",
+  "mac_prevent_idle_sleep_activation": "Immediately when online or on next connection.",
+  "mac_prevent_idle_sleep_rollback": "Turn off to restore system idle sleep.",
+  "mac_prevent_idle_sleep_saved": "Mac sleep setting saved.",
+  "mac_prevent_idle_sleep_unsupported": "Update the assistant to change this setting."
 }

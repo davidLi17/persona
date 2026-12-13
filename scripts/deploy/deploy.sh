@@ -380,13 +380,19 @@ install_bin() {
       previous=$(python3 ../scripts/persona_identity.py --service hub --shell) || return 1
       eval "$previous"
       PERSONA_HOME="$root" sh -c "$hub_program_recovery_guard" || return 1
-      [ ! -f "$_PERSONA_HUB_BIN" ] || cp -p "$_PERSONA_HUB_BIN" "$root/bin/personad.prev" || return 1
     fi
     { cp "$bin" "$root/bin/personad.new"; } || return 1
+    if [[ "$plat" == darwin-* && "$(uname -s)" == Darwin ]]; then
+      python3 internal/update/macsign.py binary "$root/bin/personad.new" "$root/bin/personad" "$root" personad --if-needed ||
+        { rm -f "$root/bin/personad.new"; return 1; }
+    fi
     if ! out=$(PERSONA_HOME="$root" "$root/bin/personad.new" version 2>&1); then
       rm -f "$root/bin/personad.new"
       echo "$id: the $plat build does not run there: $out" >&2
       return 1
+    fi
+    if [ "$role" = hub ] && [ -f "$_PERSONA_HUB_BIN" ]; then
+      cp -p "$_PERSONA_HUB_BIN" "$root/bin/personad.prev" || { rm -f "$root/bin/personad.new"; return 1; }
     fi
     mv "$root/bin/personad.new" "$root/bin/personad" || return 1
     python3 ../scripts/persona_identity.py --alias-binaries "$root/bin" || return 1
@@ -421,7 +427,7 @@ $command")
 install_program() {
   local id=$1 plat=$2 name=$3 bin guard= save_prev= out
   bin="bin/$name-$plat"
-  if [ "$name" != persona-manager ]; then
+  if [ "$name" != persona-manager ] && [ "$bin" != "${staged_mac_hub:-}" ]; then
     if declare -F prepare_build_output >/dev/null 2>&1; then
       prepare_build_output "$bin" || return 1
     fi
@@ -443,6 +449,10 @@ install_program() {
     fi
     target="$root/bin/$name"
     cp "$bin" "$target.new" && chmod 755 "$target.new" || return 1
+    if [[ "$plat" == darwin-* && "$(uname -s)" == Darwin ]]; then
+      python3 internal/update/macsign.py binary "$target.new" "$target" "$root" "$name" --fallback "$root/bin/personad" --if-needed ||
+        { rm -f "$target.new"; return 1; }
+    fi
     if ! out=$(PERSONA_HOME="$root" "$target.new" version 2>&1); then
       rm -f "$target.new"
       echo "$id: the $name $plat build does not run there: $out" >&2
@@ -521,6 +531,53 @@ hub_admin_access() {
     echo "hub: could not set the admin UI's scope (personad hub admin access on the hub machine)" >&2
   fi
 }
+
+# On macOS, pre-build any Darwin split Hub and sign all staged Darwin artifacts in bin/
+# before touching a live machine or publishing bin/nodes/, so remote Mac deploys, local
+# persona-node updates, and Redeploy packages keep a stable certificate identity and
+# signing errors stop deployment in staging.
+staged_mac_hub=
+sign_staged_darwin_builds() {
+  [ "$(uname -s)" = Darwin ] && command -v codesign >/dev/null 2>&1 || return 0
+  local root f base prog installed
+  if is_here "$HUB"; then
+    root=$(state_root hub) || return 1
+  else
+    root=$(python3 ../scripts/persona_identity.py --service hub) || return 1
+    if [ -z "${PERSONA_LINK_SIGNING_IDENTITY:-}" ] && [ -z "${PERSONA_SIGNING_KEYCHAIN:-}" ] && [ ! -f "$root/node-signing.json" ]; then
+      return 0
+    fi
+  fi
+  if [[ " ${TARGETS[*]} " == *" $HUB "* ]]; then
+    local hp
+    hp=$(machine_platform "$HUB") || return $?
+    case "$hp" in
+      darwin-*)
+        staged_mac_hub="bin/persona-hub-$hp"
+        if declare -F prepare_build_output >/dev/null 2>&1; then
+          prepare_build_output "$staged_mac_hub" || return 1
+        fi
+        GOOS=darwin GOARCH=${hp#darwin-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "$staged_mac_hub" ./cmd/persona-hub || return 1
+        adhoc_identifiers "$staged_mac_hub"
+        ;;
+    esac
+  fi
+  for f in bin/*-darwin-amd64 bin/*-darwin-arm64; do
+    [ -f "$f" ] || continue
+    base=${f##*/}
+    prog=${base%-darwin-*}
+    case "$prog" in
+      personad | persona-node | persona-manager | persona-link | persona-hub) ;;
+      *) continue ;;
+    esac
+    installed="$root/bin/$prog"
+    if [ ! -f "$installed" ] && [ -f "$root/bin/nodes/$base" ]; then
+      installed="$root/bin/nodes/$base"
+    fi
+    python3 internal/update/macsign.py binary "$f" "$installed" "$root" "$prog" --fallback "$root/bin/personad" --if-needed || return 1
+  done
+}
+sign_staged_darwin_builds || exit 2
 
 for t in "${TARGETS[@]}"; do
   case "$t" in

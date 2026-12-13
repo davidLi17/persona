@@ -127,5 +127,19 @@
   "sidebar_main_tasks_title": "サイドバーのメインチャットでタスクを展開",
   "sidebar_main_tasks_hint": "画面が広いときは、常駐チャットと同じようにメインチャットの行を展開して、未完了のタスクと担当エージェントを確認できます。",
   "sidebar_main_tasks_activation": "すぐに反映されます。",
-  "sidebar_main_tasks_rollback": "オフにすると、サイドバーが元の表示に戻ります。"
+  "sidebar_main_tasks_rollback": "オフにすると、サイドバーが元の表示に戻ります。",
+  "worktree_build_cache_title": "Git ワークツリー間でビルドのファイルを再利用",
+  "worktree_build_cache_hint": "初期設定ではオフです。オンにすると、新しい Git ワークツリーで取得済みの依存ファイルやビルド結果を再利用し、準備時間を短くできます。",
+  "worktree_build_cache_scope": "すべてのデバイスの、現在選択中のアシスタントに適用されます。オンにした後に作成される Git worktree が対象です。",
+  "worktree_build_cache_activation": "Persona は容量を節約できるコピーに対応したディスクでは、再利用するファイルをその方法でコピーします。それ以外では、共有できる外部パッケージを共有し、残りはワークツリーごとにビルドします。",
+  "worktree_build_cache_rollback": "いつでもオフにできます。新しい worktree はそれぞれでキャッシュを作る動作に戻り、既存の worktree やコードは変更されません。",
+  "worktree_build_cache_saved": "保存しました。新しい Git worktree にこの設定が使われます。",
+  "worktree_build_cache_unsupported": "この設定を変更するにはアシスタントを更新してください。",
+  "mac_prevent_idle_sleep_title": "Mac のアイドルスリープを防ぐ",
+  "mac_prevent_idle_sleep_hint": "操作していない間も Agent が動作します。画面のスリープとロックは有効です。バッテリー消費が増えます。",
+  "mac_prevent_idle_sleep_scope": "このアシスタントに接続した常駐 Mac ノード。",
+  "mac_prevent_idle_sleep_activation": "オンラインなら即時、オフラインなら次の接続時。",
+  "mac_prevent_idle_sleep_rollback": "オフにするとシステムのスリープ設定に戻ります。",
+  "mac_prevent_idle_sleep_saved": "Mac のスリープ設定を保存しました。",
+  "mac_prevent_idle_sleep_unsupported": "設定を変更するにはアシスタントを更新してください。"
 }

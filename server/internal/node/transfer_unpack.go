@@ -70,8 +70,15 @@ func unpackStaging(zipPath, dir string) (staging string, files, skipped int, err
 		return "", 0, 0, fmt.Errorf("the folder's zip cannot be read: %w", err)
 	}
 	defer zr.Close()
-	// Every name is checked before anything is made.
+	// Skip Finder metadata before checking the single top folder required for transfers.
+	entries := zr.File[:0]
 	for _, f := range zr.File {
+		name := strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "./")
+		if strings.HasPrefix(name, "__MACOSX/") || strings.HasSuffix(name, "/.DS_Store") || name == ".DS_Store" {
+			skipped++
+			continue
+		}
+		entries = append(entries, f)
 		if _, ok := zipEntryPath(f.Name); !ok {
 			return "", 0, 0, errUnsafeEntry(f.Name)
 		}
@@ -85,7 +92,7 @@ func unpackStaging(zipPath, dir string) (staging string, files, skipped int, err
 		return "", 0, 0, err
 	}
 	var total int64
-	for _, f := range zr.File {
+	for _, f := range entries {
 		rel, _ := zipEntryPath(f.Name)
 		if rel == "" {
 			continue
