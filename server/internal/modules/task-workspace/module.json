@@ -4,6 +4,8 @@
   "api": 1,
   "origin": "builtin",
   "default": "off",
+  "categories": ["apps"],
+  "tier": "featured",
   "title": "Task Workspace",
   "feature": "module.task-workspace",
   "hub_routes": [

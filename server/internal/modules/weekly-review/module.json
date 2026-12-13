@@ -3,6 +3,8 @@
   "id": "weekly-review",
   "api": 1,
   "origin": "builtin",
+  "categories": ["apps"],
+  "tier": "featured",
   "title": "Weekly review",
   "feature": "module.weekly-review",
   "settings": ["assistant.weekly_review"],

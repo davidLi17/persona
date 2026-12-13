@@ -3,6 +3,8 @@
   "id": "recording",
   "api": 1,
   "origin": "builtin",
+  "categories": ["apps", "voice_media"],
+  "tier": "featured",
   "title": "Meeting recording",
   "feature": "module.recording"
 }

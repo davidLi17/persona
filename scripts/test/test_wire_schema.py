@@ -210,6 +210,14 @@ def task_contracts(schema):
             yield c["expected"]["definition"], where, c["expected"]["value"]
 
 
+def capabilities_catalogs():
+    """Catalog and detail samples for the assistant's Capabilities API."""
+    for where, c in domain_cases("capabilities-catalog"):
+        for key, name in (("catalog", "CapabilityCatalog"), ("detail", "CapabilityDetail")):
+            if key in c["expected"]:
+                yield name, f"{where}.expected.{key}", c["expected"][key]
+
+
 def integrations_projections():
     """Catalog and detail samples for the owning assistant's Integrations API."""
     for where, c in domain_cases("integrations-projection"):
@@ -295,6 +303,7 @@ def criterion_evidence():
 
 
 SAMPLES = {"criterion-evidence.schema.json": criterion_evidence,
+           "capabilities-catalog.schema.json": capabilities_catalogs,
            "extension-notifications.schema.json": extension_notifications,
            "extension-schedules.schema.json": extension_schedules,
            "agent-view.schema.json": agent_views, "collab.schema.json": collab_values, "counts.schema.json": counts_views, "ids.schema.json": wire_ids,

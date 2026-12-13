@@ -71,6 +71,7 @@ func served(info modapi.Info) error {
 
 // Kernel is the loaded modules and what they added.
 type Kernel struct {
+	manifests  []modapi.Info
 	loaded     []modapi.Info
 	optIn      []string          // ids of valid built-in modules handed to NewWithOptions with "default": "off"
 	skipped    map[string]string // id → why it is not loaded
@@ -143,6 +144,7 @@ func NewWithOptions(mods []modapi.Module, o LoadOptions) *Kernel {
 			why = fmt.Sprintf("default %q: must be %q or %q", info.Default, modapi.DefaultOn, modapi.DefaultOff)
 		}
 		seen[info.ID] = true
+		k.manifests = append(k.manifests, info)
 		if why == "" && info.DefaultOff() {
 			k.optIn = append(k.optIn, info.ID)
 		}
@@ -258,6 +260,9 @@ func (k *Kernel) take(h *host) error {
 func (k *Kernel) Loaded(id string) bool {
 	return k != nil && slices.ContainsFunc(k.loaded, func(i modapi.Info) bool { return i.ID == id })
 }
+
+// Manifests includes all built-ins in this build, even those switched off at startup.
+func (k *Kernel) Manifests() []modapi.Info { return slices.Clone(k.manifests) }
 
 // Modules are the loaded modules' manifests, in load order.
 func (k *Kernel) Modules() []modapi.Info {

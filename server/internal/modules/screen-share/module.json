@@ -3,6 +3,8 @@
   "id": "screen-share",
   "api": 1,
   "origin": "builtin",
+  "categories": ["voice_media"],
+  "tier": "advanced",
   "title": "Screen sharing",
   "feature": "module.screen-share"
 }

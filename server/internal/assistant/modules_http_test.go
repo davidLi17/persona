@@ -70,7 +70,7 @@ func TestModuleSwitchHTTP(t *testing.T) {
 	if saved, err := s.getModuleSwitch(t.Context()); err != nil || saved != `{"disabled":[]}` {
 		t.Fatalf("refused requests changed the settings tool's view: %s, %v", saved, err)
 	}
-	if v := view(http.MethodPut, enable); !slices.Equal(v.Enabled, []string{taskWorkspaceID}) || !v.RestartRequired || slices.Contains(v.Loaded, taskWorkspaceID) {
+	if v := view(http.MethodPut, enable); !slices.Equal(v.Enabled, []string{taskWorkspaceID}) || !slices.Contains(v.EnabledAfterRestart, taskWorkspaceID) || !v.RestartRequired || slices.Contains(v.Loaded, taskWorkspaceID) {
 		t.Fatalf("saving the module while the Task Kernel defaults on = %+v", v)
 	}
 	s = newService()
@@ -78,7 +78,7 @@ func TestModuleSwitchHTTP(t *testing.T) {
 		t.Fatalf("loaded after restart = %+v", v)
 	}
 	mustDo(t, st.PutSetting(t.Context(), settingsKey, map[string]bool{"tasks_kernel": false}))
-	if v := view(http.MethodGet, ""); !v.RestartRequired || !slices.Contains(v.Loaded, taskWorkspaceID) {
+	if v := view(http.MethodGet, ""); !v.RestartRequired || !slices.Contains(v.Loaded, taskWorkspaceID) || slices.Contains(v.EnabledAfterRestart, taskWorkspaceID) {
 		t.Fatalf("loaded experiment with Tasks Kernel switched off = %+v", v)
 	}
 	mustDo(t, st.PutSetting(t.Context(), settingsKey, map[string]bool{"tasks_kernel": true}))

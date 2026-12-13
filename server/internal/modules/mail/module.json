@@ -3,6 +3,9 @@
   "id": "mail",
   "api": 1,
   "origin": "builtin",
+  "categories": ["data"],
+  "tier": "featured",
+  "host_target": {"kind": "service", "id": "mail"},
   "title": "Mail",
   "feature": "module.mail"
 }

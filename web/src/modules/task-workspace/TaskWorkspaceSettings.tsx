@@ -11,7 +11,7 @@ import { api, ApiError, credentialOwner, errorText, subscribeCredentialOwner } f
 import {
   resolveTodosV2AttentionPrefs,
   type ResolvedTodosV2AttentionPrefs,
-} from "../../lib/labs-todos-v2";
+} from "../../lib/settings/task-attention";
 import { MANAGER_HEADER, sameManager, shownManager } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
 import { settingsHref } from "../../lib/settings-href";

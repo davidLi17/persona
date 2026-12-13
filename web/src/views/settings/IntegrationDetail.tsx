@@ -50,9 +50,10 @@ import { useDetailConnectors } from "./integrations/useDetailConnectors";
 import { useIMessageSettings } from "./integrations/useIMessageSettings";
 import { useScopedAssistant } from "./integrations/useScopedAssistant";
 import {
-  GitHubBuiltinDetail, IMessageBuiltinDetail, IMessageDangerZone, IMessageSettingsRow, LarkCLIIntegratedBanner, LarkGatewayDetail,
-  MailBuiltinDetail, PersonaAppDetail,
+  BuiltinModuleDetail, GitHubBuiltinDetail, IMessageBuiltinDetail, IMessageDangerZone, IMessageSettingsRow,
+  LarkCLIIntegratedBanner, LarkGatewayDetail, MailBuiltinDetail, PersonaAppDetail,
 } from "./integrations/BuiltinDetails";
+import { ScopedVoiceMeetingsSettings } from "./integrations/VoiceMeetingsSettings";
 import {
   canTestChannel, ChannelActivityDisclosure, ChannelDeliveryBlock, useChannelController,
 } from "./integrations/ChannelSection";
@@ -213,6 +214,27 @@ export function IntegrationDetail(props: IntegrationDetailProps) {
   const resource = model.ref;
   const resourceKey = integrationResourceKey(resource.manager, resource.kind, resource.id);
 
+  const withClose = (node: ReactNode) => (
+    <IntegrationDetailCloseProvider onClose={props.onClose}>{node}</IntegrationDetailCloseProvider>
+  );
+
+  // Capabilities catalog v1 built-in modules and dormant (`module_off`) built-in hosts open directly
+  // in the unified BuiltinModuleDetail so users can re-enable them in place without dead domain fetches.
+  if (resource.kind === "builtin_module" || (model.moduleOff && model.moduleLifecycle)) {
+    return withClose(
+      <BuiltinModuleDetail
+        key={resourceKey}
+        resourceKey={resourceKey}
+        target={target}
+        model={model}
+        manager={effectiveManager}
+        onBack={props.onBack}
+        onSwitchAssistant={props.onSwitchAssistant}
+        onSettings={props.onSettings}
+      />,
+    );
+  }
+
   if (target.kind === "builtin" && model.moduleOff) {
     const mailOff = target.id === "mail";
     const feishuOff = ["feishu-bot", "feishu", "larkcli"].includes(target.id) ||
@@ -231,10 +253,6 @@ export function IntegrationDetail(props: IntegrationDetailProps) {
       </div>
     );
   }
-
-  const withClose = (node: ReactNode) => (
-    <IntegrationDetailCloseProvider onClose={props.onClose}>{node}</IntegrationDetailCloseProvider>
-  );
 
   if (target.kind === "extension") {
     return withClose(
@@ -816,6 +834,10 @@ function ExtensionCapabilityResource({
   >(null);
   const [dangerBusy, setDangerBusy] = useState(false);
   const [dangerNotice, setDangerNotice] = useState("");
+  const [voiceReloadKey, setVoiceReloadKey] = useState(0);
+  const showVoiceDictation = Boolean(
+    !model.moduleOff && (model.moduleLifecycle?.module_id === "voice" || id === "voice"),
+  );
   const [startSignIn] = useState(() => signInAsked(id));
   const startedSignIn = useRef(false);
   useEffect(() => void takeSignIn(id), [id]);
@@ -1079,6 +1101,7 @@ function ExtensionCapabilityResource({
     if (channelId) void channelCtl.load();
     void loadConnectors({ fresh: true });
     messages.load(true);
+    if (showVoiceDictation) setVoiceReloadKey((k) => k + 1);
   };
 
   const primarySync = connectors.find((c) => c.last_sync)?.last_sync;
@@ -1244,6 +1267,7 @@ function ExtensionCapabilityResource({
   const advancedCount = (editable ? sections.advanced.length : 0) + secretSections.advanced.length;
   const hasExtensionSettings = Boolean(
     p && (
+      showVoiceDictation ||
       (uiPages.length > 0 && onPage) ||
       (editable && sections.general.length > 0) ||
       hasGeneralSecrets ||
@@ -1556,6 +1580,14 @@ function ExtensionCapabilityResource({
 
     extensionSettings: hasExtensionSettings ? (
       <>
+        {showVoiceDictation && (
+          <ScopedVoiceMeetingsSettings
+            manager={manager}
+            scope="voice"
+            reloadKey={voiceReloadKey}
+            hideWhenUnavailable
+          />
+        )}
         {uiPages.length > 0 && onPage && (
           <Group anchor="extension-ui-pages" title={t("settings-extensions.pages_title")} footer={t("settings-extensions.pages_footer")}>
             {uiPages.map((u) => (

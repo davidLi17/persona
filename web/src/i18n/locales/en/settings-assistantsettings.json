@@ -336,5 +336,7 @@
   "task_workspace_moved_label": "Workspace naming, directions & repositories",
   "task_workspace_moved_hint": "Managed in Settings › Task Workspace.",
   "task_workspace_enable_label": "Manage in Task Workspace",
-  "task_workspace_enable_hint": "Turn on Task Workspace in Labs to manage naming, directions, repositories, and attention preferences together."
+  "task_workspace_enable_hint": "Turn on Task Workspace in Labs to manage naming, directions, repositories, and attention preferences together.",
+  "task_attention_title": "Task attention",
+  "task_attention_footer": "Controls when task updates stay quiet, escalate to Needs you, batch into digests, or fold subtasks. Applies to this assistant across your devices."
 }
