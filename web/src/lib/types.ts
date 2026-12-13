@@ -419,6 +419,15 @@ export interface Session {
   /** Its latest step when that is a tool call no text came after ("running tests", "reading tasks.go"), and when it started. */
   activity?: string;
   activity_at?: string;
+  /** That step in the owner's language, without the Agent's own words, worked out by the manager (#24549): a fixed
+   *  line or a step on something named is itself ("Running tests", "Reading tasks.go"); one that quotes the Agent
+   *  says only what kind of step it is ("Running a command"). Absent for a line the manager does not know, and from
+   *  an older hub: the row then says its step count alone (docs/protocol/rolling-upgrade-compatibility.md). */
+  activity_summary?: string;
+  /** The Agent's own words that step quotes (a command or its description, a gh command, a subtask, a search), as
+   *  the node clipped them (#24549, within 40 characters, a long one ending in "…"); shown only in an opened row,
+   *  never on a folded line. Absent when the line quotes nothing, and from an older hub. */
+  activity_original?: string;
   /** Its latest turn ended in a model API error (the hub sets it while it is stopped, #1516): its task is interrupted. */
   turn_error?: string;
   /** What the agent's record says of turn_error: "transient" (worth a "Continue"), "user" (the user must act),
@@ -1406,6 +1415,9 @@ export interface AssistantInfo extends TodoReadMetadata {
   /** Unified experimental To-dos & Tasks Labs toggle (#14538, #14584); off by default and absent from older hubs. */
   todos_v2?: boolean;
   /** Experimental Task Kernel Labs toggle (#19908); off by default and absent from older hubs. */
+  verify_drawer?: boolean;
+  review_report?: boolean;
+  todo_detail_layout?: boolean;
   tasks_kernel?: boolean;
   /** Auto-clear unseen badges for autonomously completed to-dos under todos_v2 (#16098, #16111); defaults to "all_autonomous". */
   todos_v2_auto_seen?: TodosV2AutoSeen;

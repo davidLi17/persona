@@ -1,3 +1,4 @@
+import { trayTaskRoots } from "./parked-task-roots";
 import { backgroundSupervisorTitle } from "./background-supervisor";
 import { backgroundWork, taskBackgroundWork, type BackgroundWork } from "./background-work";
 import { cardDismissed, cardFiled, cardSent, startFailure, startInFlight, type FeedItem, type TaskPlan } from "./feed";
@@ -55,8 +56,9 @@ export interface AssistantEntries {
    *  one-click Pass/Accept in a calm secondary tray, without inflating the urgent red Needs you count. */
   verify: Extract<NeedsYouItem, { kind: "task" }>[];
   running: RunningItem[];
-  /** The In progress capsule excludes the personal to-dos shown under Not started. */
-  runningCount: number;
+  /** Each running or shelved task's top-level In progress row. In progress's number is the manager's
+   *  (lib/conversation-tray.ts, #25810): the web counts no In progress. */
+  runningRoots: ReadonlyMap<string, string>;
   /** Open tasks with no progress for 48 hours and nothing running (the To-dos page's shelved, #3331): folded under
    *  In progress, not counted. */
   shelved: RunningItem[];
@@ -268,6 +270,28 @@ export function taskRequestRouting(todos: readonly Todo[], interactions: readonl
   return { asksOf, requestsFor };
 }
 
+/** The open ancestor of `todo` (through `part_of`, cycle-safe) filed under Parked (`parkedIds`), if any. A closed
+ *  ancestor ends the walk, as the overview's top-level open root does. */
+export function parkedAncestorId(todo: Todo, byId: ReadonlyMap<string, Todo>, parkedIds: ReadonlySet<string>): string | undefined {
+  if (!parkedIds.size) return undefined;
+  const seen = new Set([todo.id]);
+  let parentId = todo.part_of?.trim();
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId);
+    const parent = byId.get(parentId);
+    if (!parent || isClosedTodo(parent)) return undefined;
+    if (parkedIds.has(parent.id)) return parent.id;
+    parentId = parent.part_of?.trim();
+  }
+  return undefined;
+}
+
+/** Something of the open task runs: an Agent works or waits between rounds (a subtask's rolled up too), or background
+ *  work runs. */
+function runsLive(todo: Todo, status: TodoStatus, lookup: SessionLookup): boolean {
+  return !isClosedTodo(todo) && (status === "working" || status === "waiting" || Boolean(taskBackgroundWork(todo, lookup)));
+}
+
 export function assistantEntries(input: AssistantEntriesInput): AssistantEntries {
   const { conversation, main, backgroundSupervisor, feed } = input;
   const owns = (owner: string | undefined) => !input.manager || sameManager(owner, input.manager);
@@ -290,6 +314,8 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
   const open: { item: RunningItem; rank: number; at: string }[] = [];
   const shelved: { item: RunningItem; at: string }[] = [];
   const parked: { item: RunningItem; at: string }[] = [];
+  // open tasks with nothing of them at work, for the fold below: a parked task's subtree stays with it
+  const idle = new Set<string>();
   const review: { item: RunningItem; rank: number; at: string }[] = [];
   const finished: FinishedItem[] = [];
   const folded = new Set<string>();
@@ -381,7 +407,11 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     else if (underReview(todo, status)) review.push({ item: { kind: "task", key, card, todo, status, countsOpen }, rank: todoRank(todo, status), at: card.at });
     // Use the To-dos page's wait classification. Live work and owner decisions outrank a hold or an open PR.
     else if (reviewState(todo) !== "pending_review" && !isInternalPrerequisiteHandoff(todo, byTodo) && triage(todo, lookup, now, input.restored?.get(todo.id) ?? 0, superseded.has(todo.id)).section === "parked") parked.push({ item: { kind: "task", key, card, todo, status, countsOpen }, at: card.at });
-    else if (bucket === "open" || reviewState(todo) === "pending_review") open.push({ item: { kind: "task", key, card, todo, status, activity: taskBackgroundWork(todo, lookup), countsOpen }, rank: todoRank(todo, status), at: card.at });
+    else if (bucket === "open" || reviewState(todo) === "pending_review") {
+      const activity = taskBackgroundWork(todo, lookup);
+      if (bucket === "open" && reviewState(todo) !== "pending_review" && !activity && !runsLive(todo, status, lookup)) idle.add(todo.id);
+      open.push({ item: { kind: "task", key, card, todo, status, activity, countsOpen }, rank: todoRank(todo, status), at: card.at });
+    }
     else if (bucket === "shelved") shelved.push({ item: { kind: "task", key, card, todo, status, countsOpen: false }, at: card.at });
     else {
       // finished work a conversation handed out, for a day after it finished, seen or not (#10922); a failed start a
@@ -398,6 +428,35 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     }
     for (const agent of active) folded.add(sessionKey(agent.machine_id, agent.session_id));
     if (linked) folded.add(sessionKey(linked.machine_id, linked.session_id));
+  }
+
+  // A parked task's open subtasks wait with it: one with no Agent at work, not waiting on the user and not under its
+  // supervisor's review (only plain open rows are `idle`) is filed under Parked, where it folds under that ancestor
+  // (`parkedTaskRoots`, which also keeps it out of Parked's count), instead of an In progress row and count. As soon as
+  // anything in its subtree works it is In progress again.
+  if (parked.length && idle.size) {
+    const parkedIds = new Set(parked.flatMap(({ item }) => (item.kind === "task" ? [item.todo.id] : [])));
+    const childrenOf = new Map<string, Todo[]>();
+    for (const td of todos) {
+      const parent = td.part_of?.trim();
+      if (!parent || isClosedTodo(td)) continue;
+      childrenOf.set(parent, [...(childrenOf.get(parent) ?? []), td]);
+    }
+    const liveCache = new Map<string, boolean>();
+    const live = (td: Todo) => {
+      let known = liveCache.get(td.id);
+      if (known === undefined) liveCache.set(td.id, (known = runsLive(td, todoStatus(td, lookup), lookup)));
+      return known;
+    };
+    const subtreeRuns = (id: string, seen: Set<string>): boolean =>
+      (childrenOf.get(id) ?? []).some((child) => !seen.has(child.id) && (seen.add(child.id), live(child) || subtreeRuns(child.id, seen)));
+    for (let i = open.length - 1; i >= 0; i--) {
+      const { item, at } = open[i];
+      if (item.kind !== "task" || !idle.has(item.todo.id)) continue;
+      if (!parkedAncestorId(item.todo, byTodo, parkedIds) || subtreeRuns(item.todo.id, new Set([item.todo.id]))) continue;
+      open.splice(i, 1);
+      parked.push({ item, at });
+    }
   }
 
   // A pending step needs its own row when its parent has no visible Needs you row.
@@ -466,13 +525,14 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
       heldDelivery(item.todo)?.unblock === "user" || WAITS_ON_YOU.has(item.status);
   });
   const running = [...open.sort(newest).map((row) => row.item), ...agentsRunning];
-  const runningCount = running.filter((item) => item.kind === "agent" || (item.countsOpen && !isNotStartedTask(item, byTodo, plans))).length;
+  const shelvedItems = shelved.sort(newest).map((row) => row.item);
+  const runningRoots = trayTaskRoots([...running, ...shelvedItems], todos);
   return {
     needsYou,
     verify: verify.sort(newest).map((row) => row.item),
     running,
-    runningCount,
-    shelved: shelved.sort(newest).map((row) => row.item),
+    runningRoots,
+    shelved: shelvedItems,
     parked: parked.sort(newest).map((row) => row.item),
     review: review.sort(newest).map((row) => row.item),
     // newest finished first; the same moment by id, so every client lists them in one order

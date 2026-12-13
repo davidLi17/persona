@@ -1,3 +1,4 @@
+import { taskDisplayLabsSource } from "../../lib/labs-task-display";
 // Settings › Labs (#9877, docs/web/web.md "Labs") admits a temporary trial or a stable/new implementation choice.
 // Keep the stable default and a lossless rollback. Link a tracking issue with a plan to graduate or remove the trial.
 // Put permanent module switches in General and other lasting preferences in their owning category. Keep irreversible
@@ -113,6 +114,11 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
   return (
     <>
       {manager ? ASSISTANT_LABS.map((id) => card(id, assistantSources[id](manager))) : <Loading />}
+      {manager && <>
+        <div data-settings-group="verify-drawer-lab" className="mb-6"><ConfigurationForm source={taskDisplayLabsSource(manager, "verify_drawer")} /></div>
+        <div data-settings-group="review-report-lab" className="mb-6"><ConfigurationForm source={taskDisplayLabsSource(manager, "review_report")} /></div>
+        <div data-settings-group="todo-detail-layout-lab" className="mb-6"><ConfigurationForm source={taskDisplayLabsSource(manager, "todo_detail_layout")} /></div>
+      </>}
       {card(TERMINAL_LABS_ID, terminal)}
       <div key={SIDEBAR_KEEP_PLACE_ID} className="mb-6"><ConfigurationForm source={keepPlace} /></div>
       <div key={CODE_PROJECTS_LABS_ID} className="mb-6"><ConfigurationForm source={codeProjects} /></div>

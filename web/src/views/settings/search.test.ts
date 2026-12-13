@@ -283,12 +283,27 @@ describe("the settings search's index", () => {
     }));
   });
 
+  it.each(languages)("finds each task review trial at its own Labs card in $lang", ({ t, searchSettings }) => {
+    for (const [key, anchor] of [["verify_drawer_title", "verify-drawer-lab"], ["review_report_title", "review-report-lab"]]) {
+      expect(searchSettings(t(`settings-labs.${key}`)).groups).toContainEqual(expect.objectContaining({ tab: "labs", anchor }));
+    }
+  });
+
   it.each(languages)("finds the Task Kernel switch in Labs in $lang", ({ t, searchSettings }) => {
     const title = t("settings-labs.tasks_kernel_title");
     expect(searchSettings(title).groups).toContainEqual(expect.objectContaining({
       tab: "labs",
       anchor: "configuration-assistant-tasks-kernel-tasks_kernel",
       group: `${t("settings-labs.work_area")} › ${title}`,
+    }));
+  });
+
+  it.each(languages)("finds both the to-do detail and verification drawer trials in $lang", ({ t, searchSettings }) => {
+    expect(searchSettings(t("settings-labs.todo_detail_title")).groups).toContainEqual(expect.objectContaining({
+      tab: "labs", anchor: "todo-detail-layout-lab",
+    }));
+    expect(searchSettings(t("settings-labs.verify_drawer_title")).groups).toContainEqual(expect.objectContaining({
+      tab: "labs", anchor: "verify-drawer-lab",
     }));
   });
 

@@ -6,7 +6,10 @@
 // first screen, so nothing here may import it.
 import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, Component, type ErrorInfo, type ReactNode } from "react";
 import { assistantEntries, entryStatus } from "../../lib/assistant-entries";
-import {  type TaskCardMetadata } from "../../lib/task-cards";
+import { withTrayRunning } from "../../lib/conversation-tray";
+import { tellHubOfKeptRestores } from "../../lib/todo-restore";
+import { reportText } from "../../lib/supervision";
+import type { TaskCardMetadata } from "../../lib/task-cards";
 import { directUserInteraction, directUserWaiting, projectDirectWaiting, takeDirectWaitingRequest } from "../../lib/direct-waiting";
 import { useRestoredTodos } from "../../lib/todo-restore";
 import { useClearedFinished } from "../../lib/finished-cleared";
@@ -476,14 +479,15 @@ export function MessageCard({ item }: { item: FeedItem }) {
 // from the store and the feed themselves, so an item that changes nothing they show renders none of them.
 
 /** The dock's capsule: "All", the task pills and the Assistant's Pending / Progress / Agents entries share one height,
- *  radius, padding and type size, like iOS DockPillLabel (#2999). */
-export const DOCK_CAPSULE = "inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-[12.5px]";
+ *  radius, padding and type size, like iOS DockPillLabel (#2999), and a 44 px touch area (#24551). */
+export const DOCK_CAPSULE = "touch-hit inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-tree-row";
 
-export type AssistantTray = "needs" | "verify" | "running" | "parked" | "review" | "finished";
-/** Each entry's mark: Needs you waits on the user, In progress is work under way; To verify (`user_check`) is calm
- *  orange apart from red Needs you; Persona reviewing is neutral, since nothing in it is the user's (#8678); Finished
- *  is the green of a finished row's check (#10922). */
-const TRAY_DOT: Record<AssistantTray, string> = { needs: "bg-status-needs", verify: "bg-orange", running: "bg-accent", parked: "bg-ink-3", review: "bg-ink-3", finished: "bg-green" };
+export type AssistantTray = "needs" | "verify" | "running" | "parked" | "review" | "finished" | "summary";
+/** Each entry's mark: Needs you waits on the user, In progress is work under way (drawn as the Working mark itself);
+ *  To verify (`user_check`) is calm orange apart from red Needs you; Persona reviewing is neutral, since nothing in it
+ *  is the user's (#8678); Finished is the green of a finished row's check (#10922). An open entry keeps its mark
+ *  (#24551). */
+const TRAY_DOT: Record<AssistantTray, string> = { needs: "bg-status-needs", verify: "bg-orange", running: "bg-orange", parked: "bg-ink-3", review: "bg-ink-3", finished: "bg-green", summary: "bg-ink-3" };
 const EMPTY_FEED: FeedItem[] = [];
 const EMPTY_CARDS: TaskCardMetadata[] = [];
 
@@ -505,10 +509,10 @@ const LazyDecisionDock = lazyPage(() => import("./DecisionPager").then((module) 
 const LazyAssistantTray = lazyPage(() => import("./AssistantTrayContents").then((module) => module.AssistantTrayContents));
 
 export const AssistantActionBar = memo(function AssistantActionBar({ conversation, ownAsks = NO_ASKS, turnAsks = NO_ASKS,
-  taskDecisions = NO_DECISIONS, turnItems, focusDecision, inCall = false, openDecisionSource = () => {}, sourceOpen = false, decisionScroll, jump }: {
+  taskDecisions = NO_DECISIONS, turnItems, focusDecision, inCall = false, openDecisionSource = () => {}, sourceOpen = false, decisionScroll, jump, replying }: {
   conversation: string; ownAsks?: Interaction[]; turnAsks?: readonly Interaction[]; taskDecisions?: readonly DecisionCard[]; focusDecision?: string; inCall?: boolean;
   turnItems?: readonly Item[]; openDecisionSource?: (card: DecisionCard, target?: string) => void; sourceOpen?: boolean;
-  decisionScroll?: React.RefObject<DecisionScroll | null>; jump?: ReactNode;
+  decisionScroll?: React.RefObject<DecisionScroll | null>; jump?: ReactNode; replying?: boolean;
 }) {
   const [tray, setTrayNow] = useState<AssistantTray | null>(null);
   // the open tray filling the chat column (#4656), for going through many cards; closing or switching trays undoes it
@@ -548,7 +552,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   const metadata = useFeed((s) => s.taskCards[conversation] ?? EMPTY_CARDS);
   const deferred = useFeed((s) => s.later);
   const todos = useStore((s) => s.todos);
-  const criterionReview = useStore((s) => s.features.includes("todo_criterion_review"));
+  const criterionReview = useStore((s) => s.features.includes("todo_criterion_review") && !s.assistant?.verify_drawer);
   const sessionRows = useStoreRows<Session>((s) => s.features.includes("sessions_list") ? s.sessionSummaries : Object.values(s.sessions).flat());
   const interactions = useStore((s) => s.interactions);
   const answered = useStore((s) => s.answered);
@@ -563,12 +567,27 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
     const id = window.setInterval(() => setTick((n) => n + 1), 60_000);
     return () => window.clearInterval(id);
   }, []);
-  const entries = useMemo(
+  // In progress as the manager sorted it (#25810): its rows, groups and number; without a tray, the web's rows and no number
+  const hubTray = useFeed((s) => s.trays[conversation]);
+  // restores this browser kept before the hub did go to the hub once, so its tray reads them too (#25810 D4)
+  const todosLoaded = todos.length > 0;
+  useEffect(() => { if (todosLoaded) tellHubOfKeptRestores(); }, [todosLoaded]);
+  const own = useMemo(
     () => assistantEntries({ conversation, main, backgroundSupervisor, manager, todos, sessions: answeredSessions(sessionRows, interactions, answered), interactions, plans, feed, cards: metadata, deferred, lookup, restored, clearedFinished, now: Date.now() }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tick: re-read the clock once a minute
     [conversation, main, backgroundSupervisor, manager, todos, sessionRows, interactions, answered, plans, feed, metadata, deferred, lookup, restored, clearedFinished, tick],
   );
+  const { entries, running: runningCount } = useMemo(() => withTrayRunning(own, hubTray), [own, hubTray]);
   const directWaiting = main === conversation;
+  // The main chat summarizes the same tasks as the trays, using their latest reports.
+  const summary = useMemo(() => {
+    if (!directWaiting) return [];
+    const reports = new Map<string, Todo>();
+    for (const row of [...entries.running, ...entries.review, ...entries.verify, ...entries.needsYou, ...entries.parked, ...entries.finished]) {
+      if (row.kind === "task" && reportText(row.todo.supervision)) reports.set(row.todo.id, row.todo);
+    }
+    return [...reports.values()].sort((a, b) => Date.parse(b.supervision?.progress?.at || b.updated_at) - Date.parse(a.supervision?.progress?.at || a.updated_at));
+  }, [directWaiting, entries]);
   const waiting = useMemo(() => directWaiting ? directUserWaiting(entries.needsYou, deferred) : entries.needsYou, [directWaiting, entries.needsYou, deferred]);
   const direct = useMemo(() => directWaiting ? projectDirectWaiting(waiting, ownAsks) : undefined, [directWaiting, waiting, ownAsks]);
   const countedOwnAsks = useMemo(() => directWaiting ? ownAsks.filter(directUserInteraction) : ownAsks, [directWaiting, ownAsks]);
@@ -583,7 +602,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   const badgeOf = (items: { kind: string; countsOpen?: boolean }[]) =>
     items.reduce((n, item) => n + (item.kind === "task" ? (item.countsOpen ? 1 : 0) : 1), 0);
   // Finished counts its rows (#10922): finished work, never open work, so no To-dos count to agree with
-  const counts: Record<AssistantTray, number> = { needs: direct?.count ?? (countedOwnAsks.length + badgeOf(waiting)), verify: entries.verify.length, running: entries.runningCount, parked: badgeOf(entries.parked), review: badgeOf(entries.review), finished: entries.finished.length };
+  const counts: Record<AssistantTray, number> = { needs: direct?.count ?? (countedOwnAsks.length + badgeOf(waiting)), verify: entries.verify.length, running: runningCount ?? 0, parked: badgeOf(entries.parked), review: badgeOf(entries.review), finished: entries.finished.length, summary: summary.length };
   const openOwn = (id: string, keepBar = false) => {
     setTray(null);
     if (revealDecision.current?.(id)) return;
@@ -617,11 +636,12 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       window.removeEventListener("persona:task-start", needs);
     };
   }, [conversation]);
-  const labels: Record<AssistantTray, string> = { needs: t("lib-state-labels.needs_you"), verify: t("assistant-tasks.tray_verify"), running: t("assistant-tasks.tray_running"), parked: t("todos.section_parked"), review: t("assistant-tasks.tray_review"), finished: t("assistant-tasks.tray_finished") };
+  const clearerReview = useStore((s) => s.assistant?.review_report === true);
+  const labels: Record<AssistantTray, string> = { needs: t("lib-state-labels.needs_you"), verify: t("assistant-tasks.tray_verify"), running: t("assistant-tasks.tray_running"), parked: t("todos.section_parked"), review: t(clearerReview ? "assistant-tasks.tray_review_assistant" : "assistant-tasks.tray_review"), finished: t("assistant-tasks.tray_finished"), summary: t("assistant-tasks.tray_summary") };
   // Parked is a peer, not folded inside In progress; keep an emptied tray reachable until it closes. To verify
   // (`user_check`) sits beside In progress as a calm non-attention entry while present. Finished comes last, as what
   // just finished comes after the unfinished work on the To-dos page (#10922).
-  const entryKeys: AssistantTray[] = ["needs", "running", ...(entries.verify.length > 0 || tray === "verify" ? ["verify" as const] : []), ...(entries.parked.length > 0 || tray === "parked" ? ["parked" as const] : []), ...(entries.review.length > 0 || tray === "review" ? ["review" as const] : []), ...(entries.finished.length > 0 || tray === "finished" ? ["finished" as const] : [])];
+  const entryKeys: AssistantTray[] = ["needs", "running", ...(entries.verify.length > 0 || tray === "verify" ? ["verify" as const] : []), ...(entries.parked.length > 0 || tray === "parked" ? ["parked" as const] : []), ...(entries.review.length > 0 || tray === "review" ? ["review" as const] : []), ...(entries.finished.length > 0 || tray === "finished" ? ["finished" as const] : []), ...(summary.length || tray === "summary" ? ["summary" as const] : [])];
   const entryButtons = useRef<Partial<Record<AssistantTray, HTMLButtonElement | null>>>({});
   // Esc closes the open tray from its entry, its header and its rows, and hands the focus back to the entry; it stops
   // there, never on to the window, where the chat's Esc would stop a working turn. Not while a menu or dialog is open
@@ -640,11 +660,12 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   };
   const trayPanel = tray && (
     <Suspense fallback={<Loading />}>
-      <LazyAssistantTray tray={tray} id={trayId} label={tray === "verify" && criterionReview ? labels.needs : labels[tray]} expanded={expanded}
+      <LazyAssistantTray summary={summary} count={counts[tray]} tray={tray} id={trayId} label={tray === "verify" && criterionReview ? labels.needs : labels[tray]} expanded={expanded}
         toggleExpanded={() => setExpanded((value) => !value)} openBoard={() => setBoard(true)} close={() => setTray(null)}
         conversation={conversation} entries={entries} waiting={waiting} directWaiting={directWaiting}
         needsCount={counts.needs} ownAsks={direct?.ownAsks ?? countedOwnAsks} openRows={openRows} toggleRow={toggleRow}
-        openOwn={openOwn} showShelved={showShelved} toggleShelved={() => setShowShelved((value) => !value)} />
+        openOwn={openOwn} showShelved={showShelved} toggleShelved={() => setShowShelved((value) => !value)}
+        clearerReview={clearerReview} replying={replying} />
     </Suspense>
   );
   const capsules = (
@@ -658,7 +679,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       {entryKeys.map((key) => {
         const open = tray === key;
         // An empty entry is drawn quiet (grey), Needs you and In progress alike, and still opens its "nothing here" line.
-        const quiet = !counts[key];
+        const quiet = key === "running" && runningCount == null ? !entries.running.length : !counts[key];
         return (
           <button
             key={key}
@@ -668,13 +689,14 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
             aria-expanded={open}
             aria-controls={open ? trayId : undefined}
             onClick={() => setTray(open ? null : key)}
-            // what waits on you stands out while anything does: the neutral raised surface, never a status tint
-            className={cx(DOCK_CAPSULE, "gap-2 font-medium", open ? "bg-ink text-surface" : quiet ? "bg-field text-ink-3 hover:bg-hover" : key === "needs" ? "bg-surface text-ink shadow-hairline hover:bg-hover" : key === "verify" || key === "review" || key === "parked" || key === "finished" ? "bg-field text-ink-2 hover:bg-hover" : "bg-field text-ink hover:bg-hover")}
+            // the open entry is the selected segment of the site's segmented control (the raised surface and its
+            // hairline, #24551); what waits on you stands out by its mark and its count, on the same field as the rest
+            className={cx(DOCK_CAPSULE, "gap-2 font-medium", open ? "bg-surface text-ink shadow-btn" : quiet ? "bg-field text-ink-3 hover:bg-hover" : key === "verify" || key === "review" || key === "parked" || key === "finished" ? "bg-field text-ink-2 hover:bg-hover" : "bg-field text-ink hover:bg-hover")}
           >
             {/* In progress is the sidebar's Working mark (shape and color), so the same state reads the same in both */}
-            {key === "running" && !quiet && !open ? <StatusMark state="working" size="sm" label={false} /> : <span aria-hidden className={cx("size-2 shrink-0 rounded-full", quiet ? "bg-ink-3" : TRAY_DOT[key])} />}
+            {key === "running" && !quiet ? <StatusMark state="working" size="sm" label={false} /> : <span aria-hidden className={cx("size-2 shrink-0 rounded-full", quiet ? "bg-ink-3" : TRAY_DOT[key])} />}
             <span>{labels[key]}</span>
-            {counts[key] > 0 && <span className={cx("tabular-nums", !open && "text-ink-2")}>{counts[key]}</span>}
+            {counts[key] > 0 && <span data-tray-entry-count className={cx("tabular-nums", key === "needs" ? "font-semibold text-status-needs-ink" : "text-ink-2")}>{counts[key]}</span>}
           </button>
         );
       })}
@@ -706,10 +728,11 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       )}
       {trayPanel}
       {/* The entries are the dock's old "All" / task capsules (DOCK_CAPSULE), content-wide at the leading edge; the
-          open tray is the selected capsule. The scroller pads by the focus ring's width and takes it back, as the
-          dock's did, so a large font scrolls sideways instead of clipping the ring. */}
+          open tray is the selected capsule. The scroller pads by a capsule's touch area beyond it (6 px, #24551) and
+          takes it back, as the dock's did for the focus ring, so a large font scrolls sideways instead of clipping
+          either. */}
       <div className="flex shrink-0 items-center gap-2">
-        <div className="scrollbar-none -my-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1">
+        <div className="scrollbar-none -my-1.5 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1.5">
           <span ref={setEntrySlot} className="contents" />
           {capsules}
         </div>

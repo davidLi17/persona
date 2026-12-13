@@ -20,6 +20,8 @@ import { BUILTIN_MANAGER, conversationManager, defaultManager, itemHeaders, MANA
 import { canonicalMcpToolName, stripToolResultTimestampHeaders, type ChatLine } from "./turns";
 import type { Item } from "./types";
 import { upsertTaskCards, type TaskCardMetadata } from "./task-cards";
+import { newerTray } from "./conversation-tray";
+import type { ConversationTray } from "./conversation-tray-wire";
 import { timeNs } from "./times";
 import { askConfirm } from "../ui/confirm";
 
@@ -433,6 +435,8 @@ interface FeedState {
   beforeClearFeeds: Record<string, FeedItem[]>;
   plans: Record<string, TaskPlan>;
   taskCards: Record<string, TaskCardMetadata[]>;
+  /** Each conversation's tray as the manager sorted it (#25810): from its feed answer and each assistant_tray. */
+  trays: Record<string, ConversationTray>;
   /** Conversation → the task the next message goes to ("Tell "xx""). */
   routes: Record<string, string | { todoId: string; askedAt: string }>;
   busy: Record<string, boolean>;
@@ -440,7 +444,7 @@ interface FeedState {
   later: Record<string, boolean>;
 }
 
-let st: FeedState = { feeds: {}, beforeClearFeeds: {}, plans: {}, taskCards: {}, routes: {}, busy: {}, later: {} };
+let st: FeedState = { feeds: {}, beforeClearFeeds: {}, plans: {}, taskCards: {}, trays: {}, routes: {}, busy: {}, later: {} };
 const clearFloors = new Map<string, bigint>();
 let clearScope = conversationDeletionScope();
 function feedClearFloor(conversation: string) {
@@ -632,7 +636,7 @@ async function readFeedPages(conversation: string, beforeClear = false, signal?:
   for (let n = 0; n < FEED_PAGES; n++) {
     const readingAt = feedRevision;
     const query = cursor ? `?cursor=${enc(cursor)}&snapshot=0` : `?paginate=1${last ? `&since=${enc(last)}` : ""}`;
-    const res = await api<{ items: FeedItem[]; next_cursor?: string; clear_floor_at?: string; plans?: Record<string, TaskPlan>; pending_plan_ids?: string[]; task_cards?: TaskCardMetadata[] | null; views?: Record<string, AssistantView>; view_actions?: Record<string, ViewAction>; view_blocks?: string[] }>(endpoint + query + (beforeClear ? "&before_clear=1" : ""), { headers, signal });
+    const res = await api<{ items: FeedItem[]; next_cursor?: string; clear_floor_at?: string; plans?: Record<string, TaskPlan>; pending_plan_ids?: string[]; tray?: ConversationTray | null; task_cards?: TaskCardMetadata[] | null; views?: Record<string, AssistantView>; view_actions?: Record<string, ViewAction>; view_blocks?: string[] }>(endpoint + query + (beforeClear ? "&before_clear=1" : ""), { headers, signal });
     if (signal?.aborted || scope !== conversationDeletionScope() || deletedConversationID(conversation)) return;
     if (res.clear_floor_at) setFeedClearFloor(conversation, res.clear_floor_at);
     const currentFloor = feedClearFloor(conversation);
@@ -661,6 +665,7 @@ async function readFeedPages(conversation: string, beforeClear = false, signal?:
     received(items.filter((it) => (itemRevisions.get(feedKey(it)) ?? 0) <= readingAt), res.plans ? Object.fromEntries(Object.entries(res.plans).filter(([id]) => (planRevisions.get(id) ?? 0) <= readingAt)) : undefined, beforeClear);
     if (res.task_cards?.length) set({ taskCards: { ...st.taskCards, [conversation]: upsertTaskCards(st.taskCards[conversation] ?? [], res.task_cards) } });
     // Page 1 carries the full cards snapshot; continuation pages opt out via snapshot=0 while legacy hubs still merge cleanly.
+    if (res.tray && !beforeClear) keepTray(conversation, res.tray);
     if (res.views || res.view_actions || res.view_blocks) applySnapshot(conversation, res);
     if (typeof res.next_cursor === "string") {
       if (!res.next_cursor || res.next_cursor === cursor || !items.length) break;
@@ -687,6 +692,14 @@ export async function loadToday(conversation: string) {
   }
 }
 
+function keepTray(conversation: string, tray: ConversationTray) {
+  if (deletedConversationID(conversation) || !newerTray(st.trays[conversation], tray)) return;
+  set({ trays: { ...st.trays, [conversation]: tray } });
+}
+
+onHubEvent("assistant_tray", (m) => {
+  if (typeof m.conversation === "string" && m.tray && typeof m.tray === "object") keepTray(m.conversation, m.tray as ConversationTray);
+});
 onHubEvent("assistant_feed", (m) => {
   const it = m.item as FeedItem | undefined;
   if (it) {
@@ -1178,11 +1191,11 @@ export function isToday(iso: string, now = new Date()): boolean {
 }
 
 onConversationDeleted((_mid, sid) => {
-  const feeds = { ...st.feeds }, taskCards = { ...st.taskCards }, routes = { ...st.routes };
+  const feeds = { ...st.feeds }, taskCards = { ...st.taskCards }, routes = { ...st.routes }, trays = { ...st.trays };
   const beforeClearFeeds = { ...st.beforeClearFeeds };
-  delete feeds[sid]; delete taskCards[sid]; delete routes[sid];
+  delete feeds[sid]; delete taskCards[sid]; delete routes[sid]; delete trays[sid];
   delete beforeClearFeeds[sid]; clearFloors.delete(sid);
   again.delete(sid); todayAsked.delete(sid);
   const plans = Object.fromEntries(Object.entries(st.plans).filter(([, plan]) => plan.conversation !== sid));
-  set({ feeds, beforeClearFeeds, taskCards, routes, plans });
+  set({ feeds, beforeClearFeeds, taskCards, trays, routes, plans });
 });

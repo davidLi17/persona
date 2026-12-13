@@ -24,6 +24,7 @@ import { useClamped } from "../../ui/use-clamped";
 import type { MenuItem } from "../../ui/menu-model";
 import { RecommendedTag } from "../../ui/RecommendedTag";
 import { BriefingMark } from "./BriefingMark";
+import { DecisionVisualEvidence } from "./DecisionVisualEvidence";
 
 /** Where answering the round stands: not yet, being sent, or answered (with what the row then says). */
 type Answering = { state: "idle" } | { state: "busy"; key: string } | { state: "done"; text: string };
@@ -298,6 +299,7 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
           {ask.cost_of_waiting && <span data-decision-cost>{t("assistant-decisionrow.cost", { cost: ask.cost_of_waiting })}</span>}
         </p>
       )}
+      <DecisionVisualEvidence key={ask.asked_at} ask={ask} todo={todo} />
       {canExpand && (
         <button
           type="button"

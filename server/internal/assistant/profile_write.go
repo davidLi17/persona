@@ -501,6 +501,15 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 				v.MainAutoCompactTokens = &n
 			}
 		}
+		if in.VerifyDrawer != nil {
+			v.VerifyDrawer = in.VerifyDrawer
+		}
+		if in.ReviewReport != nil {
+			v.ReviewReport = in.ReviewReport
+		}
+		if in.TodoDetailLayout != nil {
+			v.TodoDetailLayout = in.TodoDetailLayout
+		}
 		applyIdleAutoRotate(v, in.Settings)
 		if in.AgyIdleAutoCompact != nil {
 			v.AgyIdleAutoCompact = in.AgyIdleAutoCompact
