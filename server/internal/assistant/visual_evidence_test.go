@@ -3,6 +3,7 @@ package assistant
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"html"
@@ -10,8 +11,11 @@ import (
 	"image/color"
 	"image/png"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -146,14 +150,93 @@ func inspectVisualDecisionCard(t *testing.T, raw string) (
 	return
 }
 
-// TestVisualEvidenceDecisionCardEndToEndAllLocales exercises a full UI/data deliverable decision
-// card across en, zh-Hans, and ja with:
-//   - a pre-uploaded Feishu img_key,
-//   - a local artifact uploaded from s.visualEvidenceRoot (and persisted to avoid re-upload),
-//   - an agent-machine screenshot strictly inside the bound agent Cwd (/code/app/...) fetched via node file.chunk RPC,
-//   - a screenshot whose upload fails with a Feishu permission error (gracefully degrades to preview_url without blocking card delivery),
-//   - compact before/after metric comparison rows rendered via Card JSON 2.0 legal column_set (no nested table!), and
-//   - preview/recording direct links (with duplicate URL deduplication).
+// Directory junctions exercise aliases and escapes on Windows without the
+// privilege required to create a symbolic link.
+func linkEvidenceDir(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		pwsh, err := exec.LookPath("pwsh")
+		if err != nil {
+			t.Skip("no symlink privilege or PowerShell 7 for a junction")
+		}
+		cmd := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-Command", `New-Item -ItemType Junction -Path $env:TEST_IMAGE_LINK -Target $env:TEST_IMAGE_TARGET -ErrorAction Stop | Out-Null`)
+		cmd.Env = append(os.Environ(), "TEST_IMAGE_LINK="+link, "TEST_IMAGE_TARGET="+target)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("create junction: %v: %s", err, out)
+		}
+	}
+}
+
+func TestDecisionScratchScreenshotHTTP(t *testing.T) {
+	for _, alias := range []bool{false, true} {
+		name := "real-path"
+		if alias {
+			name = "symlink-path"
+		}
+		t.Run(name, func(t *testing.T) { testDecisionScratchScreenshotHTTP(t, alias) })
+	}
+}
+
+func testDecisionScratchScreenshotHTTP(t *testing.T, alias bool) {
+	t.Helper()
+	s, f, todo, _, _ := conclusionService(t, true)
+	s.decisionScratchRoot = t.TempDir()
+	file := filepath.Join(s.decisionScratchRoot, "review.png")
+	png, err := base64.StdEncoding.DecodeString(pngData(t, 2, 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, png, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if alias {
+		link := filepath.Join(t.TempDir(), "scratch-alias")
+		linkEvidenceDir(t, s.decisionScratchRoot, link)
+		file = filepath.Join(link, filepath.Base(file))
+	}
+	const key = "img_v3_scratch_review"
+	f.answerApp(AppFeishu, FeishuUploadImage, func(raw json.RawMessage) (any, error) {
+		var upload struct{ Data []byte }
+		if err := json.Unmarshal(raw, &upload); err != nil {
+			return nil, err
+		}
+		if string(upload.Data) != string(png) {
+			return nil, errors.New("upload did not receive the original PNG")
+		}
+		return map[string]string{"image_key": key}, nil
+	})
+	machine := s.settings(context.Background()).MachineID
+	if machine == "" {
+		t.Fatal("fixture requires a host machine")
+	}
+	waitsForReview(t, s, f, todo.ID, "Ready for review.")
+	reviewTask(t, s, todo.ID, map[string]any{
+		"verdict": "needs_user", "reason": "Choose the release.", "why_owner": whyIrreversible,
+		"recommend": "Approve", "cost_of_waiting": "None.",
+		"options":         []map[string]any{{"label": "Approve", "leads_to": "Ships."}, {"label": "Hold", "leads_to": "Waits."}},
+		"visual_evidence": map[string]any{"screenshots": []map[string]any{{"label": "Review", "path": file, "machine_id": machine}}},
+	})
+	evidence := listedAsk(t, s, todo.ID)["visual_evidence"].(map[string]any)
+	shot := evidence["screenshots"].([]any)[0].(map[string]any)
+	if shot["img_key"] != key {
+		t.Errorf("task_review did not prepare the scratch screenshot: img_key = %v", shot["img_key"])
+	}
+	imageURL, _ := shot["image_url"].(string)
+	if imageURL == "" {
+		t.Fatal("decision has no image URL")
+	}
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, imageURL, nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || string(rec.Body.Bytes()) != string(png) {
+		t.Fatalf("scratch screenshot: HTTP %d, %d bytes", rec.Code, rec.Body.Len())
+	}
+}
+
+// TestVisualEvidenceDecisionCardEndToEndAllLocales exercises localized decision cards
+// with uploaded images, private image reads, upload fallback, metrics, and preview links.
 func TestVisualEvidenceDecisionCardEndToEndAllLocales(t *testing.T) {
 	needsLarkLayer(t)
 	pngBytes := visualTestPNG(t)
@@ -397,6 +480,16 @@ func TestVisualEvidenceDecisionCardEndToEndAllLocales(t *testing.T) {
 				t.Fatalf("listedAsk missing visual_evidence: %+v", listed)
 			}
 			veRaw, _ := json.Marshal(veObj)
+			shots := veObj["screenshots"].([]any)
+			imageURL, _ := shots[2].(map[string]any)["image_url"].(string)
+			if imageURL == "" {
+				t.Fatal("path-backed remote screenshot lacks its private image URL")
+			}
+			image := httptest.NewRecorder()
+			s.ServeHTTP(image, httptest.NewRequest(http.MethodGet, imageURL, nil))
+			if image.Code != http.StatusOK || image.Header().Get("Content-Type") != "image/png" || string(image.Body.Bytes()) != string(pngBytes) {
+				t.Fatalf("remote screenshot: HTTP %d, %d bytes", image.Code, image.Body.Len())
+			}
 			for _, forbidden := range []string{"dashboard-after.png", "latency-chart.png", "machine_id", "upload_error"} {
 				if strings.Contains(string(veRaw), forbidden) {
 					t.Errorf("todoAsk.visual_evidence leaked %q: %s", forbidden, string(veRaw))
@@ -796,9 +889,7 @@ func TestVisualEvidenceContainedLocalRootSymlinkAlias(t *testing.T) {
 
 	aliasParent := t.TempDir()
 	aliasRoot := filepath.Join(aliasParent, "var-alias")
-	if err := os.Symlink(realDir, aliasRoot); err != nil {
-		t.Skip("symlinks unsupported:", err)
-	}
+	linkEvidenceDir(t, realDir, aliasRoot)
 
 	// Absolute path through the symlinked root alias succeeds cleanly.
 	name, data, code, err := readContainedLocalImage(aliasRoot, filepath.Join(aliasRoot, "charts", "ok.png"))
@@ -960,9 +1051,7 @@ func TestVisualEvidenceValidationAndSecurityNegativeCases(t *testing.T) {
 		if err := os.WriteFile(outsidePNG, pngBytes, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(outsidePNG, filepath.Join(root, "escape-link.png")); err != nil {
-			t.Fatal(err)
-		}
+		linkEvidenceDir(t, outsideDir, filepath.Join(root, "escape-link"))
 		// Directory named like a PNG.
 		if err := os.Mkdir(filepath.Join(root, "dir-not-file.png"), 0o755); err != nil {
 			t.Fatal(err)
@@ -1003,7 +1092,7 @@ func TestVisualEvidenceValidationAndSecurityNegativeCases(t *testing.T) {
 			},
 			VisualEvidence: &visualEvidence{
 				Screenshots: []visualScreenshot{
-					{Label: "Symlink escape", Path: "escape-link.png", PreviewURL: "https://preview.example.com/safe-fallback"},
+					{Label: "Symlink escape", Path: "escape-link/secret-outside.png", PreviewURL: "https://preview.example.com/safe-fallback"},
 					{Label: "Dir file", Path: "dir-not-file.png"},
 					{Label: "Oversize", Path: "huge.png"},
 					{Label: "Fake PNG", Path: "fake.png"},
@@ -1035,7 +1124,7 @@ func TestVisualEvidenceValidationAndSecurityNegativeCases(t *testing.T) {
 		if !strings.Contains(panelMD, "https://preview.example.com/safe-fallback") || !strings.Contains(panelMD, "https://preview.example.com/ok") {
 			t.Fatalf("panel markdown missing safe fallback/links:\n%s", panelMD)
 		}
-		for _, forbidden := range []string{"secret-outside.png", "escape-link.png", "dir-not-file.png", "huge.png", "fake.png", "javascript:"} {
+		for _, forbidden := range []string{"secret-outside.png", "escape-link/secret-outside.png", "dir-not-file.png", "huge.png", "fake.png", "javascript:"} {
 			if strings.Contains(cardJSON, forbidden) {
 				t.Errorf("card leaked forbidden string %q:\n%s", forbidden, cardJSON)
 			}

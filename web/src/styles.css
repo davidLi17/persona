@@ -100,6 +100,7 @@
 [data-chat-dock]:has(.assistant-action-tray[data-expanded]) > [data-chat-dock-above],
 [data-assistant-actionbar]:has(> .assistant-action-tray[data-expanded]),
 .assistant-action-tray[data-expanded] { flex-grow: 1; }
+[data-chat-dock]:has([data-verify-drawer-preview]) { max-height: var(--assistant-dock-verify-preview-max); }
 /* a plan card's Start row, stuck to the tray's bottom edge, keeps a hairline over what scrolls under it */
 .assistant-action-tray [data-plan-actions] { box-shadow: 0 -1px 0 var(--line); }
 .task-count-meter { height: var(--task-count-meter-height); }
@@ -123,6 +124,7 @@
  * contrast tests) find by a regular expression that ends at the opening brace. */
 [data-terminal-scheme="light"], :root {
   --assistant-dock-open-max: calc(var(--kb-h) * 0.82);
+  --assistant-dock-verify-preview-max: min(68vh, 620px);
   --task-count-meter-height: 0.25rem;
   --page: #f7f7f9;
   --canvas: #f1f1f4;

@@ -353,18 +353,18 @@ type Service struct {
 	// interrupts: the interrupted receipts re-sent when their tasks change (interruptions.go).
 	interrupts interruptBook
 
-	titles           titleBook              // titles.go
-	extEvents        extEventBook           // extension_event.go
-	phoneKept        keptPhoneTools         // fleet_tools.go: the phone's tools as the hub last listed them
-	agentNames       agentNamingBook        // agent_naming.go
-	taskActivity     taskActivityBook       // task_close_activity.go: owner input/view activity, not read receipts
-	taskCloseStops   taskCloseStopBook      // tasks_close_stops.go: stopped Agents of completed tasks
-	spawnedDone      spawnedDoneBook        // tasks_spawned_close.go: completed task_spawn sessions on open to-dos
-	prefs            settingsBook           // profile.go
-	guard            dispatchGuardBook      // dispatch_guard.go
-	main             mainBook               // start.go
-	mainAutoCompact  mainAutoCompactBook    // main_auto_compact.go
-	memoryDreamQuiet atomic.Bool            // memory_dream.go: coalesces no-input logs
+	titles           titleBook           // titles.go
+	extEvents        extEventBook        // extension_event.go
+	phoneKept        keptPhoneTools      // fleet_tools.go: the phone's tools as the hub last listed them
+	agentNames       agentNamingBook     // agent_naming.go
+	taskActivity     taskActivityBook    // task_close_activity.go: owner input/view activity, not read receipts
+	taskCloseStops   taskCloseStopBook   // tasks_close_stops.go: stopped Agents of completed tasks
+	spawnedDone      spawnedDoneBook     // tasks_spawned_close.go: completed task_spawn sessions on open to-dos
+	prefs            settingsBook        // profile.go
+	guard            dispatchGuardBook   // dispatch_guard.go
+	main             mainBook            // start.go
+	mainAutoCompact  mainAutoCompactBook // main_auto_compact.go
+	memoryDreamQuiet atomic.Bool         // memory_dream.go: coalesces no-input logs
 	memoryReview     atomic.Pointer[improvementCache]
 	archived         archiveBook            // conversations.go
 	tags             conversationTagsBook   // conversation_tags.go
@@ -463,6 +463,7 @@ type Service struct {
 	repoMirrors       repoMirrorSyncState     // repo_mirrors.go: opt-in low-frequency periodic mirror sync
 	// ownerVerifiesAll: every deployed task asks the owner to verify, not only the big ones (ownerVerifies; tests).
 	ownerVerifiesAll         bool
+	decisionScratchRoot      string
 	visualEvidenceRoot       string       // optional contained artifact root for local visual evidence reads (visual_evidence.go)
 	later                    laterBook    // later.go: questions that can wait for a briefing
 	reporters                reporterBook // reporters.go

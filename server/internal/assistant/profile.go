@@ -98,6 +98,9 @@ type Settings struct {
 	// MainAutoCompactTokens: optional token threshold for post-turn auto-compaction of the main conversation
 	// (main_auto_compact.go); nil or 0 uses 75% of the effective compaction window.
 	MainAutoCompactTokens     *int  `json:"main_auto_compact_tokens,omitempty"`
+	VerifyDrawer              *bool `json:"verify_drawer,omitempty"`
+	ReviewReport              *bool `json:"review_report,omitempty"`
+	TodoDetailLayout          *bool `json:"todo_detail_layout,omitempty"`
 	IdleAutoRotate            *bool `json:"idle_auto_rotate,omitempty"`
 	IdleAutoRotateMinutes     *int  `json:"idle_auto_rotate_minutes,omitempty"`
 	IdleAutoRotateTurns       *int  `json:"idle_auto_rotate_turns,omitempty"`
@@ -1169,6 +1172,9 @@ type assistantView struct {
 	IdleAutoCompactMinutes     int                `json:"idle_auto_compact_minutes"`
 	IdleAutoCompactTokens      int                `json:"idle_auto_compact_tokens"`
 	MainAutoCompactTokens      int                `json:"main_auto_compact_tokens"`
+	VerifyDrawer               bool               `json:"verify_drawer"`
+	ReviewReport               bool               `json:"review_report"`
+	TodoDetailLayout           bool               `json:"todo_detail_layout"`
 	IdleAutoRotate             bool               `json:"idle_auto_rotate"`
 	IdleAutoRotateMinutes      int                `json:"idle_auto_rotate_minutes"`
 	IdleAutoRotateTurns        int                `json:"idle_auto_rotate_turns"`
@@ -1328,6 +1334,9 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		MacPreventIdleSleep: v.macPreventIdleSleepOn(),
 		IdleAutoCompact:     idleAutoCompactOf(v), IdleAutoCompactMinutes: idleAutoCompactMinutesOf(v), IdleAutoCompactTokens: idleAutoCompactTokensOf(v),
 		MainAutoCompactTokens: mainAutoCompactTokensOf(v),
+		VerifyDrawer:          quietOn(v.VerifyDrawer),
+		ReviewReport:          quietOn(v.ReviewReport),
+		TodoDetailLayout:      quietOn(v.TodoDetailLayout),
 		IdleAutoRotate:        rotation.enabled, IdleAutoRotateMinutes: rotation.minutes, IdleAutoRotateTurns: rotation.turns, IdleAutoRotateDays: rotation.days,
 		AgyIdleAutoCompact: agyIdleAutoCompactOf(v), AgyIdleAutoCompactMinutes: agyIdleAutoCompactMinutesOf(v), AgyIdleAutoCompactTokens: agyIdleAutoCompactTokensOf(v),
 		CacheKeepalive: cacheKeepaliveOf(v).Enabled, CacheKeepaliveMinutes: cacheKeepaliveOf(v).IntervalMinutes, CacheKeepaliveMax: cacheKeepaliveOf(v).MaxRequests,

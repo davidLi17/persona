@@ -47,6 +47,7 @@ export function TaskPanel({ todoId, agent, onClose }: { todoId: string; agent?: 
   const retrying = useRetrying(todoId);
   const { task: failedTask, instead } = useFailedStart(todo);
   const [showDetails, setShowDetails] = useState(false);
+  const compactReport = useStore((s) => s.assistant?.review_report === true);
   const detailsId = useId();
   const agents = todo ? taskChatAgents(todo) : [];
   const defaultAgent = useStore((s) => todo ? mostUrgentAgent({ ...todo, agents }, taskSessionLookup(s))?.agent : undefined);
@@ -142,7 +143,7 @@ export function TaskPanel({ todoId, agent, onClose }: { todoId: string; agent?: 
             <>
               {detailFeedback}
               {waitInfo}
-              {planned?.workspace && <div className="border-b border-line px-4 py-2"><TaskWorkspaceLine task={planned} /></div>}
+              {planned?.workspace && <div className={compactReport ? "border-b border-line px-4 py-1.5" : "border-b border-line px-4 py-2"}><TaskWorkspaceLine task={planned} compact={compactReport} /></div>}
               {stepAction ?? (ask && <TodoAskLine todo={todo} className="border-b border-line bg-inset px-4 py-2.5" />)}
               <LatestReport todo={todo} banner />
             </>
