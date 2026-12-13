@@ -62,7 +62,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
-	if in.ClaudeAdvisorModel != "" && !assistantwire.ValidAdvisor(in.ClaudeAdvisorModel) {
+	if in.ClaudeAdvisorModel != "" && !s.validAdvisor(ctx, in.ClaudeAdvisorModel) {
 		apierr.Write(w, http.StatusBadRequest, errors.New("不支持这个顾问模型"))
 		return
 	}

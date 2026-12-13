@@ -1254,7 +1254,6 @@ type assistantView struct {
 	// ClaudeInteractive is in effect, like DoneNeedsDelivery.
 	ClaudeAdvisorEnabled bool           `json:"claude_advisor_enabled"`
 	ClaudeAdvisorModel   string         `json:"claude_advisor_model"`
-	CodexAdvisors        []string       `json:"codex_advisors"`
 	ClaudeAdvisorRanks   map[string]int `json:"claude_advisor_ranks"`
 	ClaudeInteractive    bool           `json:"claude_interactive"`
 	// Exact owner-action controls are always visible with their effective values on a hub that supports them.
@@ -1384,7 +1383,6 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ClaudeAdvisorEnabled:         v.advisorEnabled(),
 		ClaudeAdvisorModel:           v.advisorModel(),
 		ClaudeAdvisorRanks:           assistantwire.ClaudeAdvisorRanks,
-		CodexAdvisors:                assistantwire.CodexAdvisors,
 		ClaudeInteractive:            v.ClaudeInteractive != nil && *v.ClaudeInteractive,
 		OwnerReplyApproval:           ownerReplyApprovalOn(v),
 		PersistentOwnerActionCards:   persistentOwnerActionCardsOn(v),
@@ -1507,6 +1505,14 @@ func (s *Service) appendExtraViewConversations(ctx context.Context, v Settings, 
 
 func (s *Service) profileRoutes() {
 	s.handle("GET /api/v1/assistant", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("view") == "advisor-launchers" {
+			if !fullRole(r) {
+				apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-model_pick.err_role"))
+				return
+			}
+			apierr.WriteJSON(w, s.advisorProviders(r.Context(), r.URL.Query().Get("machine")))
+			return
+		}
 		if r.URL.Query().Get("view") == "main-runtime" {
 			apierr.WriteJSON(w, s.mainExecution(r.Context()))
 			return

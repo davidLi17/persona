@@ -42,7 +42,7 @@ func (s *Service) setClaudeAdvisorEnabled(ctx context.Context, raw json.RawMessa
 
 func (s *Service) setClaudeAdvisorModel(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 	var model string
-	if json.Unmarshal(raw, &model) != nil || !assistantwire.ValidAdvisor(model) {
+	if json.Unmarshal(raw, &model) != nil || !s.validAdvisor(ctx, model) {
 		return nil, errors.New("unsupported advisor model")
 	}
 	v := s.settings(ctx)

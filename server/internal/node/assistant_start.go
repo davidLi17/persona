@@ -350,7 +350,7 @@ func (n *Node) claudeAdvisor(launcher, model, advisor string) string {
 		return ""
 	}
 	id := n.claudeModelArg(launcher, model)
-	if assistantwire.CodexAdvisor(advisor) {
+	if assistantwire.RoutedAdvisor(advisor) {
 		return advisor
 	}
 	// The native picker sends a tier ("opus") or an empty default even when
@@ -420,9 +420,9 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	if guest || round.anchor != "" || (execution.Origin != "" && execution.Origin != "user") {
 		advisor = ""
 	}
-	codexAdvisor := assistantwire.CodexAdvisor(advisor)
+	routedAdvisor := assistantwire.RoutedAdvisor(advisor)
 	if advisor != "" {
-		if codexAdvisor {
+		if routedAdvisor {
 			prompt += "\n当前顾问是 " + advisor + "。请调用 Persona 的 consult_advisor 工具咨询。工具会自动附上本对话最近十轮文字并返回顾问原文，必要时可用 question 补充问题、关键证据和早期背景。"
 			if runtime.GOOS == "windows" {
 				prompt += "需要咨询时，在 Windows 直接用 PowerShell 工具执行以下命令一次（使用完整路径，这是 Persona 顾问工具的命令行入口，无需另外搜索工具）：\n& " + powerShellQuote(n.bin) + " tool consult_advisor '{}'\n"
@@ -561,7 +561,7 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 		procOrigin = n.assistantOrigin(id)
 	}
 	startEnv := []string{"PERSONA_ASSISTANT=1"}
-	if advisor == "" || codexAdvisor {
+	if advisor == "" || routedAdvisor {
 		// Ignore a machine-wide advisorModel for this process only.
 		startEnv = append(startEnv, "CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1")
 	}

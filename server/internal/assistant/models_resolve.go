@@ -417,6 +417,12 @@ func chatEffortForModel(models []proto.ProviderModel, model, effort string) stri
 
 // apiConfig is the connection an API binding calls, with its key opened.
 func (s *Service) apiConfig(ctx context.Context, b ModelBinding) (ai.Config, error) {
+	return s.apiConfigOn(ctx, b, "")
+}
+
+// apiConfigOn keeps direct providers' configured network route and runs a
+// CLI provider on the requesting conversation's computer when specified.
+func (s *Service) apiConfigOn(ctx context.Context, b ModelBinding, machine string) (ai.Config, error) {
 	var c ai.Config
 	if err := checkExternalPurpose(b); err != nil {
 		return c, err
@@ -477,7 +483,10 @@ func (s *Service) apiConfig(ctx context.Context, b ModelBinding) (ai.Config, err
 			// Claude Code, Codex, and Antigravity launchers (an empty agent is Claude Code) known to the manager and
 			// backed by a CLI or the verified built-in Antigravity companion: a deleted or unsupported launcher/runtime
 			// is an error (#12027).
-			viaMachine := s.settings(ctx).MachineID
+			viaMachine := machine
+			if viaMachine == "" {
+				viaMachine = s.settings(ctx).MachineID
+			}
 			if name != "claude" && !s.modelRunViewSupported(ctx, name, viaMachine) {
 				return c, i18n.Err("assistant-models.err_not_callable")
 			}

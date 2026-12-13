@@ -121,7 +121,7 @@ export interface ActionPresentation {
 export function presentAction(use: Item, result?: Item): ActionPresentation {
   const advisorCommand = COMMAND_TOOLS.has(use.tool_name ?? "") && /\btool\s+consult_advisor\b/.test(str(use.tool_input?.command));
   if (advisorCommand || use.tool_name?.endsWith("__consult_advisor") || use.tool_name === "consult_advisor") {
-    const header = result?.text?.match(/已咨询顾问（(gpt-[\w.-]+)） · ([^\n]+)/);
+    const header = result?.text?.match(/已咨询顾问（([^）\n]+)） · ([^\n]+)/);
     if (header) return { verb: "已咨询顾问（" + advisorName(header[1]) + "）", param: { text: header[2] } };
     return { verb: result ? "顾问不可用" : "正在咨询顾问" };
   }

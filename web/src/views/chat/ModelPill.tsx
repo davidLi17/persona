@@ -424,7 +424,7 @@ export const AssistantModelPill = memo(function AssistantModelPill({ session, ma
   return (
     <>
       {view.engine === "claude" && assistant && !supervisor && (!session?.origin || session.origin === "user") &&
-        <ClaudeAdvisor assistant={assistant} model={row?.resolved || model || ""} label={view.model} />}
+        <ClaudeAdvisor assistant={assistant} machine={mid} model={row?.resolved || model || ""} label={view.model} />}
       <ModelPill current={view} loading={view.loading} failed={view.failed} open={Boolean(anchor)} onOpen={(el) => setAnchor((a) => (a ? null : el))} onPreload={preloadPanel} workflow={workflow} buttonRef={button} />
       {shown && anchor && <AssistantModelPanel chat={chat} mid={mid} defaultMachineId={assistant?.machine_id} anchor={anchor} onClose={close} />}
     </>
