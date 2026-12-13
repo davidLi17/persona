@@ -456,6 +456,10 @@ func taskEditConfig(t Task) Task {
 	if t.Repeat == repeatInterval {
 		t.At = time.Time{} // due runs advance At; ArmedAt records a deliberate retime
 	}
+	// Missing and empty labels represent the same legacy task.
+	if len(t.Tags) == 0 {
+		t.Tags = nil
+	}
 	return t
 }
 

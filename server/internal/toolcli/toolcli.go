@@ -14,6 +14,9 @@
 // Agent from its pane or Codex thread, as for `personad mcp`, and the manager decides each call for that Agent (a
 // worker gets no task_plan, todo_decisions reads only its own to-do). It never grants the assistant's connector tools.
 //
+// Scheduled tasks also accept repeatable --tag labels after schedule_routine or schedule_followup;
+// the node verifies the assistant caller and the manager keeps the normal schedule consent checks.
+//
 // Output is for a program: one line of JSON on stdout, or text for a person. A failure is one line of JSON on stderr
 // ({error, kind, retry_after}), or "<name>: …" with --format text, and an exit code by its kind; a mistake in the
 // command line is one too (kind usage), found before anything is called.
@@ -185,6 +188,10 @@ func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 		defer cancel()
 		return secretStore(ctx, args[1:], stdin, stdout, stderr, out.text)
 	}
+	args, tags, tagErr := routineTagArgs(args)
+	if tagErr != nil {
+		return out.fail(exitUsage, tagErr.Error(), 0)
+	}
 	var toolArgs json.RawMessage = json.RawMessage(`{}`)
 	switch {
 	case len(args) == 0 || args[0] == "":
@@ -201,6 +208,14 @@ func Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 		toolArgs = b
 	case len(args) == 2:
 		toolArgs = json.RawMessage(args[1])
+	}
+	if tags != nil {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(toolArgs, &fields); err != nil || fields == nil {
+			return out.fail(exitUsage, "arguments must be a JSON object", 0)
+		}
+		fields["tags"], _ = json.Marshal(tags)
+		toolArgs, _ = json.Marshal(fields)
 	}
 	if mistake := argsMistake(toolArgs); mistake != "" {
 		return out.fail(exitUsage, mistake, 0)

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -137,4 +138,56 @@ func taskConfigurationRefusal(err error) bool {
 		return true
 	}
 	return false
+}
+
+func (s *Service) startScheduledConversation(ctx context.Context, task, snapshot Task, text string, ex TaskExecution, clean, canNameSession bool) (proto.Session, bool, error) {
+	briefing := snapshot.ScheduledBriefingAllowed()
+	if briefing && !canNameSession {
+		return s.startBriefingInNativeSession(ctx, task, snapshot, text, ex)
+	}
+	startedAt := time.Now()
+	var newID string
+	if clean || briefing {
+		newID = newGuestSessionID()
+		if clean {
+			s.noteCleanRound(newID, task.ID)
+		}
+		s.noteRound(ex.MachineID, newID, task.ID, task.runGrantBasis, startedAt, snapshot)
+	}
+	sp := taskStartParams(task, text, ex)
+	sp.NewSessionID = newID
+	sess, err := s.startConversation(ctx, sp)
+	matched := newID != "" && sess.SessionID == newID && sess.MachineID == ex.MachineID
+	if newID != "" && (err != nil || !matched) {
+		s.endRound(ex.MachineID, newID, task.ID)
+	}
+	if err == nil && !matched {
+		s.noteRound(sess.MachineID, sess.SessionID, task.ID, task.runGrantBasis, startedAt, snapshot)
+	}
+	return sess, err != nil && sendUnknown(err), err
+}
+
+func (s *Service) startBriefingInNativeSession(ctx context.Context, task, snapshot Task, text string, ex TaskExecution) (proto.Session, bool, error) {
+	sp := taskStartParams(task, "", ex)
+	sp.Source = nil // The native thread must start empty. The first prompt carries its source on resume.
+	sess, err := s.startConversation(ctx, sp)
+	if err != nil {
+		return sess, false, err
+	}
+	if sess.SessionID == "" || sess.MachineID != ex.MachineID {
+		return sess, false, errors.New("briefing startup did not identify a session on the selected machine")
+	}
+	task.RunSessionID = sess.SessionID
+	params := taskResumeParams(task, text, ex)
+	launched := ModelBinding{Provider: launcherProvider(ex.Launcher), Model: ex.Model, Effort: ex.Effort}
+	if err := s.finishModel(ctx, "task."+task.ID, params, launched); err != nil {
+		return sess, false, err
+	}
+	s.noteRound(sess.MachineID, sess.SessionID, task.ID, task.runGrantBasis, time.Now(), snapshot)
+	if err := s.resumeOwn(ctx, sess.MachineID, sess.SessionID, params, task.PromptSelections); err != nil {
+		s.endRound(sess.MachineID, sess.SessionID, task.ID)
+		return sess, sendUnknown(err), err
+	}
+	sess.Status, sess.State = proto.StatusWorking, proto.StateWorking
+	return sess, false, nil
 }

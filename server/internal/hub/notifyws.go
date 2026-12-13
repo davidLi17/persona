@@ -46,6 +46,7 @@ func (h *Hub) notifyDone(owner, kind, machineID, machine, sessionID, title, text
 // a delivery receipt.
 type pushOutcome struct {
 	devices, reachable, kept int
+	gradingBasis             string
 	held                     string
 	dropped                  string
 }
@@ -117,7 +118,11 @@ func (h *Hub) notifyDoneUnder(owner, kind, machineID, machine, sessionID, title,
 		ws = h.notifyWSFrom(owner, kind, build, wants.fn(), wants.quiet())
 		tracker.setLiveDelivered(ws.liveDelivered)
 	}
-	return pushOutcome{devices: pushSelected + ws.selected, reachable: pushReachable + ws.reachable, kept: ws.kept, held: heldReason}
+	out := pushOutcome{devices: pushSelected + ws.selected, reachable: pushReachable + ws.reachable, kept: ws.kept, held: heldReason}
+	if policy.scheduledBriefing && out.held == "" {
+		out.gradingBasis = assistantwire.GradingBasisScheduledBriefing
+	}
+	return out
 }
 
 // managerPushCollapseID is the apns-collapse-id of manager's push with notification id (assistantwire.Notification.ID;
