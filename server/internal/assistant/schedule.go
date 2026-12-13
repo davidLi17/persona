@@ -59,6 +59,7 @@ type Task struct {
 	TerminalInstance string                `json:"terminal_instance,omitempty"`
 	TodoID           string                `json:"todo_id,omitempty"`
 	TodoProgress     *scheduleTodoProgress `json:"todo_progress,omitempty"` // hub-owned, preserved across client edits
+	StallPolicy      string                `json:"stall_policy,omitempty"`
 	todoBefore       *scheduleTodoSnapshot
 	// FreshEachRun starts a separate conversation for each recurring run. The last
 	// conversation is retained for run history and the existing busy check.
@@ -975,6 +976,7 @@ func sameText(a, b string) bool {
 func (s *Service) toolScheduleFollowup(ctx context.Context, machine, sessionID string, args json.RawMessage) (string, error) {
 	var a struct {
 		TodoID          *string         `json:"todo_id"`
+		StallPolicy     *string         `json:"stall_policy"` // nil keeps; "" or "ask" clears (schedule_todo.go)
 		FreshEachRun    *bool           `json:"fresh_each_run"`
 		At              string          `json:"at"`
 		Every           string          `json:"every"`
@@ -1015,6 +1017,10 @@ func (s *Service) toolScheduleFollowup(ctx context.Context, machine, sessionID s
 		return "", errWakeOnRepeats
 	}
 	if err := s.validateScheduleTodo(ctx, sessionID, a.TodoID); err != nil {
+		return "", err
+	}
+	link, err := todoLinkArg(a.TodoID, a.StallPolicy)
+	if err != nil {
 		return "", err
 	}
 	var push *string
@@ -1088,7 +1094,7 @@ func (s *Service) toolScheduleFollowup(ctx context.Context, machine, sessionID s
 	needsOwn := hasTaskModel(a.Launcher, a.Model, a.Effort) || nonEmpty(tier)
 	// A one-off ignores until, even a bad one. An interval task takes it; scheduleOwn applies it when this run is
 	// rescheduling its own task (including a one-off this call turns into an interval).
-	if out, ok, err := s.scheduleOwn(ctx, machine, sessionID, a.Title, a.Tags, a.Prompt, prompt, a.At, at, every, rule, a.UserRequested, push, inbox, a.FreshEachRun, a.Until, a.Launcher, a.Model, a.Effort, tier, a.TodoID, delivery, hasDelivery, wakeOn); ok || err != nil {
+	if out, ok, err := s.scheduleOwn(ctx, machine, sessionID, a.Title, a.Tags, a.Prompt, prompt, a.At, at, every, rule, a.UserRequested, push, inbox, a.FreshEachRun, a.Until, a.Launcher, a.Model, a.Effort, tier, link, delivery, hasDelivery, wakeOn); ok || err != nil {
 		return out, err
 	}
 	space, _ := s.selfSpace(ctx, sessionID) // not listed: the assistant's own, as before the health space
@@ -1116,7 +1122,7 @@ func (s *Service) toolScheduleFollowup(ctx context.Context, machine, sessionID s
 	if a.FreshEachRun != nil && t.Repeat != repeatOnce {
 		t.FreshEachRun = *a.FreshEachRun
 	}
-	if err := bindScheduleTodo(&t, a.TodoID); err != nil {
+	if err := bindScheduleTodo(&t, link); err != nil {
 		return "", err
 	}
 	if !a.NewConversation && !t.FreshEachRun {
@@ -1238,7 +1244,7 @@ func (s *Service) toolScheduleFollowup(ctx context.Context, machine, sessionID s
 // told so, nothing is scheduled (#4792), unless this conversation deleted it itself (#9090). A one-off given a cron rule (`cron`, zero spec for none) runs on it from now on (subject to owner consent). ok is false when this conversation's latest run isn't one of the task's
 // (rawPrompt is what was asked, before stripScheduleHeader), or the title and prompt are another task's. A one-off
 // given wakeOn waits for a reply again and stays a one-off; one asked without it no longer waits (schedule_wake_on.go).
-func (s *Service) scheduleOwn(ctx context.Context, machine, sessionID, title string, tags *[]string, rawPrompt, prompt, atArg string, at time.Time, every int, cron cronrule.Rule, userRequested bool, push, inbox *string, freshEachRun *bool, untilRaw json.RawMessage, launcher, model, effort, tier, todoID *string, delivery *TaskDelivery, hasDelivery bool, wakeOn *taskWakeOn) (string, bool, error) {
+func (s *Service) scheduleOwn(ctx context.Context, machine, sessionID, title string, tags *[]string, rawPrompt, prompt, atArg string, at time.Time, every int, cron cronrule.Rule, userRequested bool, push, inbox *string, freshEachRun *bool, untilRaw json.RawMessage, launcher, model, effort, tier *string, link scheduleTodoLink, delivery *TaskDelivery, hasDelivery bool, wakeOn *taskWakeOn) (string, bool, error) {
 	if sessionID == "" {
 		return "", false, nil
 	}
@@ -1361,9 +1367,9 @@ func (s *Service) scheduleOwn(ctx context.Context, machine, sessionID, title str
 		if wakeOn != nil && t.Repeat != repeatOnce {
 			return Task{}, "", errWakeOnRepeats
 		}
-		t.WakeOn = wakeOn.after(base.WakeOn)
+		t.WakeOn = wakeOn.After(base.WakeOn)
 		out += wakeOnReply(t)
-		if err := bindScheduleTodo(&t, todoID); err != nil {
+		if err := bindScheduleTodo(&t, link); err != nil {
 			return Task{}, "", err
 		}
 		isolateScheduledConversation(&t, mayBeMain)
@@ -1964,7 +1970,7 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 			t.Inbox = inboxOff
 			t.Report = false
 			t.Facts = false
-			t.TodoID = ""
+			t.TodoID, t.StallPolicy = "", ""
 			t.SessionID = ""
 			if pageTarget != nil && pageTarget.Status == db.AssistantPageDraft {
 				t.Enabled = false // held until the owner taps Keep on the draft's preview card
@@ -1975,7 +1981,7 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 			// including an elapsed end time.
 			disabledTransition(base, &t, applyNow)
 		} else {
-			if err := bindScheduleTodo(&t, a.TodoID); err != nil {
+			if err := bindScheduleTodo(&t, scheduleTodoLink{id: a.TodoID}); err != nil {
 				return Task{}, err
 			}
 			applyEnd, applyHasUntil, applyClearUntil, untilErr := untilIn(a.Until, applyNow, loc)
@@ -2419,6 +2425,9 @@ func checkTask(t *Task, now time.Time) error {
 	}
 	if t.PageID != "" && (t.Push != pushAsked || t.Inbox != inboxOff || t.Report || t.Facts || t.TodoID != "" || t.SessionID != "") {
 		return errPageRoutineOptions
+	}
+	if err := checkStallPolicy(t.StallPolicy); err != nil {
+		return err
 	}
 	if t.Launcher != "" && !launcherName.MatchString(t.Launcher) {
 		return i18n.Err("assistant-schedule.bad_launcher", i18n.Args{"launcher": strconv.Quote(t.Launcher)})
@@ -3062,7 +3071,7 @@ func (s *Service) runTaskTracked(t Task, due, now time.Time, manual, retried boo
 		t.Inbox = inboxOff
 		t.Report = false
 		t.Facts = false
-		t.TodoID = ""
+		t.TodoID, t.StallPolicy = "", ""
 		header, skipErr := s.preparePageRoutineRun(ctx, t)
 		if skipErr != nil {
 			run.ConditionSkipped = true
@@ -3102,7 +3111,7 @@ func (s *Service) runTaskTracked(t Task, due, now time.Time, manual, retried boo
 			t.Inbox = inboxOff
 			t.Report = false
 			t.Facts = false
-			t.TodoID = ""
+			t.TodoID, t.StallPolicy = "", ""
 			t.pageHeader = pageHeader
 		}
 	}

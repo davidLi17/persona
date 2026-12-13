@@ -416,21 +416,57 @@ func (s *Service) requeueClaimedReceiptRechecks(ctx context.Context) error {
 // persistFanoutWake keeps one unclaimed deferred wake per (sender, target), scheduling a new one at the back of
 // sender's wake queue so broadcasts stay spread out over time (#14352).
 func (s *Service) persistFanoutWake(ctx context.Context, sender, target, machine string, now time.Time) (selected delayedWait, err error) {
+	return s.persistDeferredWake(ctx, sender, target, machine, time.Time{}, now)
+}
+
+// persistDeferredWake is the unified durable wake binding for conversation_send: notBefore zero is the fanout-cap
+// queue slot (scheduled through NextFanoutSlot at the back of the sender's window); a non-zero notBefore is a
+// caller wake_by deadline scheduled exactly then. One unclaimed wait per (sender, target) is kept: a new earlier
+// deadline shortens the existing wait (and clears NotBefore when a cap slot wins), marking the returned wait
+// Replace so the caller re-arms its local timer. A later deadline never extends an earlier binding.
+func (s *Service) persistDeferredWake(ctx context.Context, sender, target, machine string, notBefore, now time.Time) (selected delayedWait, err error) {
+	now = now.UTC()
+	deadline := notBefore.UTC()
 	err = s.updateDelayedWaits(ctx, func(doc *delayedWaitDoc) (bool, error) {
 		selected = delayedWait{}
-		for _, existing := range doc.Waits {
-			if existing.Kind == delayedFanoutWake && existing.Claim == "" && !existing.Unknown &&
-				existing.Fanout != nil && existing.Fanout.Sender == sender && existing.Fanout.Target == target {
-				selected = existing
-				return false, nil
+		var existing *delayedWait
+		for i := range doc.Waits {
+			w := &doc.Waits[i]
+			if w.Kind == delayedFanoutWake && w.Claim == "" && !w.Unknown &&
+				w.Fanout != nil && w.Fanout.Sender == sender && w.Fanout.Target == target {
+				existing = w
+				break
 			}
 		}
-		at := nextFanoutSlot(s.sendFanout.SenderWindow(sender, now), doc.Waits, sender, "", time.Time{}, now)
+		if existing != nil {
+			changed := false
+			switch {
+			case deadline.IsZero():
+				// Cap slot: shorten the binding to the back-of-queue slot when earlier (also converts a deadline binding).
+				slot := nextFanoutSlot(s.sendFanout.SenderWindow(sender, now), doc.Waits, sender, existing.ID, existing.At, now).UTC()
+				if existing.At.After(slot) {
+					existing.At, existing.Fanout.NotBefore, existing.replace = slot, time.Time{}, true
+					changed = true
+				}
+			case existing.At.After(deadline):
+				// A new earlier caller deadline shortens the shared binding and re-arms its timer.
+				existing.At, existing.Fanout.NotBefore, existing.replace = deadline, deadline, true
+				changed = true
+			}
+			selected = *existing
+			return changed, nil // no shortening: read-only reuse, do not bump the document revision
+		}
+		at := deadline
+		fanout := &fanoutWake{Sender: sender, Target: target, MachineID: machine, NotBefore: deadline}
+		if deadline.IsZero() {
+			at = nextFanoutSlot(s.sendFanout.SenderWindow(sender, now), doc.Waits, sender, "", time.Time{}, now).UTC()
+			fanout.NotBefore = time.Time{}
+		}
 		selected = delayedWait{
 			ID:     "fanout_" + randomHex(12),
 			Kind:   delayedFanoutWake,
-			At:     at.UTC(),
-			Fanout: &fanoutWake{Sender: sender, Target: target, MachineID: machine},
+			At:     at,
+			Fanout: fanout,
 		}
 		doc.Waits = append(doc.Waits, selected)
 		return true, nil
@@ -474,6 +510,16 @@ func (s *Service) releaseFanoutWakeWait(ctx context.Context, w delayedWait, toke
 					if slot.After(targetAt) {
 						targetAt = slot
 					}
+				}
+				// A caller deadline binding is never re-armed before its NotBefore, even when a retry hint is earlier.
+				if cur.Fanout != nil && cur.Fanout.NotBefore.After(targetAt) {
+					targetAt = cur.Fanout.NotBefore
+				}
+				// Re-arming past the old deadline (e.g. promoting the earliest message and re-arming at a later
+				// remaining WakeAt) must advance NotBefore too; otherwise NextSlot would treat the stale near
+				// NotBefore as a due cap queue entry and push unrelated burst slots hours later.
+				if cur.Fanout != nil && !cur.Fanout.NotBefore.IsZero() && targetAt.After(cur.Fanout.NotBefore) {
+					cur.Fanout.NotBefore = targetAt
 				}
 				cur.Claim, cur.At = "", targetAt
 				nextAt, released = targetAt, true

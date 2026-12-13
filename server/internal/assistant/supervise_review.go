@@ -114,10 +114,11 @@ type taskReviewArgs struct {
 	// conclusion card or push, its decision card closed as superseded (never recorded as the owner's choice).
 	WithdrawNeedsUser bool `json:"withdraw_needs_user"`
 	// parked (parked.go): until when it waits (a duration or a time; reason says for what), and on what kind of thing.
-	Until     string         `json:"until"`
-	WaitingOn string         `json:"waiting_on"`
-	Evidence  *ParkEvidence  `json:"evidence"`
-	Findings  *findingReview `json:"findings_review"`
+	Until      string         `json:"until"`
+	WaitingOn  string         `json:"waiting_on"`
+	Evidence   *ParkEvidence  `json:"evidence"`
+	RecheckURL *string        `json:"recheck_url_if_approval_required,omitempty"`
+	Findings   *findingReview `json:"findings_review"`
 }
 
 // taskReviewCall is a task_review call that passed every check which needs no data: the arguments read, the owner's
@@ -219,6 +220,8 @@ func readTaskReviewArgs(args json.RawMessage, modelLed bool, now time.Time) (tas
 			return taskReviewCall{}, err
 		}
 		park = p
+	} else if a.RecheckURL != nil {
+		return taskReviewCall{}, errors.New("recheck_url_if_approval_required applies to parked only")
 	} else if strings.TrimSpace(a.Until) != "" || strings.TrimSpace(a.WaitingOn) != "" || a.Evidence != nil {
 		return taskReviewCall{}, fmt.Errorf("until, waiting_on and evidence apply to parked only")
 	}
@@ -454,15 +457,30 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		return "", fmt.Errorf("task %s is supervised by a task leader agent: parking applies to tasks a conversation supervises", t.ID)
 	}
 	var target parkTarget
+	var prAdmissionWarn string
 	if verdict == reviewParked {
+		if park.Evidence != nil && t.Supervision.parking() == nil {
+			warn, err := s.admitPRWait(ctx, park.Evidence)
+			if err != nil {
+				return "", err
+			}
+			prAdmissionWarn = warn
+		}
 		if e := park.Evidence; e != nil && e.PREvent != "" && githubParkPRURL(e.URL) == "" {
 			if host, _ := s.codeHostFor(ctx, e.URL); host == nil {
 				return "", errors.New("evidence.pr_event: no registered observer reads this external MR; use evidence.kind watch, or omit pr_event and give an explicit until recheck")
 			}
 		}
-		if park.Evidence != nil && park.Evidence.Watch != nil {
-			ask := parkWatchAsk{Todo: t, Session: self, Target: park.Evidence.Target, Wake: park.Evidence.Wake, Reason: park.Reason}
-			if err := s.approveParkWatch(ctx, ask, park.Evidence.Watch); err != nil {
+		ask := parkWatchAsk{Todo: t, Session: self}
+		if err := s.approveParkWatchOrRecheck(ctx, ask, &park, a.RecheckURL, park.Evidence.Target, a.Until); err != nil {
+			return "", err
+		}
+		if park.Evidence != nil && park.Evidence.WakeOn != nil {
+			var sentAt time.Time
+			if park.Evidence.Contact != nil {
+				sentAt = park.Evidence.Contact.SentAt
+			}
+			if err := s.PrepareParkWakeOn(ctx, park.Evidence.WakeOn, sentAt, time.Now()); err != nil {
 				return "", err
 			}
 		}
@@ -667,6 +685,11 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			}
 			r := TaskReview{At: time.Now().UTC(), Verdict: verdict, Checks: checks, Note: note, UserCheck: a.UserCheck,
 				DeferredScope: a.DeferredScope, FollowUpTodoID: a.FollowUpTodoID, WithdrewNeedsUser: withdraw}
+			// A park timestamp identifies the exact wait an in-flight observer read.
+			// Windows can return the same clock tick for two successive parks.
+			if prev := v.parking(); verdict == reviewParked && prev != nil && !r.At.After(prev.At) {
+				r.At = prev.At.Add(time.Nanosecond)
+			}
 			if verdict == reviewAccepted && t.DoneAt == nil {
 				r.UnconfirmedOwnerInstructions = v.unconfirmedOwnerInstructions(t.Agents)
 			}
@@ -698,6 +721,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				r.WaitReading = waitReading
 				r.Evidence = park.Evidence.clone()
 				r.Evidence.RecordedBy = self
+				if r.Evidence.WakeOn != nil {
+					r.Evidence.WakeOn.After(v.lastParkWakeOn())
+				}
 			}
 			if wasNeedsUser {
 				supersededReason = reviewSupersededReason(verdict, a.Reason, note, decision.Reason, checks)
@@ -1050,8 +1076,16 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if p := v.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
 			s.logf("task %s: watch parked at %s until %s", t.ID, p.At.Format(time.RFC3339Nano), p.Until.Format(time.RFC3339Nano))
 			s.startParkWatchSweep(context.WithoutCancel(ctx), time.Now().UTC())
+		} else if p != nil && p.Evidence != nil && p.Evidence.WakeOn != nil {
+			s.WatchWakeOn(p.Evidence.WakeOn)
 		}
 		ans := parkedAnswerForPolicy(t.ID, park, s.location(ctx), modelLed)
+		if prAdmissionWarn != "" {
+			ans += " " + prAdmissionWarn
+		}
+		if park.Evidence.isScheduledRecheck() {
+			return watchRecheckAnswer(t.ID, park.Until, assistantwire.WaitRecheckParked, ans), nil
+		}
 		if waitReading == nil && modelLed && park.Count > maxReparks {
 			left := max(0, 1+reparkLimitForPolicy(true)-park.Count)
 			if left > 0 {

@@ -683,8 +683,8 @@ func TestRefusedDeferredWakeIsToldToItsSender(t *testing.T) {
 	s.relays.mu.Lock()
 	s.relays.st.Hops = map[string]relayHop{"worker": {Hop: relayMaxHops, At: now}}
 	s.relays.mu.Unlock()
-	if promoted, retry, _, transient := s.promoteFanoutWake(ctx, "worker", "lead3", now); promoted || transient || !retry.IsZero() {
-		t.Fatalf("promote = %v, %v, transient %v; want a permanent refusal", promoted, retry, transient)
+	if promoted, retry, _, transient, rearm := s.promoteFanoutWake(ctx, "worker", "lead3", now); promoted || transient || !retry.IsZero() || !rearm.IsZero() {
+		t.Fatalf("promote = %v, %v, transient %v, rearm %v; want a permanent refusal", promoted, retry, transient, rearm)
 	}
 	if kept := keptFor(s, "lead3"); len(kept) != 1 || kept[0].DeferredWake || kept[0].LookBy.IsZero() {
 		t.Fatalf("the refused message is not kept with a look-by: %+v", kept)
@@ -693,5 +693,58 @@ func TestRefusedDeferredWakeIsToldToItsSender(t *testing.T) {
 	waitFor(t, "the refusal notice to the sender", func() bool { return f.sentTo("worker") == 1 })
 	if text, _ := lastSendTo(f, "worker")["text"].(string); f.sentTo("lead3") != 0 || !strings.Contains(text, "Please rebase.") {
 		t.Fatalf("the receiver was woken, or the notice does not name the message:\n%s", text)
+	}
+}
+
+// Adapted from the upstream wake_by integration cases to the local relay store.
+func TestConversationSendWakeBy(t *testing.T) {
+	old := keptwatch.MinWakeBy
+	keptwatch.MinWakeBy = 10 * time.Millisecond
+	t.Cleanup(func() { keptwatch.MinWakeBy = old })
+	for _, early := range []bool{false, true} {
+		name := "deadline"
+		if early {
+			name = "natural wake"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newFakeHub().withMachine()
+			s, ctx, _ := newFanoutTestService(t, withDelayedWaitCAS(&memStore{}), f, "lead1", "lead3")
+			ch := make(chan string, 4)
+			f.mu.Lock()
+			f.onAssistantSend = func(_ *fakeHub, p map[string]any) {
+				if p["session_id"] == "lead3" {
+					ch <- p["text"].(string)
+				}
+			}
+			f.mu.Unlock()
+			answer, err := s.toolConversationSend(ctx, "main", []byte(`{"id":"lead3","text":"deadline hello","wake":false,"wake_by":"1s"}`))
+			if err != nil || !strings.Contains(answer, "wake deadline") {
+				t.Fatalf("deadline receipt %q, %v", answer, err)
+			}
+			waits := fanoutWaitsOf(t, s)
+			if len(waits) != 1 || waits[0].Fanout.NotBefore.IsZero() || !waits[0].Fanout.NotBefore.Equal(waits[0].At) {
+				t.Fatalf("deadline wait %+v", waits)
+			}
+			if early {
+				if _, err := s.toolConversationSend(ctx, "lead1", []byte(`{"id":"lead3","text":"ping"}`)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case text := <-ch:
+				if !strings.Contains(text, "deadline hello") || early && !strings.Contains(text, "ping") || !early && time.Now().Before(waits[0].At) {
+					t.Fatalf("unexpected delivery %q", text)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("deadline message missing")
+			}
+			waitFor(t, "deadline cleared", func() bool { return len(fanoutWaitsOf(t, s)) == 0 })
+			if early {
+				<-time.After(time.Until(waits[0].At) + 100*time.Millisecond)
+			}
+			if f.sentTo("lead3") != 1 || len(laterFor(s, "lead3")) != 0 {
+				t.Fatal("deadline was not consumed exactly once")
+			}
+		})
 	}
 }

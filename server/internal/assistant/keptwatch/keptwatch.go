@@ -50,6 +50,17 @@ const (
 	Overflow    = "overflow"
 )
 
+// WatchedSend reports whether a kept relay message is watched by keptwatch (24-hour look-by unread notice,
+// expiry/overflow sender notices, and kept hand-off tracking).
+func WatchedSend(tool, from string) bool {
+	return tool == "conversation_send" && from != ""
+}
+
+// ShouldNotifyUnread reports whether a kept message is due for a look-by unread notice at now.
+func ShouldNotifyUnread(tool, from string, lookBy time.Time, lookByTold bool, now time.Time) bool {
+	return WatchedSend(tool, from) && !lookBy.IsZero() && !lookByTold && !now.Before(lookBy)
+}
+
 // Note is one kept message someone is to be told about: why, its receiver, its sender and the sender's title, when it
 // was sent, its look-by time, the relay's reason for a refused wake, and how its words began.
 type Note struct {

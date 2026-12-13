@@ -291,6 +291,7 @@ type taskDefinitionSnapshot struct {
 	RunIf              *routineCheck `json:"run_if,omitempty"`
 	FreshEachRun       bool          `json:"fresh_each_run,omitempty"`
 	TodoID             string        `json:"todo_id,omitempty"`
+	StallPolicy        string        `json:"stall_policy,omitempty"`
 	PageID             string        `json:"page_id,omitempty"`
 	Tier               string        `json:"tier,omitempty"`
 	Speed              string        `json:"speed,omitempty"`
@@ -333,6 +334,7 @@ func canonicalTaskDefinition(t Task) []byte {
 		RunIf:              t.RunIf,
 		FreshEachRun:       t.FreshEachRun,
 		TodoID:             t.TodoID,
+		StallPolicy:        t.StallPolicy,
 		PageID:             t.PageID,
 		Tier:               t.Tier,
 		Speed:              t.Speed,

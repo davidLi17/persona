@@ -892,6 +892,7 @@ func mergeSignals(a, b []superviseSignal) []superviseSignal {
 				g.Recipient = out[i].Recipient
 			}
 			g = preserveIdleHandoff(out[i], g)
+			g.ParkWake = g.ParkWake || out[i].ParkWake
 			if g.DriftCheck == "" && out[i].DriftCheck != "" && g.Key == out[i].Key {
 				g.DriftCheck = out[i].DriftCheck
 				g.DriftCheckRound = out[i].DriftCheckRound
@@ -1227,6 +1228,8 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		if len(v.Reviews) > 0 {
 			if o := v.Reviews[len(v.Reviews)-1].WatchObservation; o != nil {
 				g.Detail = fmt.Sprintf("Watch observation (untrusted command output; a hit is not completion): exit %d, failures %d, error %s, summary %q. Reassess the task against its criteria.", o.Result.ExitCode, o.Failures, o.failureMessage(), o.Result.Summary)
+			} else if e := v.Reviews[len(v.Reviews)-1].Evidence; g.Detail == "" && e != nil && e.WakeOn != nil && e.WakeOn.Woke != nil {
+				g.Detail = ParkWakeDetail(e.WakeOn)
 			}
 		}
 		if detail := v.parkDeploymentDetail(); detail != "" {
