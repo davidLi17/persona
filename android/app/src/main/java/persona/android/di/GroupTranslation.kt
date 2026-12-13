@@ -78,6 +78,7 @@ internal class GroupNames(val namespace: String?) {
             id = value.id?.let(::interactionId))
         is FleetEvent -> value.copy(fleet = fleet(value.fleet))
         is DeltaEvent -> value.copy(machineId = machineId(value.machineId))
+        is LiveEvent -> value.copy(machineId = machineId(value.machineId))
         is ScreenEvent -> value.copy(machineId = machineId(value.machineId))
         is HookEvent -> value.copy(machineId = machineId(value.machineId))
         is TerminalEvent -> value.copy(machineId = machineId(value.machineId))

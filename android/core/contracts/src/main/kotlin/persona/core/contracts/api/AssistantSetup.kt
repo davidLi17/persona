@@ -162,6 +162,7 @@ data class AssistantConfig(
     @SerialName("todos_v2_quiet_hours") val todosV2QuietHours: String? = null,
     /** Digest batch window in minutes (`0`, `30`, `60`, `120`); null on older hubs. */
     @SerialName("todos_v2_digest_window_minutes") val todosV2DigestWindowMinutes: Int? = null,
+    @SerialName("token_speed") val tokenSpeed: Boolean? = null,
 ) {
     /** Whether the main conversation folds its background rounds: on unless turned off, also on a hub that omits it. */
     val backgroundFolded: Boolean get() = mainBackgroundFolded ?: true
@@ -280,6 +281,7 @@ data class AssistantConfigUpdate(
     @SerialName("todos_v2_quiet_hours") val todosV2QuietHours: String? = null,
     /** Digest batch window in minutes (`0`, `30`, `60`, `120`); null leaves unchanged. */
     @SerialName("todos_v2_digest_window_minutes") val todosV2DigestWindowMinutes: Int? = null,
+    @SerialName("token_speed") val tokenSpeed: Boolean? = null,
 ) {
     companion object {
         const val CLEAR_MAIN = "-"

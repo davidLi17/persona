@@ -1085,7 +1085,7 @@ class OkHttpHubConnection(
         put("locale", persona.core.contracts.ClientLanguage.tag)
         putJsonArray("features") {
             (setOf("endpoints", "ws_notify", "app_ping", "elicitation", "approval_mirrors", persona.core.contracts.api.AgentMessageHoldFeature,
-                persona.core.contracts.generated.ExtensionHubCapability.TOOL_VIEWS, ProtocolCompatibility.CAPABILITY, CountsViewFeature) + config.clientFeatures).forEach { add(it) }
+                persona.core.contracts.generated.ExtensionHubCapability.TOOL_VIEWS, ProtocolCompatibility.CAPABILITY, CountsViewFeature, persona.core.contracts.SessionLiveFeature) + config.clientFeatures).forEach { add(it) }
         }
         if ("heartbeat" in features) {
             putJsonObject("heartbeat") {
@@ -1098,7 +1098,7 @@ class OkHttpHubConnection(
     /** The socket's URL; with the stream and last broadcast seen, so the hub replays what was missed (#1574). */
     internal fun socketUrl(base: HttpUrl, resumeFrom: Pair<String, Long>?): HttpUrl =
         base.hubUrl("/api/v1/ws").newBuilder().apply {
-            addQueryParameter("features", "sessions_list,sessions_hierarchy,extension_ui_stream_v1,approval_mirrors,${ProtocolCompatibility.CAPABILITY},${persona.core.contracts.generated.ExtensionHubCapability.TOOL_VIEWS},$CountsViewFeature")
+            addQueryParameter("features", "sessions_list,sessions_hierarchy,extension_ui_stream_v1,approval_mirrors,${ProtocolCompatibility.CAPABILITY},${persona.core.contracts.generated.ExtensionHubCapability.TOOL_VIEWS},$CountsViewFeature,${persona.core.contracts.SessionLiveFeature}")
             resumeFrom?.let { (stream, seq) ->
                 addQueryParameter("event_stream", stream)
                 addQueryParameter("event_seq", seq.toString())

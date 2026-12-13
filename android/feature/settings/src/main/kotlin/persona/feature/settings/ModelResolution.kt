@@ -151,7 +151,7 @@ internal fun hasChildOverride(purpose: ModelPurpose): Boolean {
     if (purpose.parent.isNullOrBlank()) return false
     if (purpose.fields != null && purpose.fields.orEmpty().isEmpty()) return false
     val o = purpose.override
-    return listOf(o.provider, o.model, o.effort, o.permissionMode).any { !it.isNullOrBlank() } ||
+    return listOf(o.provider, o.model, o.effort, o.speed, o.permissionMode).any { !it.isNullOrBlank() } ||
         o.orchestrator?.isEmpty == false
 }
 

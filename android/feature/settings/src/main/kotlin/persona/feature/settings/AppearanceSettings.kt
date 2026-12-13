@@ -32,6 +32,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -40,6 +41,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import persona.core.contracts.api.AssistantConfigUpdate
+import persona.core.contracts.api.AssistantManagement
 import persona.core.contracts.api.PersonaInfo
 import persona.core.designsystem.*
 import persona.core.designsystem.corner
@@ -57,7 +60,7 @@ import persona.core.domain.sort.AgentSeenRows
  * layout" ([agentsDisplay]) last.
  */
 @Composable
-fun AppearanceSettings(modifier: Modifier = Modifier, agentsDisplay: AgentListDisplaySettings? = null) {
+fun AppearanceSettings(modifier: Modifier = Modifier, agentsDisplay: AgentListDisplaySettings? = null, management: AssistantManagement? = null) {
     val store = LocalAppStyleStore.current ?: return
     val current by store.style.collectAsState()
     val glass by store.glass.collectAsState()
@@ -97,6 +100,17 @@ fun AppearanceSettings(modifier: Modifier = Modifier, agentsDisplay: AgentListDi
         NeedsYouAutoOpenOption(store)
         Spacer(Modifier.height(Tokens.Space.m))
         ReturnKeySendsOption(store)
+        Spacer(Modifier.height(Tokens.Space.m))
+        if (management != null) key(management) {
+            AssistantTokenSpeedOption(
+                load = { management.config().tokenSpeed },
+                save = { enabled ->
+                    management.updateConfig(AssistantConfigUpdate(tokenSpeed = enabled)).tokenSpeed.also {
+                        store.tokenSpeedChanged()
+                    }
+                },
+            )
+        }
         if (agentsDisplay != null) SeenAgentsOptions(agentsDisplay)
     }
 }
@@ -220,6 +234,37 @@ private fun ReturnKeySendsOption(store: AppStyleStore) {
             onCheckedChange = store::setReturnKeySends,
             modifier = Modifier.testTag("settings-return-key-sends"),
             subtitle = stringResource(R.string.settings_return_key_sends_hint),
+            subtitleLines = Int.MAX_VALUE,
+            titleLines = 3,
+        )
+    }
+}
+
+@Composable
+internal fun AssistantTokenSpeedOption(load: suspend () -> Boolean?, save: suspend (Boolean) -> Boolean?) {
+    val scope = rememberCoroutineScope()
+    var enabled by remember { mutableStateOf<Boolean?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<Exception?>(null) }
+    suspend fun update(request: suspend () -> Boolean?) {
+        saving = true
+        error = null
+        try { enabled = request() }
+        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (failure: Exception) { error = failure }
+        finally { saving = false }
+    }
+    LaunchedEffect(Unit) { update(load) }
+    error?.let { JNotice(operationFeedback(it).text.resolve(androidx.compose.ui.platform.LocalResources.current), status = Status.NeedsYou) }
+    val showTokenSpeed = enabled ?: return
+    JGroupItem(GroupPosition.Single) {
+        JSwitchRow(
+            title = stringResource(R.string.settings_assistant_token_speed),
+            checked = showTokenSpeed,
+            onCheckedChange = { next -> scope.launch { update { save(next) } } },
+            enabled = !saving,
+            modifier = Modifier.testTag("settings-assistant-token-speed"),
+            subtitle = stringResource(R.string.settings_assistant_token_speed_hint),
             subtitleLines = Int.MAX_VALUE,
             titleLines = 3,
         )
