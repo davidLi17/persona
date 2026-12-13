@@ -555,6 +555,7 @@ type InboxMailMessage struct {
 // InboxConfig is what the inbox goes by of the extension manager's (manager.json's inbox section, its settings, the
 // devices' mail languages it gets from the hub): asked for when it is needed, kept a few seconds.
 type InboxConfig struct {
+	AutoDraft *InboxAutoDraft `json:"auto_draft,omitempty"`
 	// Rules are the user's own triage rules (setting inbox.rules, else manager.json's inbox.rules); AgentRules guide the
 	// judge linking a Needs you item to one of the user's tasks (inbox.agent_rules); what the AI twin takes on is set
 	// by inbox policies (docs/assistant/inbox.md "Policies").
@@ -724,4 +725,37 @@ type InboxReport struct {
 type InboxItemResult struct {
 	Item json.RawMessage `json:"item,omitempty"`
 	OK   bool            `json:"ok"`
+}
+
+// InboxResponseTier classifies how an action Inbox item should be handled by the AI twin:
+// L0 ("notify_only"): notify owner only, do not auto-start AI twin (owner may still manually draft/instruct).
+// L1 ("direct_reply"): lightweight AI twin direct reply only; forbids starting a downstream Agent.
+// L2 ("agent_eligible"): allows suggesting kind="agent" (and auto-start per policy) for genuine multi-step work.
+// Empty preserves legacy default behavior.
+type InboxResponseTier string
+
+const (
+	ResponseTierNotifyOnly    InboxResponseTier = "notify_only"
+	ResponseTierDirectReply   InboxResponseTier = "direct_reply"
+	ResponseTierAgentEligible InboxResponseTier = "agent_eligible"
+)
+
+// Valid reports whether t is empty or one of the closed response tier values.
+func (t InboxResponseTier) Valid() bool {
+	return t == "" || t == ResponseTierNotifyOnly || t == ResponseTierDirectReply || t == ResponseTierAgentEligible
+}
+
+// InboxAutoDraft rules are explicit opt-ins. Absence of a matching rule means manual.
+type InboxAutoDraft struct {
+	Enabled      bool             `json:"enabled"`
+	DelaySeconds int              `json:"delay_seconds"`
+	Rules        []InboxDraftRule `json:"rules"`
+	Since        time.Time        `json:"since,omitzero"`
+}
+
+type InboxDraftRule struct {
+	Source string `json:"source"`
+	Tag    string `json:"tag"`
+	Value  string `json:"value"`
+	Mode   string `json:"mode"`
 }

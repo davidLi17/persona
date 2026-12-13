@@ -140,6 +140,7 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 			it.Tier, it.Reason = TierAction, i18n.T(b.userLang(), "assistant-inbox_agent.never")
 		case v.state == "":
 			it.Tier, it.Summary, it.Reason = v.tier, v.summary, v.reason
+			it.setResponseTier(v.responseTier)
 			b.ruledAnswered()
 		case v.state != triageBehind && fallback != "":
 			it.Tier, it.Reason = fallback, b.byRules()

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -779,6 +780,10 @@ func draftAgentLiveErrLocked(s *Service, b *inboxBook, id string, vis *assistant
 }
 
 func draftReplyWithAgent(s *Service, ctx context.Context, id string, in inboxcontext.DraftAgentRequest) (InboxItem, SessionRef, error) {
+	return draftReplyForMove(s, ctx, id, in, nil)
+}
+
+func draftReplyForMove(s *Service, ctx context.Context, id string, in inboxcontext.DraftAgentRequest, auto *autoDraftMove) (InboxItem, SessionRef, error) {
 	b := &s.inbox
 	if !b.draftAgentStarting.TryBegin(id) {
 		return InboxItem{}, SessionRef{}, inboxcontext.ErrDraftAgentInProgress
@@ -798,6 +803,9 @@ func draftReplyWithAgent(s *Service, ctx context.Context, id string, in inboxcon
 	}
 	b.mu.Lock()
 	it, gateErr := draftAgentLiveErrLocked(s, b, id, nil, false)
+	if gateErr == nil && auto != nil && !b.autoDraftStillDue(it, initialCfg, auto) {
+		gateErr = errSuggestionStale
+	}
 	if gateErr == nil && legacyReplyPolicyConfig(initialCfg.ReplyPolicy) && replyPolicyItemApplies(initialCfg.ReplyPolicy, it) {
 		gateErr = replyPolicySuggestionGate(it, SuggestReply, initialCfg.ReplyPolicy)
 	}
@@ -887,6 +895,21 @@ func draftReplyWithAgent(s *Service, ctx context.Context, id string, in inboxcon
 		knowledgeDir = s.knowledge.Dir()
 	}
 	prompt := inboxcontext.RenderDraftAgentPrompt(language, inboxPromptOwner(hello), id, title, item, ref, bg, s.notes(ctx), extContext, in.Instruction(), knowledgeDir, styleTarget.kbChat, style.Samples, style.Profile, "", newOwnerStyleTag, newOwnerStyleProfileTag)
+	via := ViaUser
+	if auto != nil {
+		cfg, err := s.inboxConfigFresh(ctx)
+		if err != nil {
+			return InboxItem{}, SessionRef{}, err
+		}
+		b.mu.Lock()
+		ok := b.autoDraftStillDue(b.items[id], cfg, auto)
+		b.mu.Unlock()
+		if !ok {
+			return InboxItem{}, SessionRef{}, errSuggestionStale
+		}
+		prompt = inboxautoagent.WrapPrompt(prompt)
+		via = ViaAssistant
+	}
 	sess, err := s.Start(inboxCtx, StartParams{
 		Text: prompt, Purpose: purposeAgent, Launcher: sel.Launcher(), Model: sel.Model(), Effort: sel.Effort(),
 		RequireLauncher: sel.Launcher() != "", MachineID: sel.Machine(), Untitled: true, Origin: OriginInbox, OriginRef: id,
@@ -901,6 +924,9 @@ func draftReplyWithAgent(s *Service, ctx context.Context, id string, in inboxcon
 	live, liveErr = draftAgentLiveErrLocked(s, b, id, postCfg.Visibility, postErr == nil)
 	if liveErr == nil && (postErr != nil || postCfg.Agent.ReadProfile != freshCfg.Agent.ReadProfile || !reflect.DeepEqual(postCfg.ReplyPolicy, freshCfg.ReplyPolicy)) {
 		liveErr = errReplyPolicyDenied
+	}
+	if liveErr == nil && auto != nil && !b.autoDraftStillDue(live, postCfg, auto) {
+		liveErr = errSuggestionStale
 	}
 	if liveErr == nil && source != suggestionReplyTarget(live) {
 		liveErr = errSuggestionStale
@@ -918,13 +944,13 @@ func draftReplyWithAgent(s *Service, ctx context.Context, id string, in inboxcon
 		return InboxItem{}, SessionRef{}, liveErr
 	}
 	live.Handoffs = append(live.Handoffs, InboxHandoff{
-		MachineID: sess.MachineID, SessionID: sess.SessionID, At: now, PendingSuggestion: true, SourceOf: source,
+		MachineID: sess.MachineID, SessionID: sess.SessionID, At: now, AutoDraft: auto != nil, PendingSuggestion: true, SourceOf: source,
 	})
 	if n := len(live.Handoffs); n > handoffsMax {
 		live.Handoffs = slices.Clone(live.Handoffs[n-handoffsMax:])
 	}
 	b.chainAdd(live, InboxChainEntry{
-		Kind: ChainHandling, At: now, Detail: clip(in.Instruction(), 200), Via: ViaUser,
+		Kind: ChainHandling, At: now, Detail: clip(in.Instruction(), 200), Via: via,
 		Text: inboxcontext.DraftAgentChainText(b.userLang(), sel.Tier(), cmp.Or(sess.Launcher, sel.Launcher()), cmp.Or(sess.Model, sel.Model())),
 		Link: &InboxChainLink{Type: LinkSession, MachineID: sess.MachineID, SessionID: sess.SessionID},
 	})

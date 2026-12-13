@@ -90,3 +90,28 @@ it("keeps the last known value if an older Hub only supports reading", async () 
   expect(toggle()?.disabled).toBe(true);
   expect(host.textContent).toContain("can only show the current setting");
 });
+
+it("keeps automatic drafts off by default and opts a selected sender in explicitly", async () => {
+  let draft = { enabled: false, delay_seconds: 60, rules: [] as unknown[] };
+  fetcher.mockImplementation(async (url, init) => {
+    if (url.includes("/inbox?sources")) return Response.json({ items: [{ source: "mail", mutes: [{ tag: "sender", value: "a@example.org", name: "Alice" }] }] });
+    if (init.body) draft = JSON.parse(init.body).auto_draft;
+    return Response.json({ enabled: false, writable: true, auto_draft: draft });
+  });
+  await render();
+  const master = () => host.querySelectorAll<HTMLButtonElement>('[role="switch"]')[1];
+  expect(master().getAttribute("aria-checked")).toBe("false");
+  await act(async () => master().click());
+  expect(draft.enabled).toBe(true);
+  await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Add a sender"))!.click());
+  const select = async (value: string) => act(async () => {
+    const menu = host.querySelector("select")!;
+    menu.value = value;
+    menu.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await select("0");
+  expect(draft.rules).toEqual([{ source: "mail", tag: "sender", value: "a@example.org", mode: "manual" }]);
+  await select("auto");
+  expect(draft.rules).toEqual([{ source: "mail", tag: "sender", value: "a@example.org", mode: "auto" }]);
+  expect(toggle()?.getAttribute("aria-checked")).toBe("false");
+});

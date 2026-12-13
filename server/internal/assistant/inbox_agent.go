@@ -250,6 +250,7 @@ func (s *Service) handPass(ctx context.Context) {
 	s.forwardInboxToTodos(ctx)
 	s.linkInboxTaskURLs(ctx)
 	s.checkInboxFollowUps(ctx, cfg, time.Now())
+	s.sweepAutoDrafts(ctx, fullCfg, time.Now().UTC())
 	if !cfg.Enabled {
 		s.releaseInboxAgents(ctx)
 		return

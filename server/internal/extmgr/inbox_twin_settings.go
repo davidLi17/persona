@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
+const autoDraftKey = "inbox.agent.auto_draft"
 const inboxTwinKey = "inbox.agent.enabled"
 
 var (
@@ -22,18 +23,23 @@ var (
 )
 
 type inboxTwinSetting struct {
-	Enabled         bool   `json:"enabled"`
-	Source          string `json:"source"`
-	Writable        bool   `json:"writable"`
-	RestartRequired bool   `json:"restart_required"`
+	AutoDraft       assistantwire.InboxAutoDraft `json:"auto_draft"`
+	Enabled         bool                         `json:"enabled"`
+	Source          string                       `json:"source"`
+	Writable        bool                         `json:"writable"`
+	RestartRequired bool                         `json:"restart_required"`
 }
 
 func (h *Manager) inboxTwin(ctx context.Context) (inboxTwinSetting, error) {
 	out := inboxTwinSetting{Source: "config", Writable: h.store != nil}
+	out.AutoDraft.DelaySeconds = 60
 	if h.cfg != nil {
 		out.Enabled = h.cfg.Inbox.Agent.Enabled
 	}
 	if h.store != nil {
+		if _, err := h.store.Setting(ctx, autoDraftKey, &out.AutoDraft); err != nil {
+			return inboxTwinSetting{}, err
+		}
 		var override *bool
 		found, err := h.store.Setting(ctx, inboxTwinKey, &override)
 		if err != nil {
@@ -64,7 +70,7 @@ func (h *Manager) setInboxTwin(ctx context.Context, enabled bool) (inboxTwinSett
 		h.logf("inbox: notifying the assistant of the AI twin setting: %v", err)
 		h.kickInbox()
 	}
-	return inboxTwinSetting{Enabled: enabled, Source: "database", Writable: true}, nil
+	return h.inboxTwin(ctx)
 }
 
 func (h *Manager) inboxTwinSettingsRoutes(api *http.ServeMux) {
@@ -85,20 +91,30 @@ func (h *Manager) inboxTwinSettingsHTTP(w http.ResponseWriter, r *http.Request) 
 		state, err = h.inboxTwin(ctx)
 	} else {
 		var in struct {
-			Enabled *bool `json:"enabled"`
+			Enabled   *bool           `json:"enabled"`
+			AutoDraft json.RawMessage `json:"auto_draft"`
 		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&in); err != nil {
 			writeBodyErr(w, err, errInboxTwinValue)
 			return
 		}
 		var extra json.RawMessage
-		if err := dec.Decode(&extra); err != io.EOF || in.Enabled == nil {
+		if err := dec.Decode(&extra); err != io.EOF || (in.Enabled == nil) == (in.AutoDraft == nil) {
 			writeBodyErr(w, err, errInboxTwinValue)
 			return
 		}
-		state, err = h.setInboxTwin(ctx, *in.Enabled)
+		if in.Enabled != nil {
+			state, err = h.setInboxTwin(ctx, *in.Enabled)
+		} else {
+			draft, parseErr := parseAutoDraft(in.AutoDraft)
+			if parseErr != nil {
+				writeErr(w, http.StatusBadRequest, parseErr)
+				return
+			}
+			state, err = h.saveAutoDraft(ctx, draft)
+		}
 	}
 	if errors.Is(err, errInboxTwinReadOnly) {
 		writeErrCode(w, http.StatusServiceUnavailable, "inbox_twin_read_only", errInboxTwinReadOnly)

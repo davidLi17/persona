@@ -62,7 +62,8 @@ func (h *Manager) selfSettings(ctx context.Context) []selfSetting {
 				}
 				return c, nil
 			}},
-		selfSetting{key: inboxTwinKey, title: ss(l, "title_inbox_twin"),
+		h.autoDraftSetting(),
+  selfSetting{key: inboxTwinKey, title: ss(l, "title_inbox_twin"),
 			about: "whether the AI twin works on inbox items on this assistant; changes take effect immediately and turning it off returns unfinished work to the user",
 			value: "a boolean (true turns it on, false turns it off)",
 			get: func(ctx context.Context) (string, error) {

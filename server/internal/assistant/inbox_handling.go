@@ -110,6 +110,7 @@ type InboxHandoff struct {
 	Op        string    `json:"op,omitempty"`
 	// PendingSuggestion coalesces explicit Wrap up requests until this conversation offers a result. SourceOf is
 	// the incoming source snapshot before the handoff send, not a read/triage stamp; both are kept, not listed.
+	AutoDraft         bool   `json:"auto_draft,omitempty"`
 	PendingSuggestion bool   `json:"pending_suggestion,omitempty"`
 	SourceOf          string `json:"source_of,omitempty"`
 }

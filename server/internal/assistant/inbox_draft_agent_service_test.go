@@ -30,18 +30,19 @@ type draftAgentStartCall struct {
 }
 
 type draftAgentTestHub struct {
-	mu           sync.Mutex
-	hello        Hello
-	cfg          w.InboxConfig
-	devices      []w.Device
-	launchers    map[string][]proto.Launcher
-	starts       []draftAgentStartCall
-	stops        []map[string]any
-	replies      []map[string]any
-	startErr     error
-	nextSessNum  int
-	onStart      func(device string, params map[string]any) (string, error)
-	sessionsByID map[string]proto.Session
+	mu            sync.Mutex
+	hello         Hello
+	cfg           w.InboxConfig
+	devices       []w.Device
+	launchers     map[string][]proto.Launcher
+	starts        []draftAgentStartCall
+	stops         []map[string]any
+	replies       []map[string]any
+	notifications []Notification
+	startErr      error
+	nextSessNum   int
+	onStart       func(device string, params map[string]any) (string, error)
+	sessionsByID  map[string]proto.Session
 }
 
 func newDraftAgentTestHub(owner, locale string, cfg w.InboxConfig, aiURL, keyFile string) *draftAgentTestHub {
@@ -191,7 +192,10 @@ func (h *draftAgentTestHub) CredentialRevoked(context.Context, string) (bool, er
 func (h *draftAgentTestHub) Snapshot(context.Context, Snapshot) (SnapshotResult, error) {
 	return SnapshotResult{OK: true}, nil
 }
-func (h *draftAgentTestHub) NotifyRequest(context.Context, NotifyRequest) (NotifyResult, error) {
+func (h *draftAgentTestHub) NotifyRequest(_ context.Context, req NotifyRequest) (NotifyResult, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.notifications = append(h.notifications, req.Notification)
 	return NotifyResult{}, nil
 }
 

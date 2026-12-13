@@ -157,6 +157,7 @@ type plannedEvent struct {
 	// The model's words for it; under the fallback only a new one's title and rule tier (the connector's).
 	title, summary, tier, reason string
 	urgent                       bool
+	responseTier                 string
 	// settled: the model says this batch closed the open event (SettledReplied, SettledOver; inbox_settle.go).
 	settled string
 }
@@ -305,15 +306,16 @@ type groupAnswer struct {
 		Event   string `json:"event"`
 	} `json:"assign"`
 	Events []struct {
-		Event     string `json:"event"`
-		Title     string `json:"title"`
-		Summary   string `json:"summary"`
-		Tier      string `json:"tier"`
-		Reason    string `json:"reason"`
-		Urgent    bool   `json:"urgent"`
-		Reopen    *bool  `json:"reopen"`
-		Continues string `json:"continues"`
-		Settled   any    `json:"settled"` // "replied" | "over"; anything else (false, null…) is ignored
+		Event        string `json:"event"`
+		Title        string `json:"title"`
+		Summary      string `json:"summary"`
+		Tier         string `json:"tier"`
+		Reason       string `json:"reason"`
+		Urgent       bool   `json:"urgent"`
+		ResponseTier string `json:"response_tier"`
+		Reopen       *bool  `json:"reopen"`
+		Continues    string `json:"continues"`
+		Settled      any    `json:"settled"` // "replied" | "over"; anything else (false, null…) is ignored
 	} `json:"events"`
 }
 
@@ -331,6 +333,9 @@ func (s *Service) askGroup(ctx context.Context, c assistantwire.InboxSource, t c
 	system := prompts.RenderInboxGroup(prompts.InboxGroup{Owner: hello.Owner, MetaDescription: strings.TrimSpace(c.MetaDescription),
 		Rules: rules, MaxCalls: groupCalls, NewMax: groupNewMax, OpenMax: groupOpenMax, DoneMax: groupDoneMax,
 		DoneDays: int(groupDoneFor / (24 * time.Hour)), Language: answerLanguage(hello.Locale)})
+	if s.inboxConfig(ctx).AutoDraft != nil {
+		system += autoDraftTriageInstruction
+	}
 	seen := map[string]groupEvent{} // every event the model was shown: the only ones its answer may name
 	for _, e := range events {
 		seen[e.ID] = e
@@ -500,7 +505,7 @@ func checkGroupAnswer(out groupAnswer, fresh []string, seen map[string]groupEven
 			return nil, fmt.Errorf("事件 %q 没有标题", ev)
 		}
 		pe := plannedEvent{messages: byEvent[ev], title: d.Title, summary: d.Summary, tier: d.Tier, reason: d.Reason,
-			urgent: d.Urgent && d.Tier == TierAction}
+			responseTier: d.ResponseTier, urgent: d.Urgent && d.Tier == TierAction}
 		if isNewEvent(ev) {
 			if d.Continues != "" {
 				if s, ok := seen[d.Continues]; !ok || !s.Done {
@@ -850,6 +855,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 			it.Title, it.Summary, it.TitleBy = clip(oneLine(e.title), 40), clip(oneLine(e.summary), 80), TitleByModel
 		}
 		it.Tier, it.Reason, it.TriagedBy = e.tier, clip(oneLine(e.reason), 30), "model"
+		it.setResponseTier(e.responseTier)
 		it.Urgent = e.urgent && e.tier == TierAction
 		it.TriageRev = inboxTriageRev // decided now; a fallback append keeps the tier it had, and that tier's criteria
 	case prev.last != "":
