@@ -638,15 +638,15 @@ func (s *Service) allOwnSettings() []ownSetting {
 			Value: "true or false"},
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.interjectBackground(ctx)), nil },
 			set: s.setInterjectBackground},
-		{Setting: Setting{Key: "assistant.claude_advisor_enabled", Title: "Claude 顾问", Actions: getSet,
-			About: "开关 Claude Code 助手对话的顾问，默认关闭，下次发送生效。Claude 顾问按原生规则读取完整对话。Persona 顾问把当前对话文字、工具调用和结果交给选中的启动器，过长时截取最近内容。返回可展开的原文，用量计入对话。选型号用 assistant.claude_advisor_model。", Value: "true or false"},
-			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.advisorEnabled(ctx)), nil }, set: s.setClaudeAdvisorEnabled},
+		{Setting: Setting{Key: "assistant.advisor_enabled", Title: "顾问开关", Actions: getSet,
+			About: "开关 Claude Code 助手对话的顾问，默认关闭，下次发送生效。Claude 顾问按原生规则读取完整对话。Persona 顾问把当前对话文字、工具调用和结果交给选中的启动器，过长时截取最近内容。返回可展开的原文，用量计入对话。选型号用 assistant.advisor_model。", Value: "true or false"},
+			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.advisorEnabled(ctx)), nil }, set: s.setAdvisorEnabled},
 		{Setting: Setting{Key: "assistant.advisor_catalog", Title: "顾问模型目录", Actions: []string{"get"},
 			About: "查询 Persona 能做顾问的启动器和模型。设置前按用户指定的厂商、启动器和型号查对应值。", Value: "只读"},
 			get: s.advisorCatalog},
-		{Setting: Setting{Key: "assistant.claude_advisor_model", Title: "顾问模型", Actions: getSet,
-			About: "裸 Claude 型号使用原生顾问，默认 claude-fable-5-2，须与主模型兼容。Persona 通用顾问使用 启动器:模型ID，先读取 assistant.advisor_catalog，保留目录里的启动器和型号。可选 Codex、Antigravity、Claude 等。另用 assistant.claude_advisor_enabled 开启。", Value: "如 claude-fable-5-2 或 codex:gpt-6.3-astra，Gemini 按目录使用 agy:模型ID"},
-			get: func(ctx context.Context) (string, error) { v := s.settings(ctx); return v.advisorModel(), nil }, set: s.setClaudeAdvisorModel},
+		{Setting: Setting{Key: "assistant.advisor_model", Title: "顾问模型", Actions: getSet,
+			About: "直接填写 Claude 型号使用原生顾问，默认 claude-fable-5-2，须与主模型兼容。Persona 通用顾问使用 启动器:模型ID，先读取 assistant.advisor_catalog，保留目录里的启动器和型号。可选 Codex、Antigravity、Claude 等。另用 assistant.advisor_enabled 开启。", Value: "如 claude-fable-5-2 或 codex:gpt-6.3-astra，Gemini 按目录使用 agy:模型ID"},
+			get: func(ctx context.Context) (string, error) { v := s.settings(ctx); return v.advisorModel(), nil }, set: s.setAdvisorModel},
 		{Setting: Setting{Key: "assistant.claude_interactive", Title: "Run Claude chats in interactive Claude Code", Actions: getSet,
 			About: "off (the default): Claude assistant conversations run Claude Code in print mode (claude -p), as always. on: they run " +
 				"the real interactive Claude Code in a private terminal on their computer instead, with the same instructions, tools, " +
@@ -1021,6 +1021,13 @@ func (s *Service) managedOwnSettings(ctx context.Context) []ownSetting {
 }
 
 func (s *Service) lookupManagedOwnSetting(ctx context.Context, key string) (ownSetting, bool, error) {
+	// Older chats may still use the names from the first native-only release.
+	switch key {
+	case "assistant.claude_advisor_enabled":
+		key = "assistant.advisor_enabled"
+	case "assistant.claude_advisor_model":
+		key = "assistant.advisor_model"
+	}
 	for _, setting := range s.managedOwnSettings(ctx) {
 		if setting.Key == key {
 			return setting, true, nil

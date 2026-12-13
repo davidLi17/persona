@@ -1250,8 +1250,10 @@ type assistantView struct {
 	// ReviewSamplePercent is in effect (100: every finished task waits for task_review).
 	ReviewSamplePercent int `json:"review_sample_percent"`
 	// InterjectBackground is in effect, like DoneNeedsDelivery.
-	InterjectBackground bool `json:"interject_background"`
-	// ClaudeInteractive is in effect, like DoneNeedsDelivery.
+	InterjectBackground bool   `json:"interject_background"`
+	AdvisorEnabled      bool   `json:"advisor_enabled"`
+	AdvisorModel        string `json:"advisor_model"`
+	// Older web bundles can still read and write the same stored settings.
 	ClaudeAdvisorEnabled bool           `json:"claude_advisor_enabled"`
 	ClaudeAdvisorModel   string         `json:"claude_advisor_model"`
 	ClaudeAdvisorRanks   map[string]int `json:"claude_advisor_ranks"`
@@ -1380,6 +1382,8 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ArchiveClosedDays:            int(s.archiveClosedAfter(ctx) / (24 * time.Hour)),
 		ReviewSamplePercent:          s.reviewSamplePercent(ctx),
 		InterjectBackground:          v.InterjectBackground != nil && *v.InterjectBackground,
+		AdvisorEnabled:               v.advisorEnabled(),
+		AdvisorModel:                 v.advisorModel(),
 		ClaudeAdvisorEnabled:         v.advisorEnabled(),
 		ClaudeAdvisorModel:           v.advisorModel(),
 		ClaudeAdvisorRanks:           assistantwire.ClaudeAdvisorRanks,

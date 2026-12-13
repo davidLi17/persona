@@ -33,10 +33,10 @@ export function ClaudeAdvisor({ assistant, machine, model, label }: { assistant:
   const id = model.toLowerCase().replace(/\[1m\]$/, "");
   const rank = ranks[id] ?? ranks[Object.keys(ranks).find((key) => advisorName(key) === label) ?? ""];
   const native = rank ? Object.keys(ranks).filter((id) => ranks[id] >= Math.max(2, rank)).sort((a, b) => ranks[b] - ranks[a]) : [];
-  const raw = assistant.claude_advisor_model ?? "";
+  const raw = assistant.advisor_model ?? "";
   const saved = raw.startsWith("gpt-") && !raw.includes(":") ? "codex:" + raw : raw;
   const routed = saved.includes(":");
-  const active = assistant.claude_advisor_enabled && (routed || native.includes(saved));
+  const active = assistant.advisor_enabled && (routed || native.includes(saved));
   const selected = saved.slice(saved.indexOf(":") + 1);
 
   function launcherItem(provider: ModelProvider, index: number): MenuItem {
@@ -60,7 +60,7 @@ export function ClaudeAdvisor({ assistant, machine, model, label }: { assistant:
   async function save(id: string) {
     setSaving(true);
     try {
-      await api("/assistant", { method: "PUT", json: { claude_advisor_enabled: Boolean(id), ...(id && { claude_advisor_model: id }) } });
+      await api("/assistant", { method: "PUT", json: { advisor_enabled: Boolean(id), ...(id && { advisor_model: id }) } });
       await refreshAssistant();
     } catch (error) {
       toast(errorText(error), "error");
@@ -76,7 +76,7 @@ export function ClaudeAdvisor({ assistant, machine, model, label }: { assistant:
       顾问<span className="@[560px]:inline-block hidden max-w-44 truncate align-middle"> · {active ? advisorName(selected) : "关"}</span> ﹀
     </button>
     {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} align="right" side="top" items={[
-      { key: "off", label: "关闭顾问", checked: !assistant.claude_advisor_enabled, onSelect: () => save("") },
+      { key: "off", label: "关闭顾问", checked: !assistant.advisor_enabled, onSelect: () => save("") },
       ...native.map((id) => ({ key: id, label: advisorName(id), checked: active && saved === id, onSelect: () => save(id) })),
       ...providers.map(launcherItem),
     ]} />}

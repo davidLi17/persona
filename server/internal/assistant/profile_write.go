@@ -30,6 +30,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var in struct {
 		Settings
+		AdvisorEnabled              *bool           `json:"advisor_enabled"`
+		AdvisorModel                string          `json:"advisor_model"`
 		ConversationTagFilters      json.RawMessage `json:"conversation_tag_filters"`
 		ExpectedWorkGuide           *bool           `json:"expected_work_guide"`
 		ExpectedTodosV2             *bool           `json:"expected_todos_v2"`
@@ -61,6 +63,13 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(raw, &in); err != nil {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
+	}
+	// Preserve the on-disk fields for existing profiles and binary rollback.
+	if in.AdvisorEnabled != nil {
+		in.ClaudeAdvisorEnabled = in.AdvisorEnabled
+	}
+	if in.AdvisorModel != "" {
+		in.ClaudeAdvisorModel = in.AdvisorModel
 	}
 	if in.ClaudeAdvisorModel != "" && !s.validAdvisor(ctx, in.ClaudeAdvisorModel) {
 		apierr.Write(w, http.StatusBadRequest, errors.New("不支持这个顾问模型"))
