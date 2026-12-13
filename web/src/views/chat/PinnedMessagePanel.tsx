@@ -142,7 +142,8 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
 
   const cached = cachedRef.current?.id === id ? cachedRef.current : null;
   const role: MessagePinRole = livePin?.role ?? panel.role ?? cached?.role ?? "assistant";
-  const text = livePin?.text ?? panel.text ?? cached?.text ?? "";
+  const snapshot = livePin?.text ?? cached?.text ?? "";
+  const text = panel.text?.startsWith(snapshot) ? panel.text : snapshot;
   const ts = livePin?.ts ?? panel.ts ?? cached?.ts;
   const lineId = livePin?.lineId ?? panel.lineId ?? cached?.lineId;
   const isPinned = Boolean(livePin);

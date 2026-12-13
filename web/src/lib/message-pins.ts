@@ -19,7 +19,7 @@ export interface MessagePin {
   role: MessagePinRole;
   /** Single-line trimmed summary shown in the sticky anchor bar and NavRail preview. */
   excerpt: string;
-  /** Bounded full text preserved for side-panel reading without extra network calls. */
+  /** Keep loaded text intact for reading. Only the persisted snapshot is capped. */
   text: string;
   /** Optional original message timestamp. */
   ts?: string;
@@ -186,7 +186,7 @@ function trimChats(map: PinMap, keepKey?: string): void {
 function serializeMap(map: PinMap): string {
   const out: Record<string, readonly MessagePin[]> = {};
   for (const [key, pins] of map) {
-    if (pins.length > 0) out[key] = pins;
+    if (pins.length > 0) out[key] = pins.map((pin) => pin.text.length > PIN_TEXT_MAX ? { ...pin, text: boundText(pin.text) } : pin);
   }
   return JSON.stringify(out);
 }
@@ -232,8 +232,7 @@ export function isMessagePinned(mid: string | undefined, sid: string | undefined
 
 export function pinMessage(source: MessagePinSource, text: string, now = Date.now()): PinMessageResult {
   const id = source.id.trim();
-  const bounded = boundText(text);
-  const excerpt = makePinExcerpt(bounded);
+  const excerpt = makePinExcerpt(boundText(text));
   if (!source.mid || !source.sid || !id || !excerpt) return { ok: false, reason: "empty" };
 
   const map = ensureCache();
@@ -249,7 +248,7 @@ export function pinMessage(source: MessagePinSource, text: string, now = Date.no
     id,
     role: source.role,
     excerpt,
-    text: bounded,
+    text,
     pinnedAt: existingIndex >= 0 ? current[existingIndex]!.pinnedAt : now,
     ...(source.lineId ? { lineId: source.lineId } : existingIndex >= 0 && current[existingIndex]!.lineId ? { lineId: current[existingIndex]!.lineId } : {}),
     ...(source.ts ? { ts: source.ts } : existingIndex >= 0 && current[existingIndex]!.ts ? { ts: current[existingIndex]!.ts } : {}),
@@ -274,12 +273,11 @@ export function updatePinnedMessageText(mid: string, sid: string, id: string, fu
   if (!current) return;
   const index = current.findIndex((pin) => pin.id === id);
   if (index === -1) return;
-  const bounded = boundText(fullText);
-  const excerpt = makePinExcerpt(bounded);
+  const excerpt = makePinExcerpt(boundText(fullText));
   if (!excerpt) return;
   const prev = current[index]!;
-  if (prev.text === bounded && prev.excerpt === excerpt) return;
-  const updated: MessagePin = Object.freeze({ ...prev, text: bounded, excerpt });
+  if (prev.text === fullText && prev.excerpt === excerpt) return;
+  const updated: MessagePin = Object.freeze({ ...prev, text: fullText, excerpt });
   map.set(key, Object.freeze(current.map((pin, i) => (i === index ? updated : pin))));
   persist(map, key);
   notify();

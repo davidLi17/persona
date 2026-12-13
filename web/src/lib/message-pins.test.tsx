@@ -105,7 +105,9 @@ describe("message-pins store", () => {
     const huge = "x".repeat(PIN_TEXT_MAX + 5000);
     const res = pinMessage({ mid: "m1", sid: "s1", id: "huge#0", role: "assistant" }, huge);
     expect(res.ok).toBe(true);
-    expect(getMessagePins("m1", "s1")[0]?.text.length).toBe(PIN_TEXT_MAX);
+    expect(getMessagePins("m1", "s1")[0]?.text).toBe(huge);
+    const stored = JSON.parse(localStorage.getItem(MESSAGE_PINS_STORAGE_KEY)!);
+    expect(stored["m1/s1"][0].text.length).toBe(PIN_TEXT_MAX);
   });
 
   it("survives corrupt localStorage data and QuotaExceededError gracefully", () => {
