@@ -168,7 +168,9 @@ func (s *Service) startScheduledConversation(ctx context.Context, task, snapshot
 }
 
 func (s *Service) startBriefingInNativeSession(ctx context.Context, task, snapshot Task, text string, ex TaskExecution) (proto.Session, bool, error) {
-	sess, err := s.startConversation(ctx, taskStartParams(task, "", ex))
+	sp := taskStartParams(task, "", ex)
+	sp.Source = nil // The native thread must start empty. The first prompt carries its source on resume.
+	sess, err := s.startConversation(ctx, sp)
 	if err != nil {
 		return sess, false, err
 	}
