@@ -520,7 +520,8 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
     && overridden(p.override)
     && !draft.provider
     && !draft.model.trim()
-    && !draft.effort,
+    && !draft.effort
+    && !draft.speed,
   );
   // A current hub flags genuinely incompatible providers with `provider_incompatible` (including unlisted runtimes
   // like Paseo on inbox.agent, without misclassifying offline/outdated compatible runtimes on lark.agent). Keep the
@@ -846,6 +847,14 @@ function PurposeEditor({ manager, id, sourceName, catalog, onOpen, onProviders, 
           onChange={(effort) => setDraft((d) => ({ ...d, effort }))} /> : <LauncherEffortSelect
           {...launcherBinding} defaultEffort={launcherBinding.defaultEffort || resolvedDefaultEffort} className={inputClass} disabled={busy || launcherList.status === "loading"}
           onChange={(effort) => setDraft((d) => ({ ...d, ...launcherBinding.pickEffort(effort) }))} />)}
+        {codexRunLauncher && supportsField(p, "speed") && <label className="block">
+          <span className="mb-1 block text-[12px] font-medium text-ink-2">{t("settings-modelprofiles.tier_speed")}</span>
+          <select className={inputClass} disabled={busy} value={draft.speed ?? ""}
+            onChange={(e) => setDraft({ ...draft, speed: e.target.value })}>
+            <option value="">{t("settings-modelprofiles.tier_speed_default")}</option>
+            <option value="fast">{t("settings-modelprofiles.tier_speed_fast")}</option>
+          </select>
+        </label>}
         {runtimes.length > 0 && <div className="block">
           <span className="mb-1 block text-[12px] font-medium text-ink-2">{t("settings-modelconfiguration.runtime")}</span>
           <Segmented label={t("settings-modelconfiguration.runtime")} value={chosenAgent === "claude" ? draft.runtime : "cli"} options={runtimes.map((r) => ({ v: r.id, label: r.label }))}

@@ -21,6 +21,8 @@ type Config struct {
 	// output_config.effort. "off" maps to Chat/Responses "none" and the model's supported Messages no-thinking mode,
 	// or low effort when it cannot disable it.
 	ReasoningEffort string `json:"reasoning_effort"`
+	RunSpeed        string `json:"-"`
+	PhoneControl    bool   `json:"-"`
 	// ModelEfforts holds the model's declared supported thinking levels from the provider catalog (AllEfforts when set,
 	// else Efforts); empty means unknown. Used at request time when Request.DisableThinking overrides ReasoningEffort.
 	ModelEfforts []string `json:"-"`

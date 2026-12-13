@@ -10,6 +10,7 @@ export interface ModelBinding {
   provider?: string;
   model?: string;
   effort?: string;
+  speed?: string;
   /** Planner & Executor role overrides when Model is an Antigravity Orchestrator model. */
   orchestrator?: OrchestratorConfig;
   /** Launcher-backed purposes only: default, acceptEdits, plan, auto or bypassPermissions. */
@@ -175,6 +176,7 @@ export interface ModelDraft {
   provider: string;
   model: string;
   effort: string;
+  speed?: string;
   /** Antigravity Orchestrator role overrides when editing/running an Orchestrator model. */
   orchestrator?: OrchestratorConfig;
   /** Launcher-backed purposes only; "" inherits from parent or launcher default. */

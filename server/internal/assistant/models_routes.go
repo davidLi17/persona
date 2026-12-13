@@ -54,6 +54,9 @@ func (s *Service) modelPurpose(ctx context.Context, id string, providers []Model
 		roomHere = s.roomLaunchers(ctx, p.MachineID, "", false)
 	}
 	p.Fields = []string{"provider", "model"}
+	if p.ID == phoneModelPurpose {
+		p.Fields = append(p.Fields, "speed")
+	}
 	p.ProviderIDs = []string{}
 	for _, v := range providers {
 		offered := s.modelProviderCompatible(p, v, stored)

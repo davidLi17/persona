@@ -429,6 +429,10 @@ func startCodexStdioWithEnv(ctx context.Context, cli, home, dir string, extraEnv
 		path := withDirsAfter(envValue(cmd.Env, "PATH"), []string{bin})
 		cmd.Env = append(withoutEnv(cmd.Env, []string{"PATH"}), "PATH="+path)
 	}
+	return openCodexStdio(ctx, cancel, cmd, codexAppClient)
+}
+
+func openCodexStdio(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, client string) (*codexStdio, error) {
 	killGroupOnCancel(cmd)
 	prepareDesktopChild(cmd)
 	in, err := cmd.StdinPipe()
@@ -462,7 +466,7 @@ func startCodexStdioWithEnv(ctx context.Context, cli, home, dir string, extraEnv
 	lines.Buffer(make([]byte, 64<<10), 64<<20)
 	s := &codexStdio{ctx: ctx, cancel: cancel, cmd: cmd, in: in, lines: lines}
 	if err := s.call(ctx, "initialize", map[string]any{
-		"clientInfo":   map[string]any{"name": codexAppClient, "title": "Persona", "version": "1"},
+		"clientInfo":   map[string]any{"name": client, "title": "Persona", "version": "1"},
 		"capabilities": map[string]any{"experimentalApi": true}, // project/* requires this capability
 	}, nil); err != nil {
 		s.close()

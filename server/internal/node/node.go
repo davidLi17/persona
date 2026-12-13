@@ -50,6 +50,7 @@ type Node struct {
 	cacheWarm           *assistantCachePool
 	agyOutside          agyOutsideCache // the agy processes in terminals no engine runs (agyoutside.go)
 	agyModelPool        *agyModelRunPool
+	phoneCodex          phoneCodexSlot
 	segmentStarts       segmentStarts
 	segmentInputs       segmentInputs
 	segmentAuth         segmentAuthLocks
@@ -730,7 +731,8 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	defer n.netTunnels.reset()
 	defer n.streams.CloseAll()
 	defer n.mfUps.abortAll()
-	defer n.closeFulls()           // none of the web's full herdr clients outlives this hub connection (fullclient.go)
+	defer n.closeFulls() // none of the web's full herdr clients outlives this hub connection (fullclient.go)
+	defer n.phoneCodex.close()
 	defer n.closeAgyModelRunPool() // tear down any warm agy acp model.run worker before Serve exits (modelrun_agy_pool.go)
 	n.peer.OnEvent = func(event string, params json.RawMessage) {
 		if !n.onMCPWait(event, params) && !n.streams.Event(event, params) && !n.onFullEvent(event, params) && !n.onRouteFenceEvent(event, params) &&

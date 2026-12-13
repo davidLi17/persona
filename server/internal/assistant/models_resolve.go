@@ -239,6 +239,9 @@ func mergeModel(base, over ModelBinding) ModelBinding {
 			base.Orchestrator = proto.OrchestratorConfig{}
 		}
 	}
+	if over.Speed != "" {
+		base.Speed = over.Speed
+	}
 	if over.Effort != "" {
 		base.Effort = over.Effort
 	} else if proto.IsOrchestratorModelID(base.Model) {
@@ -478,7 +481,7 @@ func (s *Service) apiConfig(ctx context.Context, b ModelBinding) (ai.Config, err
 			if name != "claude" && !s.modelRunViewSupported(ctx, name, viaMachine) {
 				return c, i18n.Err("assistant-models.err_not_callable")
 			}
-			c = ai.Config{RunLauncher: name, ViaMachine: viaMachine}
+			c = ai.Config{RunLauncher: name, ViaMachine: viaMachine, RunSpeed: b.Speed}
 			if c.ViaMachine == "" {
 				return c, i18n.Err("assistant-models.err_run_no_machine")
 			}

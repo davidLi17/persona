@@ -512,12 +512,12 @@ func imageInputUnsupportedError(model, reason string) error {
 }
 
 // checkModelImageSupport rejects multimodal image requests before contacting an upstream when the target is known not
-// to accept images (either provider metadata explicitly sets image_input=false or execution uses headless CLI model.run).
+// to accept images (either provider metadata explicitly sets image_input=false or execution uses a text-only CLI).
 func (s *Service) checkModelImageSupport(ctx context.Context, providerID string, config ai.Config, hasImages bool) error {
 	if !hasImages {
 		return nil
 	}
-	if config.RunLauncher != "" {
+	if config.RunLauncher != "" && s.runLauncherAgent(ctx, config.ViaMachine, config.RunLauncher) != "codex" {
 		return imageInputUnsupportedError(cmp.Or(config.Model, config.RunLauncher), "launcher_cli_no_image_input")
 	}
 	if config.ModelNoImageInput {

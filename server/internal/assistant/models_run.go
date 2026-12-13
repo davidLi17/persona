@@ -23,7 +23,7 @@ import (
 )
 
 // An API purpose may pick a launcher without a gateway the manager can call (plain claude, codex, agy, or a computer's
-// own launcher): each request then runs that launcher's CLI headless once on the main chat's computer, which answers
+// own launcher): the main chat's computer handles the request through that launcher's headless CLI, which answers
 // with the final text (docs/assistant/model-config.md "Running API purposes on a launcher", #5823, #12027). The manager
 // still resolves the purpose and reads the answer; the node runs the CLI with no tools and leaves no session (model.run).
 
@@ -37,7 +37,7 @@ func (s *Service) runClient(c ai.Config) *ai.Client {
 
 // modelRun answers r with one model.run on c's computer.
 func (s *Service) modelRun(ctx context.Context, c ai.Config, r ai.Request) (ai.Reply, error) {
-	if r.HasImages() {
+	if r.HasImages() && s.runLauncherAgent(ctx, c.ViaMachine, c.RunLauncher) != "codex" {
 		return ai.Reply{}, ai.ErrImageInputUnsupported
 	}
 	if proto.IsExternalLauncher(c.RunLauncher) {
@@ -48,7 +48,14 @@ func (s *Service) modelRun(ctx context.Context, c ai.Config, r ai.Request) (ai.R
 		ctx, cancel = context.WithTimeout(ctx, modelRunTimeout)
 		defer cancel()
 	}
-	p := proto.ModelRunParams{Launcher: c.RunLauncher, Model: c.Model, System: r.System, Prompt: runPrompt(r.Messages)}
+	p := proto.ModelRunParams{Launcher: c.RunLauncher, Model: c.Model, System: r.System, Prompt: runPrompt(r.Messages), Speed: c.RunSpeed, PhoneControl: c.PhoneControl}
+	for _, parts := range r.MessageParts {
+		for _, part := range parts {
+			if part.IsImage() {
+				p.Images = append(p.Images, "data:"+part.MimeType()+";base64,"+part.ImageBase64())
+			}
+		}
+	}
 	if c.OrchestratorPlanner != "" || c.OrchestratorExecutor != "" {
 		p.Orchestrator = (&proto.OrchestratorConfig{
 			Planner:  c.OrchestratorPlanner,
@@ -75,6 +82,9 @@ func (s *Service) modelRun(ctx context.Context, c ai.Config, r ai.Request) (ai.R
 	var a proto.ModelRunAnswer
 	if err := json.Unmarshal(out, &a); err != nil {
 		return ai.Reply{}, fmt.Errorf("model.run: bad answer: %w", err)
+	}
+	if p.PhoneControl {
+		s.logf("phone control: launcher=%s model=%s effort=%s speed=%s images=%d", p.Launcher, a.Model, p.Effort, p.Speed, len(p.Images))
 	}
 	if a.Refused {
 		return ai.Reply{Model: a.Model, Usage: a.Usage}, &ai.RefusalError{StopReason: "refusal"}

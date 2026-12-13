@@ -20,6 +20,7 @@ type modelPatch struct {
 	Provider       json.RawMessage `json:"provider"`
 	Model          json.RawMessage `json:"model"`
 	Effort         json.RawMessage `json:"effort"`
+	Speed          json.RawMessage `json:"speed"`
 	PermissionMode json.RawMessage `json:"permission_mode"`
 	// Runtime is accepted and ignored, whatever its value: an older app still sends the main chat's "cli" or
 	// "agentsdk", and every assistant conversation runs on Claude Code's CLI.
@@ -41,14 +42,14 @@ func patchModel(b ModelBinding, in modelPatch) (ModelBinding, error) {
 			}
 		}
 		if provider != b.Provider {
-			b.Model, b.Effort, b.PermissionMode = "", "", ""
+			b.Model, b.Effort, b.PermissionMode, b.Speed = "", "", "", ""
 			b.Orchestrator = proto.OrchestratorConfig{}
 		}
 	}
 	for _, f := range []struct {
 		raw json.RawMessage
 		dst *string
-	}{{in.Provider, &b.Provider}, {in.Model, &b.Model}, {in.Effort, &b.Effort}, {in.PermissionMode, &b.PermissionMode}, {in.ConfigDir, &b.ConfigDir}} {
+	}{{in.Provider, &b.Provider}, {in.Model, &b.Model}, {in.Effort, &b.Effort}, {in.Speed, &b.Speed}, {in.PermissionMode, &b.PermissionMode}, {in.ConfigDir, &b.ConfigDir}} {
 		if f.raw == nil {
 			continue
 		}
@@ -662,6 +663,15 @@ func (s *Service) validateModel(ctx context.Context, p ModelPurpose, b ModelBind
 		}
 		if !slices.Contains(p.ProviderIDs, b.Provider) {
 			return purposeUnsupportedError(p.ID)
+		}
+	}
+	if b.Speed != "" {
+		if p.ID != phoneModelPurpose || b.Speed != "fast" {
+			return errors.New("speed must be fast or null for phone control")
+		}
+		c, err := s.apiConfig(ctx, b)
+		if err != nil || c.RunLauncher == "" || s.runLauncherAgent(ctx, c.ViaMachine, c.RunLauncher) != "codex" {
+			return errors.New("phone control fast mode requires a Codex CLI launcher")
 		}
 	}
 	if b.Effort != "" {

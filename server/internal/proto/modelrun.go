@@ -25,9 +25,12 @@ const (
 // ModelRunParams are model.run's params. System and Prompt are the request's text: the node neither keeps nor logs them.
 type ModelRunParams struct {
 	Launcher       string              `json:"launcher"`
-	Configured     bool                `json:"configured,omitempty"`      // the manager vouches for a launcher its config names (launchers.* "configured")
-	Model          string              `json:"model,omitempty"`           // "": the launcher's own
-	Effort         string              `json:"effort,omitempty"`          // "": the launcher's own
+	Configured     bool                `json:"configured,omitempty"` // the manager vouches for a launcher its config names (launchers.* "configured")
+	Model          string              `json:"model,omitempty"`      // "": the launcher's own
+	Effort         string              `json:"effort,omitempty"`     // "": the launcher's own
+	Speed          string              `json:"speed,omitempty"`
+	PhoneControl   bool                `json:"phone_control,omitempty"`
+	Images         []string            `json:"images,omitempty"`          // validated inline image data URLs, never file paths
 	EffortOptional bool                `json:"effort_optional,omitempty"` // best-effort lowering (e.g. DisableThinking / "off"); skip if the model lacks it
 	Orchestrator   *OrchestratorConfig `json:"orchestrator,omitempty"`
 	System         string              `json:"system,omitempty"`

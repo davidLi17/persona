@@ -810,6 +810,11 @@ func (s *Service) allOwnSettings() []ownSetting {
 				return fmt.Sprint(s.settings(ctx).MainHandoffSkipsBackground), nil
 			},
 			set: s.setMainHandoffSkipsBackground},
+		{Setting: Setting{Key: modelKey(phoneModelPurpose), Title: "手机操控模型", Actions: getSet,
+			About: "Phone control model in Model configuration. Set overrides the extension candidate list. Use null to clear an individual field.",
+			Value: `{"provider":"launcher.codex","model":"gpt-6.3-astra","effort":"low","speed":"fast"}; omit unchanged fields; speed is fast or null`},
+			get: func(ctx context.Context) (string, error) { return s.getModelGroupSetting(ctx, phoneModelPurpose) },
+			set: s.setPhoneModel, cardTitle: func(i18n.Lang) string { return "手机操控模型" }},
 		{Setting: Setting{Key: "assistant.phone_control", Title: "Allow remote phone control", Actions: getSet,
 			About: "Allow extensions granted device.relay:phone_control to operate paired Android phones. Off by default. The owner must also enable remote control and grant accessibility on each phone.",
 			Value: "true or false"},

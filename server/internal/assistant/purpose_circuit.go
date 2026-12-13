@@ -765,6 +765,7 @@ func (s *Service) resolvePurposeClientMode(ctx context.Context, id, operation st
 	if (mode == purposeDirect || mode == purposeDirectFailFast) && (!c.Configured() || c.RunLauncher != "") {
 		return nil, ai.Config{}, nil
 	}
+	c.PhoneControl = id == phoneModelPurpose
 	primaryModel := cmp.Or(c.Model, b.Model)
 	primaryKey := purposeHealthKey{Purpose: id, Provider: b.Provider, Model: primaryModel}
 	if !c.Configured() {

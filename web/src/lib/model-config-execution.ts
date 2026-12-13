@@ -114,10 +114,10 @@ export function executionForm(p: ModelPurpose, providers: ModelProvider[] = [], 
   const agent = providerAgent(provider, p.effective?.provider);
   let backend: string;
   if (p.kind === "plugin") backend = providerName(p.effective?.provider, providers) ?? "";
-  // A launcher picked for an API purpose runs its CLI once per request on the main chat's computer (model.run), unless
+  // A launcher picked for an API purpose runs its CLI on the main chat's computer (model.run), unless
   // it is a managed one with a Messages gateway, called over HTTP (#5823, #12027).
   else if (p.kind === "api" && isModelRunLauncher(provider)) {
-    backend = agent === "codex" ? "codex exec" : agent === "agy" ? "agy -p" : "claude -p";
+    backend = agent === "codex" ? (p.id === "extension.persona-phone" ? "codex app-server" : "codex exec") : agent === "agy" ? "agy -p" : "claude -p";
   }
   else if (p.kind === "api") backend = { messages: "Messages", responses: "Responses", chat: "Chat" }[provider?.api || "messages"];
   else if (launch === "headless") {
@@ -277,6 +277,7 @@ export function draftFor(p: ModelPurpose): ModelDraft {
   const draft: ModelDraft = {
     provider: p.override?.provider ?? "",
     model: p.override?.model ?? "",
+    speed: p.override?.speed,
     effort: isOrchestratorModelId(p.override?.model) ? "" : (p.override?.effort ?? ""),
     orchestrator: normalizeOrchestratorConfig(p.override?.orchestrator),
     runtime,
@@ -290,7 +291,7 @@ export function draftFor(p: ModelPurpose): ModelDraft {
 
 export function chooseProvider(draft: ModelDraft, provider: string): ModelDraft {
   if (draft.provider === provider) return draft;
-  return { ...draft, provider, model: "", effort: "", orchestrator: undefined };
+  return { ...draft, provider, model: "", effort: "", speed: undefined, orchestrator: undefined };
 }
 
 export function supportsField(p: ModelPurpose, field: Exclude<keyof ModelDraft, "runtime" | "config_dir" | "orchestrator">): boolean {
@@ -306,7 +307,7 @@ export function agentsOverride(p: ModelPurpose): boolean {
 /** The binding says something of its own: the row says **Separately configured**. */
 /** A model override, independent of the permission choice managed under Safety & approvals. */
 export function overridden(b: ModelBinding): boolean {
-  return !!(b.provider || b.model || b.effort || normalizeOrchestratorConfig(b.orchestrator));
+  return !!(b.provider || b.model || b.effort || b.speed || normalizeOrchestratorConfig(b.orchestrator));
 }
 
 /** A use with a record of its own under a category, told by its own data, whatever group this page lists it in and
@@ -350,6 +351,7 @@ export function effortOffered(p: ModelPurpose, chosen: ModelProvider | undefined
  *  explicit value in the same patch to keep it unchanged. */
 export function modelPatch(p: ModelPurpose, draft: ModelDraft, effort = supportsField(p, "effort")): Record<string, string | number | null | OrchestratorConfig> {
   const patch: Record<string, string | number | null | OrchestratorConfig> = { revision: p.revision };
+  if (supportsField(p, "speed")) patch.speed = draft.speed || null;
   for (const field of ["provider", "model", "effort"] as const) {
     if (field === "effort" ? effort : supportsField(p, field)) patch[field] = draft[field].trim() || null;
   }
@@ -495,6 +497,7 @@ export async function restorePurposeOverride(
   const draft: ModelDraft = {
     provider: previousOverride.provider ?? "",
     model: previousOverride.model ?? "",
+    speed: previousOverride.speed,
     effort: isOrchestratorModelId(previousOverride.model) ? "" : (previousOverride.effort ?? ""),
     orchestrator: normalizeOrchestratorConfig(previousOverride.orchestrator),
     runtime: current.override?.runtime || current.effective?.runtime || "",

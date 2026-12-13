@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ import (
 
 // model.run (docs/assistant/model-config.md "Running API purposes on a launcher", #5823, #12027): an API purpose's
 // request answered by a launcher's CLI on this computer, with the user's own login here. Supports Claude Code
-// (`claude -p`), Codex (`codex exec`), and Antigravity (`agy`). Every run executes headless, once, inside a fresh temp
+// (`claude -p`), Codex (`codex exec` or a warm app-server for phone control), and Antigravity (`agy`). Runs use a temp
 // directory (`persona-check-*`) that is deleted afterwards, with strict zero-tool, zero-MCP, zero-hook, and
 // no-session-persistence isolation. If an installed CLI lacks required isolation flags, the run fails closed instead of
 // falling back to an unisolated invocation. The prompt and the answer are never logged.
@@ -108,6 +109,9 @@ func (n *Node) modelRun(ctx context.Context, params json.RawMessage) (any, error
 	} else if agent != "claude" && agent != "codex" && agent != agyAgent {
 		return nil, fmt.Errorf("model.run: %s runs %s, which can't answer these requests: choose a Claude Code, Codex, or Antigravity launcher", p.Launcher, agent)
 	}
+	if len(p.Images) > 0 && agent != "codex" {
+		return nil, errors.New("model.run: this launcher cannot receive images")
+	}
 	if err := validModesFor(agent, "", p.Effort); err != nil {
 		return nil, err
 	}
@@ -120,6 +124,9 @@ func (n *Node) modelRun(ctx context.Context, params json.RawMessage) (any, error
 		defer os.RemoveAll(dir)
 		return n.modelRunClaude(ctx, p, dir, timedOut)
 	case "codex":
+		if p.PhoneControl {
+			return n.phoneCodex.run(ctx, n, p, timedOut)
+		}
 		dir, err := mkModelRunTempDir()
 		if err != nil {
 			return nil, err
@@ -264,7 +271,11 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 	for _, arg := range args {
 		flags.WriteString(" " + localShellQuote(arg))
 	}
-	cmd := loginShell(ctx, "cd "+scriptPath(dir)+" && "+codexShellWith(n.launcherForScript(launcher)+flags.String(), "")+" < "+scriptPath(input.Name()))
+	redirect := ""
+	if input != nil {
+		redirect = " < " + scriptPath(input.Name())
+	}
+	cmd := loginShell(ctx, "cd "+scriptPath(dir)+" && "+codexShellWith(n.launcherForScript(launcher)+flags.String(), "")+redirect)
 	if runtime.GOOS == "windows" {
 		cmd = loginShell(ctx, n.launcherForScript(launcher)+flags.String())
 		cmd.Dir, cmd.Stdin = dir, input
@@ -297,6 +308,23 @@ func (n *Node) modelRunCodex(ctx context.Context, p proto.ModelRunParams, dir st
 	// --json: prints structured JSONL events (item.completed, turn.completed, turn.failed, error) to stdout for
 	// reliable extraction of the final answer, token usage, and terminal errors.
 	args = append(args, "--json")
+	args = codexModelIsolation(args)
+	for i, url := range p.Images {
+		_, data, ok := strings.Cut(url, ";base64,")
+		img, err := base64.StdEncoding.DecodeString(data)
+		if !ok || err != nil {
+			return proto.ModelRunAnswer{}, errors.New("model.run: invalid image")
+		}
+		path := filepath.Join(dir, fmt.Sprintf("image-%d", i))
+		if err := os.WriteFile(path, img, 0600); err != nil {
+			return proto.ModelRunAnswer{}, err
+		}
+		args = append(args, "--image", path)
+	}
+	return n.execCodexModel(ctx, p, dir, timedOut, args)
+}
+
+func codexModelIsolation(args []string) []string {
 	// -c approval_policy="never": prevents interactive approval stalls in headless mode and causes any restricted
 	// operation (such as apply_patch under read-only sandbox) to be rejected immediately.
 	args = append(args, "-c", `approval_policy="never"`)
@@ -333,7 +361,10 @@ func (n *Node) modelRunCodex(ctx context.Context, p proto.ModelRunParams, dir st
 	args = append(args, "--disable", "computer_use")
 	args = append(args, "--disable", "image_generation")
 	args = append(args, "--disable", "memories")
+	return args
+}
 
+func (n *Node) execCodexModel(ctx context.Context, p proto.ModelRunParams, dir string, timedOut error, args []string) (proto.ModelRunAnswer, error) {
 	if p.Model != "" {
 		// -m: selects the explicit model slug for this request.
 		args = append(args, "-m", p.Model)
