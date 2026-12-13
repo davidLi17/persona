@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -34,9 +35,10 @@ type scheduleTodoSnapshot struct {
 	Unreadable    map[string]bool   `json:"unreadable,omitempty"` // Agent identities whose evidence could not be read
 	// Calls: each Agent's distinct tool calls in its latest turn, hashed (scheduleCallKeys); At: when it was read. The
 	// next check tells new work from waits and repeats by them (scheduledTodoWork).
-	Calls map[string][]string           `json:"calls,omitempty"`
-	At    time.Time                     `json:"at,omitzero"`
-	seen  map[string][]scheduleToolCall // the latest turns' calls as read, for comparing; not kept
+	Calls   map[string][]string           `json:"calls,omitempty"`
+	At      time.Time                     `json:"at,omitzero"`
+	Waiting string                        `json:"waiting,omitempty"`
+	seen    map[string][]scheduleToolCall // the latest turns' calls as read, for comparing; not kept
 }
 
 func (v scheduleTodoSnapshot) validate() error {
@@ -99,18 +101,82 @@ func (s *Service) validateScheduleTodo(ctx context.Context, self string, id *str
 	return nil
 }
 
-func bindScheduleTodo(t *Task, id *string) error {
-	if id == nil {
-		return nil
-	}
-	value := strings.TrimSpace(*id)
-	if value != "" && t.Repeat == repeatOnce {
-		return errors.New("todo_id progress tracking requires a recurring schedule")
-	}
-	if t.TodoID != value {
-		t.TodoID, t.TodoProgress = value, nil
+// scheduleTodoLink is a tool call's todo_id and stall_policy: nil leaves each as it is.
+type scheduleTodoLink struct {
+	id, stallPolicy *string
+}
+
+// The stall policies a linked schedule takes (stall_policy). "" (or "ask" from a tool) is the default: a long
+// no-progress streak asks the owner Change approach / Keep waiting (the host's RaiseScheduledTodo).
+const (
+	StallPolicyAsk         = "ask"
+	StallPolicyKeepWaiting = "keep_waiting"
+)
+
+// StallKeepWaitingMax bounds a keep_waiting hold: a to-do quiet this long is raised as if it had no policy, so a
+// wait that never ends still reaches the owner.
+const StallKeepWaitingMax = 72 * time.Hour
+
+var errStallPolicyNeedsTodo = errors.New("stall_policy needs a todo_id on a recurring schedule")
+
+func checkStallPolicy(p string) error {
+	if p != "" && p != StallPolicyKeepWaiting {
+		return fmt.Errorf("stall_policy %q: use \"ask\" (default: a long stall asks the owner) or \"keep_waiting\" (hold that ask while the to-do waits on something external)", p)
 	}
 	return nil
+}
+
+// todoLinkArg checks a tool call's todo_id and stall_policy; "ask" is stored as "".
+func todoLinkArg(id, policy *string) (scheduleTodoLink, error) {
+	link := scheduleTodoLink{id: id}
+	if policy != nil {
+		p := strings.TrimSpace(*policy)
+		if p == StallPolicyAsk {
+			p = ""
+		}
+		if err := checkStallPolicy(p); err != nil {
+			return scheduleTodoLink{}, err
+		}
+		link.stallPolicy = &p
+	}
+	return link, nil
+}
+
+func bindScheduleTodo(t *Task, link scheduleTodoLink) error {
+	if id := link.id; id != nil {
+		value := strings.TrimSpace(*id)
+		if value != "" && t.Repeat == repeatOnce {
+			return errors.New("todo_id progress tracking requires a recurring schedule")
+		}
+		if t.TodoID != value {
+			// A policy was given for the wait of the to-do it named, not for another one.
+			t.TodoID, t.TodoProgress, t.StallPolicy = value, nil, ""
+		}
+	}
+	if link.stallPolicy != nil {
+		t.StallPolicy = *link.stallPolicy
+	}
+	if t.StallPolicy != "" && (t.TodoID == "" || t.Repeat == repeatOnce) {
+		return errStallPolicyNeedsTodo
+	}
+	return nil
+}
+
+// Quiet is how long the streak of p has gone without progress as of its latest read: from the evidence its baseline
+// compared with to the read itself (or run, the run's time, for a snapshot without one). Zero without a streak.
+func (p scheduleTodoProgress) Quiet(run time.Time) time.Duration {
+	if seen := cmp.Or(p.Snapshot.At, run); !p.Since.IsZero() && seen.After(p.Since) {
+		return seen.Sub(p.Since)
+	}
+	return 0
+}
+
+// stallKeepsWaiting says whether a no-progress streak is held from the supervisor's signal and the owner's question:
+// only under keep_waiting, only while the linked to-do waits on something external (a quota queue, stock, a remote
+// build or release), and only for StallKeepWaitingMax. A to-do waiting on the owner (owner_decision, owner_action) or on
+// nothing, a failed run (not_run) and a cancelled or unlinked schedule follow the default.
+func stallKeepsWaiting(policy, waiting string, quiet time.Duration) bool {
+	return policy == StallPolicyKeepWaiting && waiting == db.WaitingKindExternal && quiet < StallKeepWaitingMax
 }
 
 func scheduledTodoOpen(t Todo) bool {
@@ -142,6 +208,7 @@ func (s *Service) scheduledTodoSnapshot(ctx context.Context, task Task, run Sche
 	if !ok || !scheduledTodoOpen(t) {
 		return out, false
 	}
+	out.Waiting = t.WaitingKind
 	for _, c := range t.Supervision.Criteria {
 		out.Criteria[c.Criterion] = c.State
 	}
@@ -457,6 +524,9 @@ func (s *Service) finishScheduledTodo(ctx context.Context, task Task, run Schedu
 	if result.State != "no_progress" || !cur.Enabled || cur.TodoProgress == nil || cur.TodoProgress.Run != run.ID {
 		return
 	}
+	if p := cur.TodoProgress; stallKeepsWaiting(cur.StallPolicy, p.Snapshot.Waiting, p.Quiet(run.At)) {
+		return
+	}
 	s.escalateScheduledTodo(ctx, cur, run, result)
 }
 
@@ -509,10 +579,7 @@ func (s *Service) escalateScheduledTodo(ctx context.Context, task Task, run Sche
 	})
 	// How long nothing new came: from the streak's baseline to this run's own read of the evidence. A run sent while
 	// the one before it was still being read (each in a new chat) starts before that baseline was read.
-	quiet := time.Duration(0)
-	if seen := cmp.Or(progress.Snapshot.At, run.At); !progress.Since.IsZero() && seen.After(progress.Since) {
-		quiet = seen.Sub(progress.Since)
-	}
+	quiet := progress.Quiet(run.At)
 	if !progress.Signaled {
 		// The hub's check, about the task's Agent: its computer and session, not those of the conversation the run
 		// went to, and never worded as the Agent's own report (#11587).

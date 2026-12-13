@@ -196,7 +196,7 @@
   },
   {
     "name": "schedule_followup",
-    "description": "Wake yourself later with `prompt`; `new_conversation: true` uses its own chat. Wakes reset message hops \u003c=1/10m. `at`: RFC3339 or 30m/2h/1d. For repeats set `every` (5m-7d) once (never chain) or 5-field `cron` in user's zone (\u003e=5m; @hourly/@daily/@weekly/@monthly/@yearly; 0/7=Sun, day OR; check next runs). `until` cannot be a bare clock time.\n\nInherits Main launcher/model/effort; overrides need own chat; permission mode stays user's. `fresh_each_run: true` starts a new chat each run with state note.\n\nFor recurring work on a supervised to-do, pass `todo_id` (don't guess; omit keeps, \"\" clears; one-shots refuse). From run 2, progress is new Agent answers/tool calls (not waits/repeats), criterion changes or reports; long stalls ask Change approach / Keep waiting even with `push: asked`. Recurring paths (`every`, `cron`, promoting a one-off, or editing a repeating task) run directly only when owner explicitly asked this turn (`user_requested: true`, server-verified); inferred, unattended, or cross-turn calls show a phone confirmation card (75s wait, card stays pending). One-offs need no card.",
+    "description": "Wake yourself later with `prompt`; `new_conversation: true` uses its own chat. Wakes reset message hops \u003c=1/10m. `at`: RFC3339 or 30m/2h/1d. For repeats set `every` (5m-7d) once (never chain) or 5-field `cron` in user's zone (\u003e=5m; @hourly/@daily/@weekly/@monthly/@yearly; 0/7=Sun, day OR; check next runs). `until` cannot be a bare clock time.\n\nInherits Main launcher/model/effort; overrides need own chat; permission mode stays user's. `fresh_each_run: true` starts a new chat each run with state note.\n\nFor recurring work on a supervised to-do, pass `todo_id` (don't guess; omit keeps, \"\" clears; one-shots refuse). From run 2, progress is new Agent answers/tool calls (not waits/repeats), criterion changes or reports; long stalls ask Change approach / Keep waiting even with `push: asked`; `stall_policy: keep_waiting` holds that ask (no signal either) only while the to-do's `waiting_kind` is `external` (quota queue, stock, remote build), up to 72h. Recurring paths (`every`, `cron`, promoting a one-off, or editing a repeating task) run directly only when owner explicitly asked this turn (`user_requested: true`, server-verified); inferred, unattended, or cross-turn calls show a phone confirmation card (75s wait, card stays pending). One-offs need no card.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -205,6 +205,14 @@
       "properties": {
         "todo_id": {
           "type": "string"
+        },
+        "stall_policy": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "keep_waiting"
+          ],
+          "description": "needs todo_id; ask (default) or keep_waiting; omit keeps; a new todo_id resets"
         },
         "fresh_each_run": {
           "type": "boolean"
@@ -247,6 +255,7 @@
             "source": {
               "type": "string",
               "enum": [
+                "lark",
                 "larkx",
                 "larkcli"
               ]
@@ -2860,7 +2869,7 @@
   },
   {
     "name": "conversation_send",
-    "description": "Message another conversation; it waits for a running turn or 2 min of user quiet. Replies use conversation_send. Few hops per user message (main: no cap; a wake-up resets; a first reply adds none). Past the rate it queues: the result says when. Ack or FYI only: wake false. Follow policy refusals; don't retry. Owner-verbatim words to main: start with them. Handing on a user request: set quote (free once).",
+    "description": "Message another conversation; it waits only for the current turn to end, then delivers without waiting for user silence. Replies use conversation_send. Few hops per user message (main: no cap; a wake-up resets; a first reply adds none). Past the rate it queues: the result says when. Ack or FYI only: wake false. Follow policy refusals; don't retry. Owner-verbatim words to main: start with them. Handing on a user request: set quote (free once).",
     "input_schema": {
       "type": "object",
       "required": [
@@ -2881,7 +2890,11 @@
         },
         "wake": {
           "type": "boolean",
-          "description": "false: no turn; read with the next one"
+          "description": "false: read with the next turn"
+        },
+        "wake_by": {
+          "type": "string",
+          "description": "30m/4h/1d or RFC3339 (1m-6d); wake once if unread"
         }
       }
     },
@@ -3357,7 +3370,7 @@
   },
   {
     "name": "task_review",
-    "description": "Record a supervision verdict. accepted closes after delivery gate; user_check needs owner Pass. accepted(done): checks for every done_when; uncovered scope: needs_user or deferred_scope + follow_up_todo_id. Confirm findings first. needs_user: headline, recommend, why_owner, options, cost_of_waiting. parked: reason, waiting_on, evidence; queryable status: prefer evidence.watch (kind: watch, read-only), else a short timer-only wait. Non-main reviewers: accept/cancel only. Rules: persona-work references/task-review.md.",
+    "description": "Record a supervision verdict. accepted closes after delivery gate; user_check needs owner Pass. accepted(done): checks for every done_when; uncovered scope: needs_user or deferred_scope + follow_up_todo_id. Confirm findings first. needs_user: headline, recommend, why_owner, options, cost_of_waiting. parked: reason, waiting_on, evidence; queryable status: prefer evidence.watch (kind: watch, read-only), for chat replies prefer evidence.wake_on, else a short timer-only wait. Non-main reviewers: accept/cancel only. Rules: persona-work references/task-review.md.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3385,7 +3398,7 @@
         },
         "findings_review": {
           "type": "object",
-          "description": "read or confirm findings",
+          "description": "findings",
           "required": [
             "version"
           ],
@@ -3416,7 +3429,7 @@
                   },
                   "needs_user_todo_id": {
                     "type": "string",
-                    "description": "needs_user child"
+                    "description": "needs_user"
                   },
                   "wait_target": {
                     "type": "string"
@@ -3427,7 +3440,7 @@
                   },
                   "owner_drop_decision_id": {
                     "type": "string",
-                    "description": "drop decision id"
+                    "description": "drop id"
                   }
                 }
               }
@@ -3461,12 +3474,12 @@
               },
               "evidence": {
                 "type": "string",
-                "description": "proof or gap"
+                "description": "proof"
               },
               "artifacts": {
                 "type": "array",
                 "maxItems": 8,
-                "description": "checked artifacts",
+                "description": "artifacts",
                 "items": {
                   "type": "object",
                   "required": [
@@ -3533,7 +3546,7 @@
         },
         "visual_evidence": {
           "type": "object",
-          "description": "collapsed visual proof",
+          "description": "visual proof",
           "properties": {
             "screenshots": {
               "type": "array",
@@ -3558,6 +3571,10 @@
             }
           }
         },
+        "recheck_url_if_approval_required": {
+          "type": "string",
+          "description": "Job URL for timed recheck if watch needs approval. Give until."
+        },
         "waiting_on": {
           "type": "string",
           "enum": [
@@ -3565,7 +3582,7 @@
             "external_event",
             "date"
           ],
-          "description": "parked (req)"
+          "description": "parked (req); someone_else: prefer wake_on for chat reply"
         },
         "until": {
           "type": "string",
@@ -3601,7 +3618,7 @@
             "properties": {
               "label": {
                 "type": "string",
-                "description": "button label"
+                "description": "label"
               },
               "leads_to": {
                 "type": "string",
@@ -3636,7 +3653,7 @@
                     "type": "string"
                   }
                 },
-                "description": "bot send on pick"
+                "description": "bot send"
               }
             }
           },
@@ -3648,7 +3665,7 @@
         },
         "question_quote": {
           "type": "string",
-          "description": "verbatim Agent question"
+          "description": "Agent question"
         },
         "can_wait": {
           "type": "boolean",
@@ -3672,7 +3689,7 @@
         },
         "user_check": {
           "type": "boolean",
-          "description": "owner Pass required"
+          "description": "owner Pass"
         },
         "deferred_scope": {
           "type": "string",
@@ -3681,7 +3698,7 @@
         },
         "follow_up_todo_id": {
           "type": "string",
-          "description": "follow-up for deferred_scope"
+          "description": "deferred follow-up"
         },
         "reversible": {
           "type": "boolean",
@@ -3723,17 +3740,17 @@
                 "external",
                 "owner"
               ],
-              "description": "owner: use needs_user"
+              "description": "owner-\u003eneeds_user"
             },
             "url": {
               "type": "string",
               "maxLength": 2000,
-              "description": "PR/MR or event URL"
+              "description": "URL"
             },
             "interaction_id": {
               "type": "string",
               "maxLength": 200,
-              "description": "pending request id"
+              "description": "request id"
             },
             "pr_event": {
               "type": "string",
@@ -3790,7 +3807,7 @@
                   "maxLength": 2048
                 }
               },
-              "description": "Prefer read-only status checks: {machine: computer, command: gh run view 42 --json status, trigger: changed}"
+              "description": "read-only check: {machine,command,trigger}"
             },
             "deploy_contains": {
               "type": "object",
@@ -3837,7 +3854,7 @@
                 "url": {
                   "type": "string",
                   "maxLength": 2000,
-                  "description": "sent-message URL"
+                  "description": "URL"
                 },
                 "sender": {
                   "type": "string",
@@ -3859,7 +3876,7 @@
                   ]
                 }
               },
-              "description": "sent request"
+              "description": "sent"
             },
             "ready": {
               "type": "boolean",
@@ -3867,6 +3884,36 @@
                 true
               ],
               "description": "PR ready"
+            },
+            "wake_on": {
+              "type": "object",
+              "required": [
+                "source",
+                "chat"
+              ],
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "lark",
+                    "larkx",
+                    "larkcli"
+                  ]
+                },
+                "chat": {
+                  "type": "string"
+                },
+                "thread": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "description": "someone_else: auto-wake on chat reply (from req in groups)"
             },
             "reply": {
               "type": "object",
@@ -3902,7 +3949,7 @@
                 },
                 "person_open_id": {
                   "type": "string",
-                  "description": "expected person"
+                  "description": "person"
                 },
                 "chat_id": {
                   "type": "string"
@@ -3918,7 +3965,7 @@
               "description": "exact lark-cli ids"
             }
           },
-          "description": "parked: prefer kind=watch for queryable config, releases, CI, PRs or approvals"
+          "description": "parked: kind=watch for queryable state; someone_else: prefer wake_on for Lark/IM replies"
         }
       }
     },

@@ -18,7 +18,11 @@ Message another conversation; it waits only for the current turn to end, then de
     },
     "wake": {
       "type": "boolean",
-      "description": "false: no turn; read with the next one"
+      "description": "false: read with the next turn"
+    },
+    "wake_by": {
+      "type": "string",
+      "description": "30m/4h/1d or RFC3339 (1m-6d); wake once if unread"
     }
   }
 }

@@ -613,3 +613,18 @@ func TestExplicitMergeParkStaysParkedWhenBoundPRClosesUnmerged(t *testing.T) {
 		t.Fatalf("a confirmed merge did not request review of the open task: %s", got.Supervision.State)
 	}
 }
+
+// TestPRWaitAdmissionFreshWaitRefusal wires the prwait rules into task_review for a brand-new park. Reparks are
+// covered by TestExternalPRParkRechecksCapturedWait's sweep fence and must not run the admission refusal.
+func TestPRWaitAdmissionFreshWaitRefusal(t *testing.T) {
+	s, _, task := newSupervisedService(t)
+	holdDigest(s)
+	s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{12: {State: "closed"}}}
+	if _, err := reviewErr(s, task.ID, externalPRParkArgs(externalPRSource)); err == nil ||
+		!strings.Contains(err.Error(), "closed without merging") {
+		t.Fatalf("closed-unmerged fresh wait must be refused: %v", err)
+	}
+	if todoNow(s, task.ID).Supervision.parking() != nil {
+		t.Fatal("refused wait was parked")
+	}
+}

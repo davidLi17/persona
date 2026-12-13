@@ -38,6 +38,7 @@ type parkWatchObservation struct {
 	Hit         bool                                `json:"hit,omitempty"`
 }
 
+var errParkWatchApprovalRequired = errors.New("watch requires approval")
 var errInvalidWatchResult = errors.New("node returned an invalid observation or execution failure")
 var errWatchUnavailable = errors.New("computer is offline or does not support command watches")
 
@@ -122,6 +123,7 @@ type parkWatchAsk struct {
 	Machine, Session     string
 	Agent                bool
 	Target, Wake, Reason string
+	recheckOnApproval    bool
 }
 
 // approveParkWatch admits w when it needs no approval or the exact computer and command were approved before. Otherwise
@@ -143,6 +145,9 @@ func (s *Service) approveParkWatch(ctx context.Context, ask parkWatchAsk, w *par
 	}
 	if ask.Session == "" {
 		return errors.New("watch approval has no requester; not parked")
+	}
+	if ask.recheckOnApproval {
+		return errParkWatchApprovalRequired
 	}
 	if ask.Machine == "" {
 		ask.Machine = s.conversationMachine(ctx, ask.Session, "")
@@ -208,6 +213,33 @@ func (s *Service) approveParkWatch(ctx context.Context, ask parkWatchAsk, w *par
 	}
 	s.logf("watch approval %s: asked by %s on computer %s, reviewer %q, scope %s", id, short(ask.Session), ix.MachineID, reviewer, input.Scope)
 	return parkWatchPendingError(id, ask.Agent)
+}
+
+// approveParkWatchOrRecheck turns a validated watch into a timed external wait only when a new approval is needed.
+func (s *Service) approveParkWatchOrRecheck(ctx context.Context, ask parkWatchAsk, p *Parked, source *string, target, until string) error {
+	e := p.Evidence
+	if e == nil || e.Watch == nil {
+		if source != nil {
+			return errors.New("recheck_url_if_approval_required requires a watch")
+		}
+		return nil
+	}
+	ask.Target, ask.Wake, ask.Reason = e.Target, e.Wake, p.Reason
+	ask.recheckOnApproval = source != nil
+	if err := s.approveParkWatch(ctx, ask, e.Watch); err != errParkWatchApprovalRequired {
+		return err
+	}
+	url := strings.TrimSpace(*source)
+	switch {
+	case !parkSourceURL(url):
+		return errors.New("recheck_url_if_approval_required requires the external job's HTTP(S) source URL")
+	case strings.TrimSpace(target) == "":
+		return errors.New("a scheduled recheck requires an explicit external job target")
+	case strings.TrimSpace(until) == "" || !p.Until.After(time.Now()):
+		return errors.New("a scheduled recheck requires an explicit future until")
+	}
+	e.Kind, e.URL, e.Watch, e.WatchFallback = parkExternalEvent, url, nil, assistantwire.WatchFallbackApprovalRequired
+	return nil
 }
 
 // parkWatchPendingError says the watch waits on card id. A supervising conversation may withdraw its own card; an
@@ -390,7 +422,7 @@ func (s *Service) wakeParkWatch(ctx context.Context, row db.ParkWatchRow, o park
 	}
 	if changed {
 		s.logf("task %s: watch requested review park=%s hit=%t failures=%d", row.TodoID, row.ParkAt.Format(time.RFC3339Nano), o.Hit, o.Failures)
-		s.signal(superviseSignal{Todo: row.TodoID, Kind: sigReview, Key: reviewKey(&v)})
+		s.signal(superviseSignal{Todo: row.TodoID, Kind: sigReview, Key: reviewKey(&v), ParkWake: true})
 	}
 }
 

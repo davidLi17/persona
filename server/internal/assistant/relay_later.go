@@ -130,7 +130,7 @@ func (s *Service) keepRelayLaterWithStatus(to string, msg relayMsg, now time.Tim
 	}
 	msg.QueuedAt = now
 	if msg.conversationSend() && msg.LookBy.IsZero() {
-		msg.LookBy = msg.QueuedAt.Add(keptwatch.LookBy) // read by then, or the receiver's custodian is told
+		msg.LookBy = keptwatch.LookByFor(msg.QueuedAt, msg.WakeAt)
 	}
 	if msg.Tool == externalQuietTool {
 		extCount := 0
