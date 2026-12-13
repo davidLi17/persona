@@ -70,7 +70,9 @@ func (h *Manager) Run(ctx context.Context) error {
 	go h.scheduleLoop(ctx) // arm/pause extension jobs with the registry (#13402); waits for h.started itself
 	go h.pageLoop(ctx)
 	go h.sentLedgerLoop(ctx)
-	go h.larkSyncLoop(ctx) // the Lark user sync's daily runs (larksync_host.go)
+	go h.larkSyncLoop(ctx)     // the Lark user sync's daily runs (larksync_host.go)
+	_ = h.larkMeeting()        // register the Lark meeting minutes handler synchronously before loops run
+	go h.larkMeetingStart(ctx) // the Lark meeting service (larkmeeting_host.go)
 	h.apiMux = http.NewServeMux()
 	h.registerRoutes(h.apiMux)
 	close(h.started)

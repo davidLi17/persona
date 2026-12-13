@@ -62,7 +62,7 @@ type hubRun struct {
 	// The phone's socket (nil while down); phoneReady: it sent start and was answered ready (frames go to it only from
 	// then on); started: one sent start; downSince: since when it is down (from the first hub-mode upload while none
 	// ever started; a socket that never sent start counts as down); ended: the phone sent end.
-	phone      *phoneSocket
+	phone      audioPeer
 	phoneReady bool
 	started    bool
 	downSince  time.Time
@@ -88,7 +88,7 @@ type hubRun struct {
 	openFrom    *float64
 	openText    string
 	openAt      time.Time
-	openOn      *phoneSocket
+	openOn      audioPeer
 	openAssumed bool
 	held        []hubSentence
 
@@ -105,9 +105,17 @@ type hubRun struct {
 	interimRev int64
 
 	// The reminders while it records (meeting_guard.go): speechTo is the end of the latest speech heard (recording
-	// seconds), guard what was reminded and kept.
-	speechTo float64
-	guard    meetingGuard
+	// seconds), speechAt/speechSeq track wall-clock speech progress when no audio frames arrive, createdAt is when
+	// the live run started, bot marks server-captured bot recordings, and guard holds what was reminded and kept.
+	speechTo          float64
+	speechAt          time.Time
+	speechSeq         int64
+	createdAt         time.Time
+	bot               bool
+	deviceSpeechTo    float64
+	deviceSpeechCount int
+	deviceSpeechChars int
+	guard             meetingGuard
 
 	// Problems: the upstream's (upstream_unavailable, upstream_failed) since upstreamAt, no captions, a job ended by
 	// a fatal error; shown is the problem the phone and meeting.json were told last.
@@ -215,8 +223,10 @@ func newHubRun(s *Recordings, e *kb.Engine, id string) *hubRun {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(s.runCtx())
+	now := time.Now()
 	r := &hubRun{s: s, id: id, e: e, quit: make(chan struct{}), ctx: ctx, end: cancel, role: rec.AttendanceRole(),
-		hub: slices.Clone(h.Segments), wake: make(chan struct{}), shown: t.Problem, fallback: t.Fallback}
+		hub: slices.Clone(h.Segments), wake: make(chan struct{}), shown: t.Problem, fallback: t.Fallback,
+		bot: isBotRecording(rec), createdAt: now, speechAt: now}
 	if t.Timeline != nil {
 		r.timeline.Merge(*t.Timeline)
 	}
@@ -246,10 +256,20 @@ func newHubRun(s *Recordings, e *kb.Engine, id string) *hubRun {
 			if sg.Source == recordingwire.SourceDevice {
 				r.device = append(r.device, sg)
 				r.deviceTo = max(r.deviceTo, sg.End)
+				if !sg.Echo && strings.TrimSpace(sg.Text) != "" {
+					r.deviceSpeechTo = max(r.deviceSpeechTo, sg.End)
+					r.deviceSpeechCount++
+					r.deviceSpeechChars += len(sg.Text)
+				}
 			}
 		}
 	}
 	return r
+}
+
+// isBotRecording reports whether rec is captured server-side by a meeting bot (such as the Feishu/Lark bot).
+func isBotRecording(rec recordingwire.Recording) bool {
+	return rec.Device == recordingwire.DeviceLark || (rec.Conv != nil && rec.Conv.Capture != nil && rec.Conv.Capture.Kind != "")
 }
 
 // loop is the run's clock: spans open too long, the hub's transcript, idle jobs, the fallback.
@@ -328,7 +348,7 @@ func (r *hubRun) roleNowLocked() string {
 
 // attach makes p the recording's socket; the one before it is replaced (the fatal error replaced, closed). A run
 // ended meanwhile takes none: the code it ended with.
-func (r *hubRun) attach(p *phoneSocket) (refused string) {
+func (r *hubRun) attach(p audioPeer) (refused string) {
 	r.mu.Lock()
 	if r.stopped {
 		r.mu.Unlock()
@@ -347,7 +367,7 @@ func (r *hubRun) attach(p *phoneSocket) (refused string) {
 // spans missing before it; next, the live log's length, read under the run's lock so that every line appended later
 // goes out after ready), its timeline joins the union, the socket is up from now (the fallback's "down" ends) and the
 // standing problem goes out.
-func (r *hubRun) begin(p *phoneSocket, t *recordingwire.Timeline, from float64, gaps [][2]float64) {
+func (r *hubRun) begin(p audioPeer, t *recordingwire.Timeline, from float64, gaps [][2]float64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.phone != p || r.stopped {
@@ -367,7 +387,7 @@ func (r *hubRun) begin(p *phoneSocket, t *recordingwire.Timeline, from float64, 
 }
 
 // detach: socket p is over; ended says the phone sent end (else it is down from now).
-func (r *hubRun) detach(p *phoneSocket, ended bool) {
+func (r *hubRun) detach(p audioPeer, ended bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.phone != p {
@@ -431,7 +451,7 @@ func (r *hubRun) roleFrame(at float64, attendance string) {
 // makes p the socket that saw it open; one at a later time means the open span ended unseen (its speaking off lost):
 // it is closed there as assumed (expireSpanLocked) and the new one opens. A speaking off closes the open span also
 // after it was assumed open (releaseHoldLocked): the phone said where it ended.
-func (r *hubRun) speaking(p *phoneSocket, on bool, at float64, text string) {
+func (r *hubRun) speaking(p audioPeer, on bool, at float64, text string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.stopped {
@@ -590,6 +610,8 @@ func (r *hubRun) acceptLocked(s hubSentence, echo bool) {
 	r.lastHubEnd = max(r.lastHubEnd, s.End)
 	if !echo {
 		r.speechTo = max(r.speechTo, s.End)
+		r.speechAt = time.Now()
+		r.speechSeq++
 	}
 	if r.upstream != "" || r.fatal {
 		r.upstream, r.fatal = "", false
@@ -627,6 +649,8 @@ func (r *hubRun) interimLocked(start float64, text string) {
 	now := time.Now()
 	if strings.TrimSpace(text) != "" { // a caption is speech heard, up to the live edge
 		r.speechTo = max(r.speechTo, float64(r.edge)/recordingwire.AudioRate)
+		r.speechAt = now
+		r.speechSeq++
 	}
 	r.interim = &liveInterim{Start: start, Text: text, At: now}
 	r.interimRev = max(now.UnixMilli(), r.interimRev+1)

@@ -158,11 +158,9 @@ func renderKBGetFull(
 			}
 		}
 	}
-	// A meeting's photos: after the minutes' action items, before the transcript.
+	// A meeting's photos and shared materials: after the minutes' action items, before the transcript.
 	if kind == kb.KindRecording {
-		if photos := e.PhotosMarkdown(d.ID); photos != "" {
-			fmt.Fprintf(&b, "\nphotos.md:\n%s", photos)
-		}
+		b.WriteString(e.RecordingMediaMarkdown(d.ID))
 	}
 	if (kind == kb.KindMeeting || kind == kb.KindEvent) && recordingsAt != nil {
 		b.WriteString(recordingsAt(kind, d.ID))
@@ -244,7 +242,7 @@ func renderKBGetSummary(
 		}
 	}
 	if kind == kb.KindRecording {
-		if media := e.PhotosMarkdown(d.ID); media != "" {
+		if media := e.RecordingMediaMarkdown(d.ID); media != "" {
 			b.WriteString(media)
 			wrote = true
 		}

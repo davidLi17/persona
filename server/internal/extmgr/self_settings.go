@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/mailwire"
@@ -70,6 +71,9 @@ func (h *Manager) selfSettings(ctx context.Context) []selfSetting {
 				return strconv.FormatBool(state.Enabled), err
 			},
 			set: h.setInboxTwinSetting})
+	if botport.Available(h.modules()) {
+		out = append(out, h.meetingBotSetting())
+	}
 	if h.mail != nil {
 		out = append(out, selfSetting{key: "mail.accounts", title: ss(l, "title_mail"),
 			about: "the user's mail accounts: Persona reads them in the inbox and mail_* use them. add connects (IMAP and SMTP) before saving; " +
