@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.res.stringResource
 import coil3.ImageLoader
 import persona.core.contracts.Item
@@ -22,9 +23,10 @@ internal fun AssistantBackgroundRecords(
     onDismiss: () -> Unit,
     hideTaskPrompts: Boolean = false,
 ) {
+    val displayLines = remember(lines) { uniqueBackgroundDisplayLines(lines) }
     JSheet(onDismiss = onDismiss, title = stringResource(R.string.chat_assistant_background_records)) {
         LazyColumn(contentPadding = PaddingValues(Tokens.Space.m), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-            items(lines.filterNot { it is ChatLine.Step || it is ChatLine.End }, key = { it.id }) { line ->
+            items(displayLines, key = { it.first }) { (_, line) ->
                 val activity = (line as? ChatLine.Extra)?.payload as? persona.core.domain.tasks.AssistantExtra.Feed
                 if (activity != null) {
                     // Task events are immutable audit data here, never a second actionable task card.
@@ -38,5 +40,22 @@ internal fun AssistantBackgroundRecords(
                 }
             }
         }
+    }
+}
+
+/** Keep every record in its original order, disambiguating repeated IDs only for the lazy list. */
+private fun uniqueBackgroundDisplayLines(lines: List<ChatLine>): List<Pair<String, ChatLine>> {
+    val visible = lines.filterNot { it is ChatLine.Step || it is ChatLine.End }
+    val reserved = visible.mapTo(HashSet()) { it.id }
+    val occurrences = HashMap<String, Int>(visible.size)
+    return visible.map { line ->
+        var occurrence = (occurrences[line.id] ?: 0) + 1
+        var key = if (occurrence == 1) line.id else "${line.id}#$occurrence"
+        while (occurrence > 1 && key in reserved) {
+            occurrence++
+            key = "${line.id}#$occurrence"
+        }
+        occurrences[line.id] = occurrence
+        key to line
     }
 }
