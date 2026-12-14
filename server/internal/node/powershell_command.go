@@ -220,19 +220,19 @@ function __persona_env {
 
 func powerShellProbeScript(name string, args []string) string {
 	return powerShellProbeEnvironment + `
+function __persona_report($agent, $argv) {
+  [Console]::Out.WriteLine('__PERSONA_LAUNCHER_PROBE__ agent ' + $agent)
+  foreach ($arg in $argv) { [Console]::Out.WriteLine('__PERSONA_LAUNCHER_PROBE__ arg ' + $arg) }
+  [Console]::Out.Write('__PERSONA_LAUNCHER_PROBE__ env '); __persona_env; [Console]::Out.WriteLine()
+}
+function claude { __persona_report 'claude' $args }
+function codex { __persona_report 'codex' $args }
+function traex { __persona_report 'traex' $args }
+function agy { __persona_report 'agy' $args }
+function omp { __persona_report 'omp' $args }
 $personaTarget = Get-Command -Name ` + powerShellQuote(name) + ` -ErrorAction Stop
 if ($personaTarget.CommandType -in @('Application','ExternalScript')) {
   [Console]::Out.WriteLine('__PERSONA_LAUNCHER_PROBE__ file ' + $personaTarget.Source)
 } else {
-  function __persona_report($agent, $argv) {
-    [Console]::Out.WriteLine('__PERSONA_LAUNCHER_PROBE__ agent ' + $agent)
-    foreach ($arg in $argv) { [Console]::Out.WriteLine('__PERSONA_LAUNCHER_PROBE__ arg ' + $arg) }
-    [Console]::Out.Write('__PERSONA_LAUNCHER_PROBE__ env '); __persona_env; [Console]::Out.WriteLine()
-  }
-  function claude { __persona_report 'claude' $args }
-  function codex { __persona_report 'codex' $args }
-  function traex { __persona_report 'traex' $args }
-  function agy { __persona_report 'agy' $args }
-  function omp { __persona_report 'omp' $args }
   & ` + powerShellQuote(name) + localShellArgs(args) + "\n}"
 }
