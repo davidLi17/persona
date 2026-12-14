@@ -31,6 +31,7 @@
   "persona_list_followups": "リマインド一覧",
   "persona_cancel_followup": "リマインドを取消",
   "persona_schedule_routine": "定期タスクを設定",
+  "persona_routine_run_now": "今すぐ1回実行",
   "persona_delete_routine": "定期タスクを削除",
   "persona_inbox_draft": "返信を下書き",
   "persona_settings": "Persona の設定",

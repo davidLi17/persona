@@ -48,7 +48,7 @@ import (
 // knowledge-history module's kb_history_* tools) or to an extension's contributes.mcp_tools
 // (docs/architecture/core-and-modules.md "Slots").
 var toolNames = []string{"resource_status", "ask_user", "ask_user_withdraw", "notify_user", "supervision_finish", "schedule_followup", "schedule_routine", "schedule_state_set", "schedule_run_quiet", "delete_routine", "list_followups",
-	"cancel_followup", "list_places", "save_place", "machines_list", "machine_redeploy", "agents_list", "agent_read", "agent_send", "agent_modes", "agent_switch", "agents_switch", "agent_interrupt", "agent_start", "agent_supervise", "agent_transfer", "agent_archive", "agent_unarchive", "agent_autoname", "agent_autoname_receipt", "interaction_answer", "ask_escalate", "inbox_suggest", "inbox_draft", "inbox_draft_agent",
+	"routine_run_now", "cancel_followup", "list_places", "save_place", "machines_list", "machine_redeploy", "agents_list", "agent_read", "agent_send", "agent_modes", "agent_switch", "agents_switch", "agent_interrupt", "agent_start", "agent_supervise", "agent_transfer", "agent_archive", "agent_unarchive", "agent_autoname", "agent_autoname_receipt", "interaction_answer", "ask_escalate", "inbox_suggest", "inbox_draft", "inbox_draft_agent",
 	"inbox_folders", "inbox_move", "inbox_post", "inbox_replay", "message_send", "kb_search", "kb_list", "kb_get", "kb_update", "persona_settings", "secret_run", "skill_import",
 	"model_profiles_list", "model_profile_get", "model_profile_switch", "model_profile_rollback", "model_profile_capture",
 	"model_profile_deactivate", "model_profile_clear", "model_probe", "launcher_import",
@@ -481,13 +481,16 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return s.toolScheduleRoutine(ctx, machine, self, args)
 		}
 		return s.toolScheduleFollowup(ctx, machine, self, args)
-	case "delete_routine", "cancel_followup":
-		// A conversation the policy limits may not delete its own scheduled task either (dispatch_policy.go).
+	case "routine_run_now", "delete_routine", "cancel_followup":
+		// Restricted conversations may neither start another run nor delete their task.
 		if err := s.dispatchScheduleGuard(ctx, machine, self); err != nil {
 			return "", err
 		}
 		var a struct{ ID string }
-		_ = json.Unmarshal(args, &a)
+		if err := json.Unmarshal(args, &a); err != nil || strings.TrimSpace(a.ID) == "" {
+			return "", errors.New("provide a task id from list_followups")
+		}
+		a.ID = strings.TrimSpace(a.ID)
 		space, _ := s.knownSpace(ctx, self)
 		if err := s.scheduleTaskAccess(ctx, machine, self, space, a.ID, name, args); err != nil {
 			return "", err
@@ -500,6 +503,16 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 					return "", err
 				}
 			}
+		}
+		if name == "routine_run_now" {
+			sess, err := s.runTaskNow(ctx, a.ID, time.Now())
+			if errors.Is(err, errTaskBusy) {
+				return "", i18n.Err("assistant-schedule.busy_wait")
+			}
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("Manual run requested for %s. session=%s. Check list_followups for the outcome.", a.ID, sess.SessionID), nil
 		}
 		ok, err := s.deleteTaskFrom(ctx, a.ID, self) // this conversation may ask for it again (scheduleOwn)
 		if err != nil {

@@ -1560,10 +1560,16 @@ func until(t time.Time) string {
 }
 
 func (s *Service) scheduleTaskAccess(ctx context.Context, machine, self, callerSpace, id, tool string, args json.RawMessage) error {
-	t, ok := s.taskView(ctx, id)
-	if !ok {
-		return nil
+	// Include completed one-offs that still appear in list_followups history.
+	tasks, _, _, err := s.peekSchedule(ctx)
+	if err != nil {
+		return err
 	}
+	i := slices.IndexFunc(tasks, func(t Task) bool { return t.ID == id })
+	if i < 0 {
+		return fmt.Errorf("no task %q", id)
+	}
+	t := tasks[i]
 	if s.crossSpaceDenied(ctx, callerSpace, t.Space) {
 		return fmt.Errorf("no task %q", id)
 	}
@@ -1721,6 +1727,12 @@ func (s *Service) describeScheduleScope(ctx context.Context, callerSpace string,
 		b.WriteString("\n")
 		for _, r := range history[t.ID] {
 			fmt.Fprintf(&b, "  %s %s %s", r.At.In(loc).Format("2006-01-02 15:04:05"), r.ID, schedulePhaseText(r.Phase, r.Status))
+			if r.Manual {
+				b.WriteString(" manual=true (手动触发)")
+			}
+			if r.Error != "" {
+				fmt.Fprintf(&b, " (%s)", clip(oneLine(r.Error), 300))
+			}
 			if sid := cmp.Or(r.SessionID, r.OriginSessionID); sid != "" {
 				fmt.Fprintf(&b, " session=%s", sid)
 			}
@@ -2995,7 +3007,7 @@ func (s *Service) updateRunResultMissing(r ScheduleRun, status, errText string, 
 		if previous.DeliveryUnknown && !phase.Unresolved() && r.SessionID != "" {
 			sc.tasks[j].LastSessionID = r.SessionID
 		}
-		if !phase.Unresolved() {
+		if !phase.Unresolved() && !previous.Manual {
 			schedulebackoff.Apply(&sc.tasks[j].DeterministicFails, &sc.tasks[j].FailureBackoffUntil, status, r.backoffCode, time.Now())
 		}
 	}
@@ -3033,20 +3045,29 @@ func (s *Service) runTask(t Task, due, now time.Time, manual, retried bool) (pro
 }
 
 func (s *Service) runTaskTracked(t Task, due, now time.Time, manual, retried bool, dispatch *scheduledDispatchTracker) (proto.Session, error) {
-	policy := taskExecutionPolicyOf(s.hello(context.Background()))
-	ctx := devicewire.WithTaskExecutionWait(devicewire.WithTaskExecutionEvidence(context.Background()))
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute+policy.wait)
-	defer cancel()
-	loc, kb := s.location(ctx), s.kbReady(ctx)
-	run := ScheduleRun{Kind: t.kind(), RefID: t.ID, Title: t.label(), Due: due.UTC(), At: time.Now().UTC(), Manual: manual, Status: runRunning,
-		Retried: retried, Of: now.UTC()}
 	if !s.sched.begin(t.ID) { // the same task is being sent right now ("Run now" as it came due)
+		run := taskAttempt(t, due, now, manual, retried)
 		if t.TodoID != "" && t.Repeat != repeatOnce {
 			run.TodoProgress = &ScheduleTodoAssessment{TodoID: t.TodoID, State: "pending"}
 		}
 		return proto.Session{}, s.skipRun(run, errTaskBusy)
 	}
+	return s.runReservedTask(t, due, now, manual, retried, dispatch)
+}
+
+func taskAttempt(t Task, due, now time.Time, manual, retried bool) ScheduleRun {
+	return ScheduleRun{Kind: t.kind(), RefID: t.ID, Title: t.label(), Due: due.UTC(), At: time.Now().UTC(), Manual: manual, Status: runRunning,
+		Retried: retried, Of: now.UTC()}
+}
+
+func (s *Service) runReservedTask(t Task, due, now time.Time, manual, retried bool, dispatch *scheduledDispatchTracker) (proto.Session, error) {
 	defer s.sched.end(t.ID)
+	policy := taskExecutionPolicyOf(s.hello(context.Background()))
+	ctx := devicewire.WithTaskExecutionWait(devicewire.WithTaskExecutionEvidence(context.Background()))
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute+policy.wait)
+	defer cancel()
+	loc, kb := s.location(ctx), s.kbReady(ctx)
+	run := taskAttempt(t, due, now, manual, retried)
 	run.noticeOrigin = failureNoticeOrigin{MachineID: t.MachineID, SessionID: t.SessionID}
 	run.noticeOriginSet = true
 	if t.TerminalInstance != "" {
@@ -3954,7 +3975,7 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 		s.notifyScheduleFailed(ctx, t, run, &m, text)
 	}
 	finishWatch()
-	if run.Retried {
+	if run.Retried || run.Manual {
 		return
 	}
 	if s.hasPendingTransientWake(m.ID, run.SessionID) {
@@ -4474,8 +4495,19 @@ func apiErrorText(text string) bool {
 func (sc *schedule) begin(id string) bool {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
+	return sc.beginLocked(id, false)
+}
+
+// The send slot covers dispatch. Once accepted, the persisted run covers the
+// rest of the turn, even for a fresh chat or a one-off with no reusable session.
+func (sc *schedule) beginLocked(id string, manual bool) bool {
 	if sc.sending[id] {
 		return false
+	}
+	for _, r := range sc.runs {
+		if r.RefID == id && (manual || r.Manual) && r.Status == runRunning {
+			return false
+		}
 	}
 	if sc.sending == nil {
 		sc.sending = map[string]bool{}
@@ -5208,40 +5240,35 @@ func (s *Service) deleteTaskRoute(w http.ResponseWriter, r *http.Request) {
 // errTaskNotFound is returned by runTaskNow when no scheduled task has the given id.
 var errTaskNotFound = i18n.Err("assistant-schedule.gone")
 
-// runTaskNow starts scheduled task id immediately at now: a one-off is marked done, a repeating task keeps its
-// schedule. Returns errScheduleUnavailable / errScheduleSave on storage failure, errTaskNotFound when id is missing,
-// or errTaskBusy when the task's last run is still active.
+// Manual runs own their history and StatusRun but never consume a scheduled
+// occurrence. LastRun drives calendar catch-up and marks a one-off as done.
 func (s *Service) runTaskNow(ctx context.Context, id string, now time.Time) (proto.Session, error) {
 	sc, err := s.lockedSchedule(ctx)
 	if err != nil {
 		return proto.Session{}, err
 	}
 	i := sc.indexLocked(id)
-	var t Task
-	if i >= 0 {
-		t = sc.tasks[i]
-		tasks := slices.Clone(sc.tasks)
-		schedulebackoff.Reset(&tasks[i].DeterministicFails, &tasks[i].FailureBackoffUntil) // Run-now clears the backoff
-		// A manual run is admitted durably too, including repeating tasks: its result must own the latest
-		// status, and a storage outage must not dispatch work from an unpersisted run marker.
-		tasks[i].started(now)
-		if t.Repeat == repeatOnce {
-			tasks[i].Enabled = false
-		}
-		if err := s.saveLocked(sc, tasks); err != nil {
-			sc.mu.Unlock()
-			return proto.Session{}, err
-		}
-	}
-	sc.mu.Unlock()
 	if i < 0 {
+		sc.mu.Unlock()
 		return proto.Session{}, errTaskNotFound
 	}
-	s.broadcastSchedule()
-	return s.runTask(t, now, now, true, false)
+	if !sc.beginLocked(id, true) {
+		sc.mu.Unlock()
+		return proto.Session{}, errTaskBusy
+	}
+	t := sc.tasks[i]
+	// Keep the storage availability check before dispatch, without resetting
+	// the scheduler's failure backoff or advancing its cursor.
+	if err := s.saveLocked(sc, slices.Clone(sc.tasks)); err != nil {
+		delete(sc.sending, id)
+		sc.mu.Unlock()
+		return proto.Session{}, err
+	}
+	sc.mu.Unlock()
+	return s.runReservedTask(t, now, now, true, false, nil)
 }
 
-// runTaskRoute is "Run now": the task runs now; a one-off is then done, a repeating one keeps its schedule.
+// runTaskRoute shares the same extra run as routine_run_now.
 func (s *Service) runTaskRoute(w http.ResponseWriter, r *http.Request) {
 	sess, err := s.runTaskNow(r.Context(), r.PathValue("id"), time.Now())
 	switch {

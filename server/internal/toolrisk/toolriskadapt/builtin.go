@@ -244,6 +244,7 @@ var builtinTools = map[string]toolrisk.Class{
 	"cancel_followup":    irreversible, // deletes the scheduled task for good, in the same code as delete_routine
 	"delete_routine":     irreversible, // deletes the routine and its approved run_if check for good; the delete verb's card is irreversible
 	"list_followups":     readOnly,
+	"routine_run_now":    localWrite,
 	"schedule_followup":  localWrite,
 	"schedule_routine":   localWrite, // a run_if command is approved on its own card (schedule_check.go) before it is stored
 	"schedule_run_quiet": localWrite,

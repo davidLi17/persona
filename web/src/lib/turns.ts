@@ -723,6 +723,7 @@ const PERSONA_VERB_KEY: Record<string, string> = {
   list_followups: "persona_list_followups",
   cancel_followup: "persona_cancel_followup",
   schedule_routine: "persona_schedule_routine",
+  routine_run_now: "persona_routine_run_now",
   delete_routine: "persona_delete_routine",
   inbox_draft: "persona_inbox_draft",
   persona_settings: "persona_settings",

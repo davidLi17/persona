@@ -31,6 +31,7 @@
   "persona_list_followups": "查看提醒",
   "persona_cancel_followup": "取消提醒",
   "persona_schedule_routine": "设置定时任务",
+  "persona_routine_run_now": "立即跑一次",
   "persona_delete_routine": "删除定时任务",
   "persona_inbox_draft": "起草回复",
   "persona_settings": "Persona 设置",

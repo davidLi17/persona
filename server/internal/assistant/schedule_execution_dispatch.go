@@ -109,7 +109,9 @@ func (s *Service) failTaskRun(ctx context.Context, t Task, run ScheduleRun, err 
 		ex := run.Execution
 		s.logf("task %s refused before dispatch: retried=%t launcher=%q model=%q effort=%q: %v", t.ID, run.Retried, ex.Launcher, ex.Model, ex.Effort, err)
 	}
-	if unknown {
+	if run.Manual && !(t.Facts || t.Report) {
+		s.notifyScheduleFailed(ctx, t, run, nil, clip(oneLine(run.Error), 300))
+	} else if unknown {
 		// A lost dispatch reply is unsafe to replay. A recurring run still owes a failure notice.
 		if !streak && !run.Manual && t.Repeat != repeatOnce && !t.Facts && !t.Report {
 			s.notifyScheduleFailed(ctx, t, run, nil, clip(oneLine(run.Error), 300))

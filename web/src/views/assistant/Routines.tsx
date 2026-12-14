@@ -13,7 +13,7 @@ import { machineLaunchers, type MachineLaunchers } from "../../lib/launcher-mode
 import { href, navigate, onLinkClick } from "../../lib/router";
 import { isAutoConversation } from "../../lib/conversation-origins";
 import {
-  taskConversations, parseTime, historyRuns, type RunHistory,
+  taskConversations, parseTime, historyRuns, runStatusWord, type RunHistory,
   fromTemplate, hm, blankTask, dayLabel, lastRunText, nextText, ruleText, runDays, runsWith, splitTasks, taskBody, taskTitle, TEMPLATES,
   momentLabel, skipNextTarget, untilLabel, untilText, upcoming, type Run, type SkipNextTarget, type Task,
 } from "../../lib/routines";
@@ -197,22 +197,24 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
     void load();
   };
 
-  // A row's right click (iOS / Mac contextMenu): "Run now" opens the run's conversation, as the editor's does.
-  const runNow = async (task: Task) => {
-    if (!current()) return;
-    if (task.repeat === "once") setTasks((list) => list?.filter((x) => x.id !== task.id) ?? list); // a one-off runs once
+  // Stay on the list for the inline action. The context menu still opens the conversation.
+  const [starting, setStarting] = useState<string[]>([]);
+  const runNow = async (task: Task, open = false) => {
+    if (!current() || starting.includes(task.id)) return;
+    setStarting((ids) => [...ids, task.id]);
     try {
       const r = await api<{ session_id: string; machine_id?: string }>(`/assistant/tasks/${enc(task.id)}/run`, { ...readOptions, method: "POST", json: {} });
       if (!current()) return;
-      if (task.repeat === "once") updateConfirmedTasks((list) => list?.filter((x) => x.id !== task.id) ?? list);
       toast(t("assistant-taskeditor.run_started", { title: taskTitle(task) }));
-      navigate(conversationPage(r.session_id, r.machine_id, origin.manager));
+      if (open && r.session_id) navigate(conversationPage(r.session_id, r.machine_id, origin.manager));
     } catch (e) {
       if (!current()) return;
       toast(e instanceof ApiError && e.status === 409 ? e.message || t("assistant-taskeditor.still_running") : errorText(e), "error");
-      // the one-off did not run: bring it back, as toggle does, whether or not the reload can read the list
-      if (task.repeat === "once") setTasks((list) => (list && !list.some((x) => x.id === task.id) ? [...list, task] : list));
-      void load();
+    } finally {
+      if (current()) {
+        setStarting((ids) => ids.filter((id) => id !== task.id));
+        load();
+      }
     }
   };
   const remove = async (task: Task) => {
@@ -265,7 +267,7 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
   const rowItems = (task: Task): MenuItem[] => {
     const target = skipNextTarget(task);
     return [
-      { key: "run", label: t("assistant-routines.menu_run"), icon: "play", onSelect: () => void runNow(task) },
+      { key: "run", label: t("assistant-routines.menu_run"), icon: "play", onSelect: () => void runNow(task, true) },
       ...(target ? [{
         key: "skip-next",
         label: t(target.cancel ? "assistant-routines.menu_cancel_skip" : "assistant-routines.menu_skip_next"),
@@ -304,6 +306,11 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
     return (sid: string) => own.has(sid);
   }, [assistant?.conversations, assistant?.main]);
   const chatsOf = (task: Task) => taskConversations(task, runs ?? [], 3, mine).map((c) => ({ ...c, title: titles.get(c.sid) }));
+  const renderTask = (task: Task) => (
+    <TaskRow key={task.id} task={task} launchers={launcherNames[task.execution?.machine_id ?? ""]} now={now} chats={chatsOf(task)}
+      onOpen={() => setEditing(task)} onMenu={openRowMenu(task)} onToggle={(on) => void toggle(task, on)}
+      starting={starting.includes(task.id)} onRun={() => void runNow(task)} />
+  );
   const next = upcoming(tasks ?? []);
   const browserTZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -354,9 +361,7 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
               <section className="mb-6">
                 <SectionTitle>{t("assistant-routines.section_scheduled")}</SectionTitle>
                 <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
-                  {repeating.map((task) => (
-                    <TaskRow key={task.id} task={task} launchers={launcherNames[task.execution?.machine_id ?? ""]} now={now} chats={chatsOf(task)} onOpen={() => setEditing(task)} onMenu={openRowMenu(task)} onToggle={(on) => void toggle(task, on)} />
-                  ))}
+                  {repeating.map(renderTask)}
                 </div>
                 <p className="mt-1.5 px-1 text-[11.5px] leading-relaxed text-ink-3">
                   {timezone && browserTZ && timezone !== browserTZ
@@ -371,13 +376,12 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
               <section className="mb-6">
                 <SectionTitle>{t("assistant-routines.section_follow_ups")}</SectionTitle>
                 <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
-                  {oneOff.map((task) => (
-                    <TaskRow key={task.id} task={task} launchers={launcherNames[task.execution?.machine_id ?? ""]} now={now} chats={chatsOf(task)} onOpen={() => setEditing(task)} onMenu={openRowMenu(task)} onToggle={(on) => void toggle(task, on)} />
-                  ))}
+                  {oneOff.map(renderTask)}
                 </div>
                 <p className="mt-1.5 px-1 text-[11.5px] leading-relaxed text-ink-3">{noHover ? t("assistant-routines.follow_ups_footer") : t("assistant-routines.follow_ups_footer_pointer")}</p>
               </section>
             )}
+            {!!tasks?.length && <p className="mb-5 px-1 text-[12px] text-ink-2">{t("assistant-routines.run_example")}</p>}
             <ExternalWatchesSection
               viewKey={viewKey}
               originManager={origin.manager}
@@ -495,7 +499,13 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
 /** One task: its mark, title, rule in words, next and last run, what it runs with when not the default, a switch. */
 type TaskChat = { sid: string; title?: string; at?: string };
 
-function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle }: { task: Task; launchers?: MachineLaunchers["launchers"]; now: Date; chats: TaskChat[]; onOpen: () => void; onMenu: (at: MenuAt) => void; onToggle: (on: boolean) => void }) {
+function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle, starting, onRun }: {
+  task: Task; launchers?: MachineLaunchers["launchers"]; now: Date; chats: TaskChat[];
+  onOpen: () => void; onMenu: (at: MenuAt) => void; onToggle: (on: boolean) => void; starting: boolean; onRun: () => void;
+}) {
+  const active = task.last_phase === "accepted" || task.last_phase === "running";
+  const runLabel = active ? runStatusWord({ phase: task.last_phase, status: "running" })
+    : t(starting ? "assistant-routines.starting" : "assistant-routines.run_once");
   const providers = useProviderNames(useChosenManager() ?? "");
   const names = launchers ?? providers;
   const with_ = runsWith(task, names);
@@ -507,7 +517,7 @@ function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle }: { ta
   const menu = contextMenuProps(onMenu);
   return (
     <div>
-    <div className={cx("flex items-start gap-3 px-4 transition-colors hover:bg-hover focus-within:bg-hover", chats.length > 0 ? "pt-3 pb-1.5" : "py-3")}>
+    <div className="flex items-start gap-3 px-4 pt-3 pb-1.5 transition-colors hover:bg-hover focus-within:bg-hover">
     <div
       role="button"
       tabIndex={0}
@@ -552,7 +562,7 @@ function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle }: { ta
           </div>
         )}
         {last && (
-          <div className={cx("mt-0.5 flex items-center gap-1 text-[11.5px]", last.failed ? "text-red" : "text-ink-3")}>
+          <div aria-live="polite" className={cx("mt-0.5 flex items-center gap-1 text-[11.5px]", last.failed ? "text-red" : "text-ink-3")}>
             <Icon name={last.failed ? "x" : task.last_phase === "succeeded" ? "check" : "clock"} size={11} stroke={2.4} className="shrink-0" />
             <span className="truncate tabular-nums">{last.failed && task.last_error ? t("assistant-routines.last_failed", { text: last.text, error: task.last_error }) : last.text}</span>
           </div>
@@ -565,9 +575,10 @@ function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle }: { ta
       {skipNextTarget(task) && <IconButton icon="more" label={t("assistant-routines.menu_actions", { title: taskTitle(task) })}
         onClick={(event) => onMenu({ anchor: event.currentTarget })} />}
     </div>
-      {chats.length > 0 && (
-        // its conversations (#2824), under the row (not inside its button): a tap opens one
-        <div aria-label={t("assistant-routines.chats_label", { title: taskTitle(task) })} role="group" className="flex min-w-0 flex-wrap gap-1.5 pb-3 pl-[60px] pr-4">
+      <div className="flex flex-wrap items-center gap-2 pb-3 pl-[60px] pr-4">
+        <Button icon="play" size="sm" busy={starting || active} aria-label={`${runLabel} · ${taskTitle(task)}`} onClick={onRun}>{runLabel}</Button>
+        {chats.length > 0 && (
+        <div aria-label={t("assistant-routines.chats_label", { title: taskTitle(task) })} role="group" className="flex min-w-0 flex-wrap gap-1.5">
           {chats.map((c, i) => {
             const at = parseTime(c.at);
             const label = at ? t("assistant-routines.chat_at", { when: dayLabel(at, now), time: hm(at) }) : t("assistant-routines.chat_n", { n: i + 1 });
@@ -585,7 +596,8 @@ function TaskRow({ task, launchers, now, chats, onOpen, onMenu, onToggle }: { ta
             );
           })}
         </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

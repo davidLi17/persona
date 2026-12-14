@@ -26,6 +26,7 @@ const failedText = /无法加载运行记录：.*run history unavailable/;
 let runsReply: () => Response | Promise<Response>;
 let tasksReply: () => Response;
 let taskUpdate: ((init?: RequestInit) => Response) | undefined;
+let runReply: ((init?: RequestInit) => Promise<Response>) | undefined;
 let providers: unknown[];
 let catalogReplies: Record<string, () => Response | Promise<Response>>;
 // the hub is unreachable: every request, a change or a read, answers 502
@@ -46,6 +47,7 @@ beforeEach(() => {
   runsReply = failure;
   tasksReply = () => json({ tasks: [task] });
   taskUpdate = undefined;
+  runReply = undefined;
   providers = [];
   catalogReplies = {};
   forgetProviderNames();
@@ -62,6 +64,7 @@ beforeEach(() => {
     }
     if (path === "/api/v1/assistant") return Promise.resolve(json({ conversations: [] }));
     if (path === "/api/v1/assistant/tasks") return Promise.resolve(tasksReply());
+    if (path === `/api/v1/assistant/tasks/${task.id}/run` && runReply) return runReply(init);
     if (path === "/api/v1/assistant/watches") return Promise.resolve(json({ watches: [], counts: { active: 0, paused: 0, completed: 0, total: 0 } }));
     if (path === `/api/v1/assistant/tasks/${task.id}` && taskUpdate) return Promise.resolve(taskUpdate(init));
     if (path === "/api/v1/assistant/runs") return Promise.resolve(runsReply());
@@ -332,6 +335,46 @@ describe("a change the hub refuses while the list cannot be read again", () => {
     expect(calls.filter((path) => path === "/api/v1/assistant/tasks")).toHaveLength(2);
     expect(history().textContent).toContain("无法加载运行记录");
     expect(switchOf().getAttribute("aria-checked")).toBe(String(enabled));
+  });
+
+  it("runs a disabled task inline, blocks repeat clicks and keeps the one-off visible", async () => {
+    const once: Task = { ...task, id: "once", repeat: "once", at: "2099-11-05T09:00:00Z" };
+    let listed: Task = { ...task, enabled: false };
+    tasksReply = () => json({ tasks: [listed, once] });
+    runsReply = () => json({ runs: [] });
+    let accept!: (r: Response) => void;
+    let method: string | undefined;
+    runReply = (init) => {
+      method = init?.method;
+      return new Promise((resolve) => { accept = resolve; });
+    };
+    await render();
+    await flush();
+    const buttons = () => [...host.querySelectorAll("button")].filter((el) => el.textContent === "立即跑一次");
+    expect(buttons()).toHaveLength(2);
+    const button = buttons()[0]!;
+    act(() => button.click());
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toContain("正在启动");
+    act(() => button.click());
+    expect(method).toBe("POST");
+    expect(calls.filter((p) => p.endsWith("/run"))).toHaveLength(1);
+    listed = { ...listed, last_phase: "running", last_phase_at: run.at };
+    accept(json({ session_id: "test", machine_id: "box" }));
+    await flush();
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toContain("执行中");
+    listed = { ...listed, last_phase: "succeeded", last_run: run.at };
+    runsReply = () => json({ runs: [{ ...run, manual: true, phase: "succeeded" }] });
+    await refresh();
+    await flush();
+    expect(buttons()).toHaveLength(2);
+    expect(history().textContent).toContain("手动运行");
+    expect(rowOf(task.title)?.textContent).toContain("已完成");
+    listed = { ...listed, last_phase: "failed", last_error: "test error" };
+    await refresh();
+    await flush();
+    expect(rowOf(task.title)?.textContent).toContain("test error");
   });
 
   it("brings a one-off back when running it now fails", async () => {

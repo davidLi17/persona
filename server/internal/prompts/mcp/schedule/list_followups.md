@@ -1,4 +1,4 @@
-List every scheduled task (with ids): follow-ups that have not run yet, repeating ones, daily routines. A repeating task with an end time shows that time.{{template "shared/mcp_language" .}}
+List scheduled tasks and run history, including manual runs. Pass a task id to routine_run_now to run it once without changing its schedule.{{template "shared/mcp_language" .}}
 
 ```json
 {

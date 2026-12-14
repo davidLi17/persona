@@ -32,6 +32,7 @@
   "persona_list_followups": "List reminders",
   "persona_cancel_followup": "Cancel reminder",
   "persona_schedule_routine": "Set routine",
+  "persona_routine_run_now": "Run once now",
   "persona_delete_routine": "Delete routine",
   "persona_inbox_draft": "Draft reply",
   "persona_settings": "Persona settings",

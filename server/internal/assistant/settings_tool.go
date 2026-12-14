@@ -1132,7 +1132,7 @@ func (s *Service) listSettings(ctx context.Context, own []ownSetting) (string, e
 		}
 		b.WriteByte('\n')
 	}
-	b.WriteString("Routines and follow-ups have their own tools (schedule_routine, schedule_followup); knowledge base tags are kb_update. " +
+	b.WriteString("Routines and follow-ups have their own tools (schedule_routine, schedule_followup, routine_run_now). 对 AI 说：「把早报现在跑一次」。Knowledge base tags are kb_update. " +
 		"Not changeable here: tokens, pairing, devices, the machines the hub reaches, permission modes.")
 	return b.String(), nil
 }

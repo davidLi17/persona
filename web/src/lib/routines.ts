@@ -740,6 +740,7 @@ export function runDetail(r: Run): string {
       else detail = t("lib-routines.late_hours", { count: Math.floor(late / 3600) });
     }
   }
+  if (r.manual && detail !== t("lib-routines.run_manual")) detail = `${t("lib-routines.run_manual")} · ${detail}`;
   if (r.compatibility_fallback === "legacy_task_execution") return `${detail} · ${t("lib-routines.run_legacy_fallback")}`;
   return detail;
 }

@@ -72,6 +72,7 @@
 | `cancel_followup` | Cancel a scheduled follow-up or a repeating task by id (from list_followups). | `personad tool cancel_followup --help` |
 | `delete_routine` | Delete a scheduled task (routine or follow-up) by id (from list_followups). | `personad tool delete_routine --help` |
 | `list_followups` | List every scheduled task (with ids): follow-ups that have not run yet, repeating ones, daily routines. | `personad tool list_followups --help` |
+| `routine_run_now` | Run a routine or follow-up once without changing its schedule. 对 AI 说：「把早报现在跑一次」。 | `personad tool routine_run_now --help` |
 | `schedule_followup` | Wake yourself later with `prompt`; `new_conversation: true` uses its own chat. | `personad tool schedule_followup --help` |
 | `schedule_routine` | Create a routine, or pass `id` from list_followups to edit fields. | `personad tool schedule_routine --help` |
 | `schedule_run_quiet` | End this scheduled run as nothing to report (its task's condition for telling the user not met): no push or unread mark; its history keeps the summary. | `personad tool schedule_run_quiet --help` |
