@@ -257,7 +257,9 @@ class Notifier @Inject constructor(
             }.build()
     }
 
-    fun postNotify(event: NotifyEvent) = postNotify(event, preferences.preferences.value ?: return)
+    fun postNotify(event: NotifyEvent) {
+        postNotify(event, preferences.preferences.value ?: return)
+    }
 
     fun postNotify(event: NotifyEvent, settings: DeviceNotificationPreferences) {
         val channel = NotificationPolicy.channel(event) ?: return

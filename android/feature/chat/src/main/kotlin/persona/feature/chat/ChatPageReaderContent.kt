@@ -383,8 +383,8 @@ internal fun ChatPageReaderContent(
                     }
                 }
                 if (earlierEngines != null) earlierEngineHistory(earlierEngines, scope, loader, renderStyle, onReadEarlierText)
-                if (snapshot.loadingOlder) item(key = "loading-older", contentType = "loading") { JLoading() }
-                if (snapshot.hasOlder && !snapshot.loadingOlder) item(key = "older", contentType = "older") {
+                if (snapshot.loadingOlder || loadingInitialHistory) item(key = "loading-older", contentType = "loading") { JLoading() }
+                if (snapshot.hasOlder && !snapshot.loadingOlder && !loadingInitialHistory) item(key = "older", contentType = "older") {
                     JTextButton(stringResource(R.string.chat_screen_load_older), {
                         val resources = res
                         scope.launch { try { repository.loadOlder(key) } catch (e: CancellationException) { throw e } catch (e: Exception) { if (feedback?.failure(e) != true) onNotice(operationFeedback(e).text.resolve(resources)) } }
