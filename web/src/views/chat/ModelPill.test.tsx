@@ -88,6 +88,14 @@ describe("the pill's states", () => {
     expect(desktop).toContain('title="Claude Code · Opus 5.5 · Claude Desktop · High"');
   });
 
+  it("keeps Opus 5.5 and XHigh on one line beside the assistant's advisor controls", () => {
+    const html = markup(<ModelPill current={{ ...opus, effort: "xhigh" }} onOpen={() => {}} />);
+    for (const classes of [classOf(html, 'title="Opus 5.5"'), classOf(html, "data-pill-effort")]) {
+      expect(classes).toContain("whitespace-nowrap");
+      expect(classes).not.toMatch(/line-clamp|whitespace-normal|wrap-anywhere/);
+    }
+  });
+
   it("takes the composer card's widths: its words' width under 600, a step smaller under 520, model and effort instead of the mark under 420", () => {
     const html = markup(<ModelPill current={opus} onOpen={() => {}} />);
     const root = /^<button[^>]*class="([^"]*)"/.exec(html)![1];

@@ -143,7 +143,7 @@ export function ModelPill({
       )}
       {/* the name gives way first (a far larger shrink than the effort's): narrow, the effort truncates only once the
           name has no room left */}
-      <span title={name} className={cx("shrink-[1000] truncate text-ink @max-[600px]/composer:max-w-[108px] @max-[420px]/composer:line-clamp-2 @max-[420px]/composer:whitespace-normal @max-[420px]/composer:leading-[13px] @max-[420px]/composer:wrap-anywhere", launcher ? "min-w-[3ch]" : "min-w-0")}>
+      <span title={name} className={cx("shrink-[1000] truncate text-ink @max-[600px]/composer:max-w-[108px] whitespace-nowrap", launcher ? "min-w-[3ch]" : "min-w-0")}>
         {short === name ? name : (
           <>
             <span className="@max-[600px]/composer:hidden">{name}</span>
