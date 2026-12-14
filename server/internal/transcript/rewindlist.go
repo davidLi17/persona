@@ -1,6 +1,10 @@
 package transcript
 
-import "github.com/nwverse/persona/server/internal/proto"
+import (
+	"strings"
+
+	"github.com/nwverse/persona/server/internal/proto"
+)
 
 // The app names a message to rewind to by its words, which of the messages with those words it is counting from the
 // end, and how many of the user's messages came after it (node/rewind.go). It counts every message of the user's it
@@ -15,6 +19,7 @@ import "github.com/nwverse/persona/server/internal/proto"
 // rewindPrompt is one message of the user's as the app counts it: the lines of one transcript entry are one message.
 type rewindPrompt struct {
 	uuid   string
+	raw    string // joined text, preserved for the confirmation screen and restored draft
 	words  string // squashed text
 	listed bool   // Claude Code's /rewind lists it
 }
@@ -39,7 +44,10 @@ func (f *File) rewindPrompts() []rewindPrompt {
 		uuid := uuidOf(it.ID)
 		if n := len(out); n > 0 && out[n-1].uuid == uuid {
 			if it.Kind == proto.KindText && it.Text != "" {
-				raw[n-1] += "\n" + it.Text
+				if raw[n-1] != "" {
+					raw[n-1] += "\n"
+				}
+				raw[n-1] += it.Text
 			}
 			continue
 		}
@@ -51,9 +59,48 @@ func (f *File) rewindPrompts() []rewindPrompt {
 		raw = append(raw, text)
 	}
 	for i := range out {
+		out[i].raw = raw[i]
 		out[i].words = squash(raw[i])
 	}
 	return out
+}
+
+// ResolveRewindItem finds the active message named by an item ID, including earlier windows. Its coordinates count
+// the app's user messages; AsListed converts those to Claude's list. A found but unlisted item cannot be selected.
+func (f *File) ResolveRewindItem(targetItemID string) (prompt string, occurrence, promptsAfter int, targetUUID string, listed, found bool) {
+	want := uuidOf(strings.TrimSpace(targetItemID))
+	if want == "" {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for f.base > 0 {
+		if f.loadOlder() == 0 {
+			break
+		}
+	}
+	all := f.rewindPrompts()
+	for i, p := range all {
+		if p.uuid != want {
+			continue
+		}
+		if !p.listed || p.words == "" {
+			return "", 0, 0, p.uuid, false, true
+		}
+		occurrence = 1
+		for _, later := range all[i+1:] {
+			if later.words == p.words {
+				occurrence++
+			}
+		}
+		return p.raw, occurrence, len(all) - 1 - i, p.uuid, true, true
+	}
+	for _, it := range f.items {
+		if uuidOf(it.ID) == want {
+			return "", 0, 0, "", false, true
+		}
+	}
+	return
 }
 
 // AsListed turns where the app says a message sits (the occurrence-th with these words counting from the end, after
@@ -66,6 +113,11 @@ func (f *File) AsListed(prompt string, occurrence, after int) (listedOccurrence,
 	want := squash(prompt)
 	if want == "" || occurrence < 1 || after < 0 {
 		return 0, 0, false
+	}
+	for f.base > 0 {
+		if f.loadOlder() == 0 {
+			break
+		}
 	}
 	all := f.rewindPrompts()
 	at, seen := -1, 0

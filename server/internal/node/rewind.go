@@ -47,7 +47,7 @@ type rewindOpts struct {
 	PromptsAfter *int `json:"prompts_after"`
 	// Restore is RestoreConversation or RestoreCodeAndConv.
 	Restore string `json:"restore"`
-	// TargetItemID is the exact item id of the target user message (preferred on headless Assistant sessions, #18238).
+	// TargetItemID is the exact item id of the target user message, preferred over text coordinates.
 	TargetItemID string `json:"target_item_id,omitempty"`
 	// ExpectedHistory is an optimistic concurrency token matching the session's current Span.History (#18238).
 	ExpectedHistory string `json:"expected_history,omitempty"`
@@ -238,6 +238,28 @@ func (n *Node) rewind(ctx context.Context, id string, o rewindOpts) (map[string]
 	case proto.StatusWorking, proto.StatusBlocked, proto.StatusOffline:
 		return nil, rewindError(rewindBusy, "Claude 正在工作或在等你回答，等它停下来再回退。")
 	}
+	var targetUUID string
+	if hasTargetID {
+		f, err := n.file(id)
+		if err != nil {
+			return nil, rewindError(rewindMismatch, "The selected message was not found in the active conversation.")
+		}
+		if _, _, err := f.RefreshSpan(); err != nil {
+			return nil, rewindError(rewindFailed, "Could not read the conversation history: %v", err)
+		}
+		prompt, occ, after, uuid, listed, found := f.ResolveRewindItem(o.TargetItemID)
+		if !found {
+			return nil, rewindError(rewindMismatch, "The selected message was not found in the active conversation.")
+		}
+		if !listed {
+			return nil, rewindError(rewindUnsupported, "This message cannot be rewound from the terminal.")
+		}
+		if cur := f.End().History; o.ExpectedHistory != "" && cur != "" && cur != o.ExpectedHistory {
+			return nil, rewindError(rewindMismatch, "The conversation changed before rewinding. Reload and try again.")
+		}
+		o.Prompt, o.Occurrence, o.PromptsAfter = prompt, occ, &after
+		targetUUID = uuid
+	}
 	ctx, cancel := context.WithTimeout(ctx, rewindTotalLimit)
 	defer cancel()
 	r := &rewindRun{n: n, pane: pane}
@@ -378,7 +400,7 @@ func (n *Node) rewind(ctx context.Context, id string, o rewindOpts) (map[string]
 		res["restore"] = RestoreCodeAndConv
 	}
 	res["input_cleared"] = r.takePromptOutOfBox(ctx, o.Prompt)
-	n.forgetRewound(id, o)
+	n.forgetRewoundAt(id, o, targetUUID)
 	return res, nil
 }
 
@@ -405,6 +427,10 @@ func (n *Node) asListed(id string, o rewindOpts) rewindOpts {
 // for a rewind until the next message, and keeps the turns in it even then (transcript/branch.go): the file is told
 // here, and the clients watching the session get a batch with a new history token, which makes them read it again.
 func (n *Node) forgetRewound(id string, o rewindOpts) {
+	n.forgetRewoundAt(id, o, "")
+}
+
+func (n *Node) forgetRewoundAt(id string, o rewindOpts, targetUUID string) {
 	f, err := n.file(id)
 	if err != nil {
 		return
@@ -413,7 +439,14 @@ func (n *Node) forgetRewound(id string, o rewindOpts) {
 	mu := n.pushLock(id)
 	mu.Lock()
 	defer mu.Unlock()
-	if span, ok := f.Rewound(o.Prompt, o.Occurrence); ok {
+	var span transcript.Span
+	var ok bool
+	if targetUUID != "" {
+		span, ok = f.RewoundAt(targetUUID)
+	} else {
+		span, ok = f.Rewound(o.Prompt, o.Occurrence)
+	}
+	if ok {
 		n.applyRewound(id, f, span)
 	}
 }

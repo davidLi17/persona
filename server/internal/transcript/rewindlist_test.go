@@ -1,11 +1,79 @@
 package transcript
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestAsListedEarlierWindow(t *testing.T) {
+	old := windowBytes
+	windowBytes = 700
+	t.Cleanup(func() { windowBytes = old })
+	var lines []string
+	parent := ""
+	for i := 0; i < 4; i++ {
+		u, a := fmt.Sprintf("u%d", i), fmt.Sprintf("a%d", i)
+		lines = append(lines,
+			fmt.Sprintf(`{"type":"user","uuid":%q,"parentUuid":%q,"message":{"role":"user","content":"repeat"}}`, u, parent),
+			fmt.Sprintf(`{"type":"assistant","uuid":%q,"parentUuid":%q,"message":{"role":"assistant","content":[{"type":"text","text":%q}]}}`, a, u, strings.Repeat("padding", 150)))
+		parent = a
+		if i == 0 {
+			lines = append(lines, `{"type":"system","subtype":"local_command","uuid":"cmd","parentUuid":"a0","content":"<command-name>/rename</command-name><command-args>sample</command-args>"}`)
+			parent = "cmd"
+		}
+	}
+	p := filepath.Join(t.TempDir(), "earlier.jsonl")
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := NewFile(p)
+	if _, err := f.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	base := f.base
+	if base == 0 {
+		t.Fatal("test did not open a tail window")
+	}
+	for _, args := range []struct {
+		prompt     string
+		occ, after int
+	}{{"", 1, 0}, {"repeat", 0, 0}, {"repeat", 1, -1}} {
+		if _, _, ok := f.AsListed(args.prompt, args.occ, args.after); ok || f.base != base {
+			t.Fatal("invalid input loaded history")
+		}
+	}
+	occ, after, ok := f.AsListed("repeat", 4, 4)
+	if !ok || occ != 4 || after != 3 {
+		t.Fatalf("earlier repeat: (%d,%d,%v), want (4,3,true)", occ, after, ok)
+	}
+	cold := NewFile(p)
+	if _, err := cold.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	prompt, occ, after, uuid, listed, found := cold.ResolveRewindItem("u0#0")
+	if prompt != "repeat" || occ != 4 || after != 4 || uuid != "u0" || !listed || !found {
+		t.Fatalf("earlier ID: %q %d %d %q %v %v", prompt, occ, after, uuid, listed, found)
+	}
+}
+
+func TestResolveRewindItemPreservesTextBlocks(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "image-text.jsonl")
+	line := `{"type":"user","uuid":"mixed","parentUuid":null,"message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}},{"type":"text","text":"first line"},{"type":"text","text":"second line"}]}}` + "\n"
+	if err := os.WriteFile(p, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := NewFile(p)
+	if _, err := f.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	prompt, occ, after, uuid, listed, found := f.ResolveRewindItem("mixed#0")
+	if prompt != "first line\nsecond line" || occ != 1 || after != 0 || uuid != "mixed" || !listed || !found {
+		t.Fatalf("mixed message: %q %d %d %q %v %v", prompt, occ, after, uuid, listed, found)
+	}
+}
 
 // Where the app's prompt sits in Claude Code's /rewind list (#5397): a slash command written as system lines is one of
 // the user's messages in the app and not in Claude's list; one written as a user line (older Claude Code) is in both.
