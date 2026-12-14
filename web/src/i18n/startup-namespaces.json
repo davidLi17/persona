@@ -290,6 +290,8 @@
   "extensions-extensionslots.kept_by_persona",
   "extensions-extensionslots.page_unavailable",
   "extensions-extensionslots.redraw",
+  "extensions-extensionslots.side_panel_close",
+  "extensions-extensionslots.side_panel_open",
   "extensions-extensionslots.sidebar",
   "hidden-agent-dirs.inspect",
   "home.summary_separator",
