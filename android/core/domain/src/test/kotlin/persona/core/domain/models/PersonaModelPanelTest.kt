@@ -43,13 +43,19 @@ class PersonaModelPanelTest {
     private fun of(session: Session?, main: Boolean = false, kept: Boolean = true, page: ModelPick? = null) =
         PersonaModelPanel.Chat(session, isMain = main, kept = kept, config = "claude", pagePick = page)
 
-    @Test fun pillsDoNotGuessEffortFromTheCatalogOnOlderHubs() {
-        val list = ModelList(read = true, list = LauncherModels("codex", listOf(AgentModel("gpt-6.3-astra", "GPT-6.3 Astra", defaultEffort = "medium"))))
-        for (effort in listOf(null, "high")) {
-            val session = chat.copy(agent = "codex", launcher = "cx", model = "gpt-6.3-astra", effort = effort)
+    @Test fun pillsFollowOnlyTheMatchingModelsDefaultUnlessTheChatOverridesIt() {
+        val list = ModelList(read = true, list = JsonCodec.decodeFromString<LauncherModels>(
+            """{"agent":"codex","models":[{"id":"other","default":true,"default_effort":"low"},
+                {"id":"gpt-6.3-astra","aliases":["astra"],"default_effort":"medium"},{"id":"plain"}]}"""))
+        for ((model, effort, expected) in listOf(
+            Triple("gpt-6.3-astra", null, "medium"), Triple("gpt-6.3-astra", "high", "high"),
+            Triple("astra", "auto", "medium"), Triple("astra", " ", "medium"),
+            Triple("plain", null, null), Triple("unlisted", null, null),
+        )) {
+            val session = chat.copy(agent = "codex", launcher = "cx", model = model, effort = effort)
             val setup = PersonaModelPanel.setup(of(session), info)
-            assertEquals(effort, PersonaModelPanel.pill(of(session), setup, info, list).setup.effort)
-            assertEquals(effort, AgentModelPanel.pill(session.copy(assistant = false), list, info.launchers).setup.effort)
+            assertEquals(expected, PersonaModelPanel.pill(of(session), setup, info, list).setup.effort)
+            assertEquals(expected, AgentModelPanel.pill(session.copy(assistant = false), list, info.launchers).setup.effort)
         }
     }
 
@@ -158,16 +164,16 @@ class PersonaModelPanelTest {
         assertNull(PersonaModelPanel.pickOf(PanelConfig("team", "two words"), lists["team"], current))
     }
 
-    @Test fun livePillsPreferEffectiveEffortAndNeverGuessItFromTheCatalog() {
+    @Test fun livePillsUseTheModelDefaultInsteadOfTheGlobalLauncherEffort() {
         val received = JsonCodec.decodeFromString<Session>(
-            """{"machine_id":"mac","session_id":"c2","launcher":"claude","model":"opus","effective_effort":"xhigh","service_tier":"fast"}""")
-        for ((session, expected) in listOf(received to "xhigh", received.copy(effort = "low") to "xhigh",
-            received.copy(effectiveEffort = null, effort = "medium") to "medium",
-            received.copy(effectiveEffort = " ", effort = null) to null)) {
+            """{"machine_id":"mac","session_id":"c2","launcher":"claude","model":"opus","service_tier":"fast"}""")
+        val catalog = ModelList(read = true, list = LauncherModels("claude", listOf(AgentModel("opus", defaultEffort = "xhigh"))))
+        for ((session, expected) in listOf(received to "xhigh", received.copy(effort = "low") to "low")) {
             val main = of(session.copy(assistant = true), main = true)
             val setup = PersonaModelPanel.setup(main, info)
-            val assistant = PersonaModelPanel.pill(main, setup, info, read("claude")).setup
-            val agent = AgentModelPanel.pill(session, read("claude"), info.launchers).setup
+            val assistant = PersonaModelPanel.pill(main, setup, info, catalog).setup
+            val agent = AgentModelPanel.pill(session, catalog, info.launchers).setup
+            assertEquals(session.effort, PersonaModelPanel.pill(main, setup, info, read("claude")).setup.effort)
             for (pill in listOf(assistant, agent)) {
                 assertEquals(expected, pill.effort)
                 assertEquals("fast", pill.speed)

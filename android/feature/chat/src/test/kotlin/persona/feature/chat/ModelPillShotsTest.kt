@@ -202,11 +202,11 @@ class ModelPillShotsTest {
         save("$name-panel", style, dark, rule.onNode(isDialog()).captureToImage().asAndroidBitmap())
     }
 
-    private val codex = agent.copy(agent = "codex", launcher = "cx", model = "gpt-6.3-astra", effort = "medium",
+    private val codex = agent.copy(agent = "codex", launcher = "cx", model = "gpt-6.3-astra", effort = null,
         permissionMode = null, efforts = listOf("medium", "high", "xhigh"))
 
     @Test fun phoneClaude() {
-        page("claude", persona.copy(modelPick = null, effort = null, effectiveEffort = "xhigh", serviceTier = "fast"), AppStyle.Glass, false)
+        page("claude", persona.copy(modelPick = null, effort = "xhigh", serviceTier = "fast"), AppStyle.Glass, false)
         assertTrue(texts().toString(), "Opus 5.5 · XHigh" in texts())
         rule.onNodeWithTag("pill-speed-fast", useUnmergedTree = true).assertExists()
     }

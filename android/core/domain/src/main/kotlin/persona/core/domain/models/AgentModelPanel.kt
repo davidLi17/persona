@@ -38,8 +38,10 @@ data class PillSetup(
 /** What the pill says: what runs ([setup]), and while the list is read the first time ([loading]) or that failed ([failed]). */
 data class PillView(val setup: PillSetup, val loading: Boolean = false, val failed: Boolean = false)
 
-internal val Session.pillEffort: String?
-    get() = effectiveEffort?.takeIf(String::isNotBlank) ?: effort?.takeIf(String::isNotBlank)
+/** Only the matching catalog row knows the default. "auto" follows it, just like an omitted choice. */
+internal fun pillEffort(chosen: String?, row: AgentModel?): String? =
+    chosen?.trim()?.takeUnless { it.isEmpty() || it == "auto" }
+        ?: row?.defaultEffort?.trim()?.takeUnless { it.isEmpty() || it == "auto" }
 
 /** A panel's providers and state. */
 data class PanelData(val providers: List<PanelProvider>, val state: PanelState)
@@ -323,7 +325,7 @@ object AgentModelPanel {
     fun pill(s: Session, own: ModelList, launchers: List<AgentLauncher>?): PillView {
         val row = currentModelRow(own.list?.models.orEmpty(), s.model)
         val model = pillModel(row, s.model)
-        return PillView(PillSetup(engine(s), providerName(launcher(s), launchers.orEmpty()), model, s.pillEffort, SessionSpeed.badge(s)),
+        return PillView(PillSetup(engine(s), providerName(launcher(s), launchers.orEmpty()), model, pillEffort(s.effort, row), SessionSpeed.badge(s)),
             loading = !own.read && own.loading && model == null, failed = !own.read && own.error != null && model == null)
     }
 
@@ -337,8 +339,8 @@ object AgentModelPanel {
         val row = currentModelRow(models, ps.model)
         val engine = ps.agent?.takeIf(String::isNotEmpty)?.let(::engineId) ?: engine(s)
         val model = pillModel(row, ps.model) ?: defaultModelName
-        val effort = ps.effort?.takeIf(String::isNotEmpty) ?: if (engine != engine(s)) row?.defaultEffort else s.pillEffort
-        return PillSetup(engine, providerName(ps.launcher, launchers.orEmpty()), model, effort?.takeIf(String::isNotEmpty))
+        val chosen = ps.effort?.takeIf(String::isNotBlank) ?: s.effort?.takeIf { engine == engine(s) }
+        return PillSetup(engine, providerName(ps.launcher, launchers.orEmpty()), model, pillEffort(chosen, row))
     }
 
     /** A message refused because the switch it was to carry out first could not be (409 with a `switch_*` code): the switch is dropped. */
