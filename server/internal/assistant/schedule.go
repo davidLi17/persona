@@ -3935,6 +3935,10 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 			s.endRound(m.ID, run.SessionID, t.ID)
 			return
 		}
+		if ctx.Err() != nil {
+			unconfirmed()
+			return
+		}
 		call, quiet := s.quietRunTurn(ctx, m.ID, failedSession)
 		quiet = quiet && call.task == t.ID
 		if run.Phase != "" && !quiet && !s.runSucceeded(ctx, run, failedSession, t.stateRunKey) {
@@ -4385,6 +4389,7 @@ func (s *Service) waitTurnEndTracked(ctx context.Context, machine, sid string, o
 			idle, preIdleID = 0, ""
 			continue
 		}
+		stopped := scheduledTurnError(c) != "" || c.Status == proto.StatusInterrupted || c.Status == proto.StatusOffline
 		if !ran {
 			// A newly landed user prompt, startup system item, or mid-turn tool_use/thinking/tool_result means
 			// the turn is starting or still executing, not finished. Only a TurnError, a turn_duration item, or
@@ -4410,7 +4415,7 @@ func (s *Service) waitTurnEndTracked(ctx context.Context, machine, sid string, o
 			}
 			preIdleID = ""
 			if rebuilt {
-				if hasLast && itemShowsMidTurnWork(it) {
+				if !stopped && (!hasLast || itemShowsMidTurnWork(it)) {
 					idle = 0
 					continue
 				}
@@ -4421,6 +4426,13 @@ func (s *Service) waitTurnEndTracked(ctx context.Context, machine, sid string, o
 				idle = 0
 			}
 			continue
+		}
+		if !stopped {
+			it, read := s.lastItem(ctx, machine, sid)
+			if !read || itemShowsMidTurnWork(it) {
+				idle = 0 // unreadable history and active tools are not evidence of an idle turn
+				continue
+			}
 		}
 		if idle++; idle >= 2 {
 			return true, true

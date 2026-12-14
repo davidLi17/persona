@@ -270,6 +270,14 @@ func currentTaskStateRun(items []proto.Item, key string) bool {
 	return i >= 0 && current == key
 }
 
+// A different prompt only replaces this run when its page also covers the item
+// the newest-item read saw. An older page cannot prove replacement.
+func taskStateRunSuperseded(items []proto.Item, key, newest string) bool {
+	i, current := latestRunPrompt(items)
+	return i >= 0 && current != key && newest != "" &&
+		slices.ContainsFunc(items, func(it proto.Item) bool { return it.ID == newest })
+}
+
 // finishTaskStateRun saves the state a run staged, once the run is over and went well. A run's turn can end while work
 // it sent to the background still runs (background subagents and commands, workflows): their notices wake the
 // conversation and the run carries on there, staging its state only then (#8913). waitTurnEnd ends the run at its first
@@ -279,46 +287,54 @@ func currentTaskStateRun(items []proto.Item, key string) bool {
 // the run's watch (ctx) ends. A run that staged its state already, or sent nothing to the background, is saved at its
 // first stop as before. sess is the conversation as its turn ended.
 func (s *Service) finishTaskStateRun(ctx context.Context, t Task, run ScheduleRun, machine string, sess proto.Session) proto.Session {
-	if sess.State == proto.StateNeedsYou || sess.Starting {
+	if sess.State == proto.StateNeedsYou || sess.Starting || sess.Status == proto.StatusInterrupted || sess.Status == proto.StatusOffline {
 		return sess
 	}
 	items, ok := s.taskStateItems(ctx, machine, run.SessionID)
-	if !ok {
-		return sess
-	}
-	if s.shouldWaitTaskStateRun(ctx, machine, run.SessionID, t.stateRunKey, items) {
-		var settled proto.Session
-		items, settled, ok = s.waitRunBackground(ctx, machine, run.SessionID, t.stateRunKey)
-		if !ok {
+	needWait := !ok || s.shouldWaitTaskStateRun(ctx, machine, run.SessionID, t.stateRunKey, items)
+	for {
+		if needWait {
+			var settled proto.Session
+			items, settled, ok = s.waitRunBackground(ctx, machine, run.SessionID, t.stateRunKey)
+			if !ok {
+				return sess
+			}
+			sess = settled
+		}
+		if !currentTaskStateRun(items, t.stateRunKey) {
 			return sess
 		}
-		sess = settled
+		if s.stillEnded(ctx, machine, run.SessionID, items) {
+			s.finishTaskState(ctx, t, run)
+			return sess
+		}
+		if ctx.Err() != nil {
+			return sess
+		}
+		needWait = true // the session or newest item changed while checking settlement
 	}
-	if s.stillEnded(ctx, machine, run.SessionID, items) && currentTaskStateRun(items, t.stateRunKey) {
-		s.finishTaskState(ctx, t, run)
-	}
-	return sess
 }
 
 // shouldWaitTaskStateRun reports whether the run watcher should wait past the first stop before committing or
 // discarding its state draft: unfinished background work, a prompt that has not received an assistant reply yet,
 // or a conversation that became active again right at the stop (for example, a merged or queued message).
 func (s *Service) shouldWaitTaskStateRun(ctx context.Context, machine, sid, key string, items []proto.Item) bool {
-	if idx, current := latestRunPrompt(items); idx >= 0 && current != key {
-		return false // a newer scheduled run already superseded this run
+	if !currentTaskStateRun(items, key) {
+		newest, read := s.lastItemID(ctx, machine, sid)
+		return !read || !taskStateRunSuperseded(items, key, newest)
 	}
 	staged := s.taskStateStaged(key)
 	if !staged && runBackground(items, key) > 0 {
 		return true
 	}
-	if !staged && currentTaskStateRun(items, key) && !runPromptAnswered(items, key) {
+	if !runPromptAnswered(items, key) {
 		return true
 	}
 	if c, ok := s.session(ctx, machine, sid); ok && (c.Status == proto.StatusWorking || c.State == proto.StateWorking || c.Starting) {
 		return true
 	}
 	if len(items) > 0 {
-		if id, ok := s.lastItemID(ctx, machine, sid); ok && id != items[len(items)-1].ID {
+		if id, ok := s.lastItemID(ctx, machine, sid); !ok || id != items[len(items)-1].ID {
 			return true
 		}
 	}
@@ -379,6 +395,7 @@ func (s *Service) waitRunBackground(ctx context.Context, machine, sid, key strin
 		poll = s.turnPoll
 	}
 	quiet, looked := 0, ""
+	lookedStaged := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -389,7 +406,7 @@ func (s *Service) waitRunBackground(ctx context.Context, machine, sid, key strin
 		if !read {
 			continue
 		}
-		if c.State == proto.StateNeedsYou {
+		if c.State == proto.StateNeedsYou || c.Status == proto.StatusInterrupted || c.Status == proto.StatusOffline {
 			return nil, proto.Session{}, false
 		}
 		if c.Status == proto.StatusWorking || c.State == proto.StateWorking || c.Starting {
@@ -400,20 +417,27 @@ func (s *Service) waitRunBackground(ctx context.Context, machine, sid, key strin
 			continue
 		}
 		last, read := s.lastItemID(ctx, machine, sid)
-		if !read || last == looked {
+		staged := s.taskStateStaged(key)
+		if !read || last == looked && staged == lookedStaged {
 			continue // nothing new since the last look: its background work has not reported back
 		}
 		if items, read = s.taskStateItems(ctx, machine, sid); !read {
 			continue
 		}
-		looked = last
 		if !currentTaskStateRun(items, key) {
-			return nil, proto.Session{}, false
+			if taskStateRunSuperseded(items, key, last) {
+				return nil, proto.Session{}, false
+			}
+			continue // missing or stale history must be read again even if last is unchanged
 		}
-		if !s.taskStateStaged(key) && !runPromptAnswered(items, key) {
+		if !slices.ContainsFunc(items, func(it proto.Item) bool { return it.ID == last }) {
+			continue // the current prompt's page can also lag behind the newest-item read
+		}
+		looked, lookedStaged = last, staged
+		if !runPromptAnswered(items, key) {
 			continue
 		}
-		if s.taskStateStaged(key) || runBackground(items, key) == 0 {
+		if staged || runBackground(items, key) == 0 {
 			if c.TurnError != "" || s.lastTurnAPIError(ctx, machine, sid) != "" {
 				return nil, proto.Session{}, false
 			}
