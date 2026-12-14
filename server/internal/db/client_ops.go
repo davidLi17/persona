@@ -63,6 +63,21 @@ func (d *DB) FinishClientOp(ctx context.Context, id, state string, result json.R
 	return err
 }
 
+// RetryMessageClientOp claims the exact failed message receipt the caller checked
+// as confirmed unsent. Comparing its result and timestamp prevents a stale retry
+// from claiming a later attempt, even when it fails with the same response.
+func (d *DB) RetryMessageClientOp(ctx context.Context, op ClientOp) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE client_ops SET state = 'pending', result = NULL,
+		recovered_at = NULL, updated_at = now()
+		WHERE id = $1 AND kind = 'message' AND state = 'failed'
+		AND device_id = $2 AND digest = $3 AND result = $4 AND updated_at = $5`,
+		op.ID, op.DeviceID, op.Digest, op.Result, op.UpdatedAt)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // ForgetClientOp drops an operation claimed and not finished, which did nothing: its retry runs it again. Like
 // FinishClientOp it also takes one a hub's start made unknown while its executor still ran.
 func (d *DB) ForgetClientOp(ctx context.Context, id string) error {

@@ -108,6 +108,22 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 			writeErrorBody(w, http.StatusConflict, map[string]any{"code": "op_id_reused"})
 			return
 		}
+		if retry, ok := h.store.(messageOpRetrier); !claimed && ok && messageOpConfirmedUnsent(op) {
+			claimed, err = retry.RetryMessageClientOp(r.Context(), *op)
+			if err == nil && !claimed {
+				// Another request took this attempt. Wait on its current receipt,
+				// rather than replaying the refusal read before it was claimed.
+				op, err = h.store.ClientOp(r.Context(), id)
+			}
+			if err != nil || op == nil {
+				writeErr(w, http.StatusServiceUnavailable, errors.New("operation receipt unavailable"))
+				return
+			}
+			if op.Digest != digest || (principalOf(r.Context()).ID != "" && op.DeviceID != principalOf(r.Context()).ID) {
+				writeErrorBody(w, http.StatusConflict, map[string]any{"code": "op_id_reused"})
+				return
+			}
+		}
 		if !claimed {
 			if h.rerunClientOp(op) { // a meeting follow-up's call a restart cut off (meeting_receipts.go)
 				h.executeClientOp(w, r, kind, id, next)
@@ -118,6 +134,26 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 		}
 		h.executeClientOp(w, r, kind, id, next)
 	}
+}
+
+type messageOpRetrier interface {
+	RetryMessageClientOp(context.Context, db.ClientOp) (bool, error)
+}
+
+// A manual retry may reopen only a finished failure that explicitly confirms
+// nothing was delivered. Keep the refusal readable until that request arrives.
+func messageOpConfirmedUnsent(op *db.ClientOp) bool {
+	if op.Kind != "message" || op.State != "failed" {
+		return false
+	}
+	var result clientOpResult
+	if json.Unmarshal(op.Result, &result) != nil || result.Status < 400 || result.Status > 599 {
+		return false
+	}
+	var body struct {
+		Delivered string `json:"delivered"`
+	}
+	return json.Unmarshal(result.Body, &body) == nil && body.Delivered == "none"
 }
 
 // opDigestParams are the params a receipt's digest covers: params, but for a card's answer (resolve) its body as the
