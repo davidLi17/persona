@@ -227,6 +227,36 @@ function New-PersonaRestorePoint($Context, [string]$Directory) {
     $null = Read-PersonaBackup $Context.Layout $Directory
 }
 
+function New-PersonaMacSwaps([string]$Stage, $Candidate, [string]$Directory) {
+    foreach ($name in 'personad-darwin-arm64','persona-node-darwin-arm64') {
+        foreach ($file in $name,"$name.version") {
+            $entry = $Candidate.mac_nodes.$file
+            if (!$entry) { throw "缺少 Mac 节点构建记录 $file，请用新版构建脚本重新构建。" }
+            $source = Join-Path $Stage $file
+            Assert-PersonaHash $source $entry.sha256 $entry.bytes
+            if ($file -ne $name -and (Get-Content -LiteralPath $source -Raw).Trim() -cne $Candidate.version) {
+                throw "Mac 节点版本与 Hub 不一致：$file"
+            }
+            $target = Join-Path $Directory $file
+            $swap = New-PersonaSwap $source $target $entry
+            $swap | Add-Member NoteProperty HadOriginal ([IO.File]::Exists($target))
+            $swap
+        }
+    }
+}
+
+function Restore-PersonaMacNodes($Context) {
+    # The watchdog can recover from the recorded paths even if the controller died mid-swap.
+    foreach ($swap in $Context.MacSwaps) {
+        if ([IO.File]::Exists($swap.Previous)) {
+            [IO.File]::Move($swap.Previous, $swap.Target, $true)
+        } elseif (!$swap.HadOriginal -and [IO.File]::Exists($swap.Target)) {
+            Assert-PersonaHash $swap.Target $swap.Entry.sha256 $swap.Entry.bytes
+            [IO.File]::Delete($swap.Target)
+        }
+    }
+}
+
 function Restore-PersonaBaseline($Context) {
     $baseline = Read-PersonaBackup $Context.Layout $Context.BackupDirectory
     $layout = $Context.Layout
@@ -243,6 +273,7 @@ function Restore-PersonaBaseline($Context) {
         Initialize-PersonaSwaps $swaps
         try { Invoke-PersonaSwaps $swaps -AllowMissing } finally { Clear-PersonaPending $swaps }
     }
+    Restore-PersonaMacNodes $Context
     Start-PersonaServices $layout $baseline
     Assert-PersonaReady $layout $baseline
     Assert-PersonaHash $layout.HubExe $baseline.hub.sha256 $baseline.hub.bytes
@@ -300,7 +331,7 @@ function Invoke-PersonaStoppedOperation($Context, [scriptblock]$Operation) {
     }
 }
 
-function Invoke-PersonaDeployment([string]$Stage, [string]$Repository, [string]$Root, [switch]$PreflightOnly, [switch]$AllowAdditiveMigrations) {
+function Invoke-PersonaDeployment([string]$Stage, [string]$Repository, [string]$Root, [switch]$PreflightOnly, [switch]$AllowAdditiveMigrations, [string]$MacNodeDirectory) {
     $run = Join-Path $Root ('deployment-runs\' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8))
     New-PersonaPrivateDirectory $run
     $script:PersonaRun = $run
@@ -327,7 +358,8 @@ function Invoke-PersonaDeployment([string]$Stage, [string]$Repository, [string]$
         if (!$PreflightOnly) { Assert-PersonaIndependentCaller $services }
         $baseline = $candidate.baseline
         Assert-PersonaReady $layout $baseline
-        $context = [pscustomobject]@{Layout=$layout;Services=$services;Candidate=$candidate;Baseline=$baseline;
+        $macSwaps = @(if ($MacNodeDirectory) { New-PersonaMacSwaps $Stage $candidate $MacNodeDirectory })
+        $context = [pscustomobject]@{MacSwaps=$macSwaps;Layout=$layout;Services=$services;Candidate=$candidate;Baseline=$baseline;
             Stage=$Stage;RunDirectory=$run;BackupDirectory="$run\restore-point";StateFile="$run\recovery-state.json";
             LockFile="$Root\deployment.lock";Phase='preparing'}
         Invoke-PersonaSnapshot "$run\online-preflight"
@@ -338,12 +370,17 @@ function Invoke-PersonaDeployment([string]$Stage, [string]$Repository, [string]$
         $swaps = @(New-PersonaSwap "$Stage\personad.exe" $layout.HubExe $candidate;
             New-PersonaSwap "$Stage\personad.exe" $layout.NodeExe $candidate)
         if ($PreflightOnly) { $result.status='preflight-passed'; return }
+        if ($macSwaps.Count) {
+            [void][IO.Directory]::CreateDirectory($MacNodeDirectory)
+            Initialize-PersonaSwaps $macSwaps
+        }
         Initialize-PersonaSwaps $swaps
         Invoke-PersonaStoppedOperation $context {
             $result.production_stopped=$true
             Invoke-PersonaSnapshot "$run\stopped-snapshot"
             $null = Read-PersonaBackup $layout "$run\restore-point"
             Invoke-PersonaSwaps $swaps
+            if ($macSwaps.Count) { Invoke-PersonaSwaps $macSwaps -AllowMissing }
             Start-PersonaServices $layout $candidate
             Assert-PersonaReady $layout $candidate
             Assert-PersonaHash $layout.HubExe $candidate.sha256 $candidate.bytes
@@ -362,7 +399,7 @@ function Invoke-PersonaDeployment([string]$Stage, [string]$Repository, [string]$
         if ($context -and $context.Phase -in @('stopping','completed','recovered')) { $result.production_stopped=$true }
         $result.finished_at=[DateTimeOffset]::UtcNow.ToString('o')
         Write-PersonaJson "$run\result.json" $result
-        try { Clear-PersonaPending $swaps } finally { if ($lock) { $lock.Dispose() } }
+        try { Clear-PersonaPending ($swaps + @($context.MacSwaps)) } finally { if ($lock) { $lock.Dispose() } }
         Write-Host "结果文件：$run\result.json"
         Write-Host '部署后由主对话执行以下命令，并实际调用本次改动相关的工具：'
         Write-Host 'pwsh -NoProfile -Command ''$PSVersionTable.PSVersion; & "C:\Users\Administrator\.persona\bin\personad.exe" tool --list'''
