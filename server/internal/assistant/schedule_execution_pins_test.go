@@ -144,7 +144,7 @@ func TestTaskExecutionOverridePinsAcrossRestart(t *testing.T) {
 					if r := request(restarted, "POST", "/api/v1/assistant/tasks/"+id+"/run", `{}`); r.Code != 200 {
 						t.Fatalf("manual run: %d %s", r.Code, r.Body.String())
 					}
-					waitRuns(t, restarted, 1)
+					restarted.updateRun(waitRuns(t, restarted, 1)[0], runOK, "")
 					task, _ := taskByID(restarted, id)
 					restarted.runDue(ctx, task.At)
 					restarted.sched.inflight.Wait()

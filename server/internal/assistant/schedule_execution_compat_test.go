@@ -176,7 +176,7 @@ func TestTaskExecutionUndiscoveredCatalogSaveAndDispatch(t *testing.T) {
 				if r := request(s, "POST", "/api/v1/assistant/tasks/"+id+"/run", `{}`); r.Code != http.StatusOK {
 					t.Fatalf("manual undiscovered launcher: %d %s", r.Code, r.Body.String())
 				}
-				waitRuns(t, s, 1)
+				s.updateRun(waitRuns(t, s, 1)[0], runOK, "")
 				task, _ := taskByID(s, id)
 				s.runDue(context.Background(), task.At)
 				s.sched.inflight.Wait()

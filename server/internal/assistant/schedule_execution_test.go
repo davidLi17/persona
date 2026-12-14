@@ -64,6 +64,7 @@ func TestTaskExecutionSaveAndRun(t *testing.T) {
 		t.Fatalf("history: %s", raw)
 	}
 	// Omitted fields from an old client keep the configuration.
+	s.updateRun(lastRunOf(t, s, id), runOK, "")
 	r = request(s, "PUT", "/api/v1/assistant/tasks/"+id, `{"title":"Changed title","prompt":"Summarize files","repeat":"interval","every_minutes":30,"enabled":true}`)
 	if r.Code != http.StatusOK {
 		t.Fatalf("old edit: %s", r.Body.String())
@@ -73,6 +74,7 @@ func TestTaskExecutionSaveAndRun(t *testing.T) {
 		t.Fatalf("compatible resume: %+v %v", second, err)
 	}
 	// A directory change starts a new conversation and keeps the old run's evidence.
+	s.updateRun(lastRunOf(t, s, id), runOK, "")
 	f.answerNode("assistant.directory", func(string, json.RawMessage) (any, error) { return map[string]any{"cwd": "/work/other"}, nil })
 	r = request(s, "PUT", "/api/v1/assistant/tasks/"+id, `{"title":"Changed title","prompt":"Summarize files","repeat":"interval","every_minutes":30,"enabled":true,"cwd":"/work/other"}`)
 	if r.Code != http.StatusOK {

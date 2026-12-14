@@ -249,9 +249,14 @@ func TestTaskExecutionCompatibilityWaitDispatchesOnce(t *testing.T) {
 					t.Fatalf("compatible dispatch history: %+v", runs)
 				}
 
-				// End the synthetic turn, then cross the ordinary retry boundary to prove there is no duplicate execution.
-				fx.f.setSessions("server", proto.Session{SessionID: result.session.SessionID, Assistant: true, State: proto.StateNeedsYou})
-				<-time.After(2 * turnPollInterval)
+				// A turn waiting for user input is still active. Finish with a stable
+				// reply so the tracked watcher can settle before testing for retries.
+				fx.f.setItems(
+					proto.Item{ID: "prompt", Role: "user", Kind: proto.KindText, Text: fx.f.lastSend(t)["text"].(string), Source: taskMessageSource(fx.task)},
+					proto.Item{ID: "reply", Role: "assistant", Kind: proto.KindText, Text: "Files checked."},
+				)
+				fx.f.setSessions("server", proto.Session{SessionID: result.session.SessionID, Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle})
+				<-time.After(4 * turnPollInterval)
 				synctest.Wait()
 				<-time.After(2 * runRetryDelay)
 				synctest.Wait()

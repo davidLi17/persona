@@ -223,11 +223,15 @@ func TestTaskExecutionBusyRefusalStartsFreshWithoutReplayingUnknown(t *testing.T
 				setTasks(s, Task{ID: "job", Prompt: "Check files", Repeat: repeat, EveryMinutes: 30, Enabled: repeat != repeatOnce})
 				setModel(t, s, "task.job", ModelBinding{Provider: "launcher.claude", Model: "chosen-model", Effort: "high"})
 				synctest.Test(t, func(t *testing.T) {
+					ctx, cancel := context.WithCancel(t.Context())
+					s.running.Store(&ctx)
+					defer cancel()
 					first, err := runNow(t, s, "job")
 					if err != nil {
 						t.Fatal(err)
 					}
 					wanted := f.lastSend(t)
+					s.updateRun(lastRunOf(t, s, "job"), runOK, "")
 					status := proto.StatusWorking // a one-off goes even while its conversation is busy
 					if repeat != repeatOnce {
 						status = proto.StatusIdle // background-only work is not the hub's foreground busy skip
@@ -261,7 +265,7 @@ func TestTaskExecutionBusyRefusalStartsFreshWithoutReplayingUnknown(t *testing.T
 					} else if err != nil || got.SessionID != "fresh" || fresh.Load() != 1 {
 						t.Fatalf("pre-delivery refusal did not start the chosen execution: %+v %v", got, err)
 					}
-					// End both synthetic turns inside this clock so no watcher outlives its fixture.
+					// Keep the synthetic turns waiting for input until shutdown cancels the watchers.
 					f.setSessions("server", proto.Session{SessionID: first.SessionID, State: proto.StateNeedsYou}, proto.Session{SessionID: "fresh", State: proto.StateNeedsYou})
 					time.Sleep(2 * runRetryDelay) // sleep-ok: advance the synctest clock past the production retry boundary, no wall time
 					synctest.Wait()

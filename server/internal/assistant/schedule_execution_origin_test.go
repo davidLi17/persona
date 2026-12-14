@@ -112,6 +112,7 @@ func TestTaskExecutionFreshRecurringTaskKeepsOriginAndUsesOverrides(t *testing.T
 			send["task_execution"] != true || send["resume_only"] == true {
 			t.Fatalf("run %d did not use the validated configuration: %v", i, send)
 		}
+		s.updateRun(got, runOK, "")
 		last = got.SessionID
 	}
 	stored, _ := taskByID(s, "job")

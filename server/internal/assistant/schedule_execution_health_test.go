@@ -180,6 +180,7 @@ func TestTaskExecutionLegacyHealthPreparesBeforeResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.updateRun(lastRunOf(t, s, task.ID), runOK, "")
 	before := len(*prepared)
 	second, err := s.runTask(task, time.Now(), time.Now(), true, false)
 	if err != nil || second.SessionID != first.SessionID || len(*prepared) <= before {
