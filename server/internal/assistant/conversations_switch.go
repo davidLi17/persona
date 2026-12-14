@@ -249,11 +249,37 @@ func conversationExecutionNow(machine string, row proto.Session, c *db.LogicalCo
 	return conversationExecution{Machine: cmp.Or(row.MachineID, machine), Launcher: cmp.Or(row.Launcher, sessionEngineAgent(row)), Model: model, Effort: row.Effort, PermissionMode: row.PermissionMode}
 }
 
+// switchExecution carries choices, not the last effective default. Read the physical
+// session's saved mode even if the source machine has already gone offline.
+func (s *Service) switchExecution(ctx context.Context, machine, id string, row proto.Session, c *db.LogicalConversation) (conversationExecution, error) {
+	current := conversationExecutionNow(machine, row, c)
+	if c != nil {
+		if a, ok := c.Active(); ok {
+			machine, id = a.MachineID, a.SessionID
+		}
+	}
+	var saved struct {
+		Mode     string `json:"app_mode"`
+		Explicit *bool  `json:"app_mode_explicit"`
+	}
+	if _, err := s.store().Setting(ctx, "node_model."+machine+"."+id, &saved); err != nil {
+		return current, err
+	}
+	switch {
+	case saved.Explicit != nil && *saved.Explicit && saved.Mode != "":
+		current.PermissionMode = saved.Mode
+	case c != nil && c.Epoch > 1:
+		current.PermissionMode = c.ActiveSwitchPermission
+	case saved.Explicit != nil && !*saved.Explicit:
+		current.PermissionMode = ""
+	}
+	return current, nil
+}
+
 func sameConversationExecution(a, b conversationExecution) bool {
-	permission := func(v string) string { return cmp.Or(v, "default") }
 	// An item planned before specs names no runtime or channel: its launcher alone says what it ran.
 	sameSpec := a.Runtime == "" || b.Runtime == "" || a.Runtime == b.Runtime && a.Channel == b.Channel
-	return a.Machine == b.Machine && sameSpec && a.Launcher == b.Launcher && a.Model == b.Model && a.Effort == b.Effort && permission(a.PermissionMode) == permission(b.PermissionMode)
+	return a.Machine == b.Machine && sameSpec && a.Launcher == b.Launcher && a.Model == b.Model && a.Effort == b.Effort && a.PermissionMode == b.PermissionMode
 }
 
 func conversationSwitchPending(state conversationSwitchState, machine, id string) bool {
@@ -298,11 +324,13 @@ func (s *Service) planConversationSwitchItem(ctx context.Context, state conversa
 		}
 		item.ExpectedEpoch = c.Epoch
 	}
-	item.Before = conversationExecutionNow(machine, row, c)
+	item.Before, err = s.switchExecution(ctx, machine, id, row, c)
+	if err != nil {
+		return refuse(err.Error())
+	}
 	item.Target.Machine = cmp.Or(item.Target.Machine, item.Before.Machine)
 	if require == nil {
-		// advanceLogicalConversation inherits the source permission mode when omitted;
-		// record that same effective mode so restore_batch_id's fence matches the prepared segment.
+		// An empty choice stays empty so a restore can follow the then-current default.
 		item.Target.PermissionMode = cmp.Or(item.Target.PermissionMode, item.Before.PermissionMode)
 	}
 	if c != nil && c.Switch != nil {
@@ -418,7 +446,11 @@ func (s *Service) planConversationSwitchCancel(ctx context.Context, st logicalSw
 	if err != nil {
 		return refuse(err.Error())
 	}
-	if !s.sameExecutionNow(ctx, conversationExecutionNow(old.Machine, row, c), old.Before) {
+	current, err := s.switchExecution(ctx, old.Machine, old.ConversationID, row, c)
+	if err != nil {
+		return refuse(err.Error())
+	}
+	if !s.sameExecutionNow(ctx, current, old.Before) {
 		return refuse("the conversation changed independently; its newer settings were left untouched")
 	}
 	item.Outcome, item.Cancel = conversationSwitchReady, true
@@ -690,24 +722,24 @@ func (s *Service) runConversationSwitchItem(ctx context.Context, st logicalSwitc
 	if c != nil {
 		epoch = c.Epoch
 	}
-	current := conversationExecutionNow(item.Machine, row, c)
+	current, err := s.switchExecution(ctx, item.Machine, item.ConversationID, row, c)
+	if err != nil {
+		s.logf("conversations_switch %s: permission read: %v", item.OperationID, err)
+		return false
+	}
 	if epoch != item.ExpectedEpoch || !s.sameExecutionNow(ctx, current, item.Before) || (automaticRestore && !limitFallbackOwnsEpoch(state, batch.RestoreOf, epoch)) {
 		item.Outcome, item.Phase, item.Reason = conversationSwitchRefused, "rejected", "the conversation changed independently; its newer settings were left untouched"
 		return true
 	}
-	permission := item.Target.PermissionMode
-	if batch.RestoreOf != "" && permission == "" {
-		permission = "default"
-	}
 	target := item.Target
-	target.PermissionMode = permission
 	if level := s.execDecl(ctx).classifySwitch(current, target); !item.FreshSegment && level != switchHandoff {
 		return s.runConversationSwitchInPlace(ctx, item, level)
 	}
 	item.Level = switchHandoff
 	opReply, err := s.beginLogicalSwitch(ctx, item.Machine, item.ConversationID, logicalSwitchRequest{
 		OperationID: item.OperationID, ExpectedEpoch: item.ExpectedEpoch, MachineID: item.Target.Machine,
-		Runtime: item.Target.Runtime, Channel: item.Target.Channel, Launcher: item.Target.Launcher, Model: item.Target.Model, Effort: item.Target.Effort, PermissionMode: permission,
+		Runtime: item.Target.Runtime, Channel: item.Target.Channel, Launcher: item.Target.Launcher, Model: item.Target.Model, Effort: item.Target.Effort, PermissionMode: target.PermissionMode,
+		RestoreDefault:     batch.RestoreOf != "" && target.PermissionMode == "",
 		AllowOfflineSource: machineFallback,
 	})
 	// The row can still be cached when the original launcher's live check finds its link down.

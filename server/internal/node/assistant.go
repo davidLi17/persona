@@ -788,7 +788,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 				onRuntime = runtimeOwned || n.runtimeAssistant(id)
 			}
 		}
-		// A deliberate conversation choice wins. For Claude Code and TRAE, a stopped/new process follows the manager's current
+		// A deliberate conversation choice wins. For Claude Code, Codex and TRAE, a stopped/new process follows the manager's current
 		// default; legacy AppMode/transcript evidence is used only when an older manager supplied no default. Other
 		// agents always keep that legacy precedence, and a live process keeps its mode until a later stopped resume.
 		if st.AppModeExplicit {
@@ -806,7 +806,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			if defaultAgent == "" {
 				defaultAgent, _ = n.assistantAgent(ctx, launcherOr(requestedLauncher, "claude"))
 			}
-			if defaultAgent == "claude" || defaultAgent == traexAgent {
+			if defaultAgent == "claude" || defaultAgent == "codex" || defaultAgent == traexAgent {
 				mode = requested.DefaultPermissionMode
 			}
 		}

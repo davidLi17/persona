@@ -236,8 +236,8 @@ func (s *Service) autoFreshEligibleSession(ctx context.Context, st logicalSwitch
 	if unresolved, err := st.ConversationUnresolvedInput(ctx, logicalMachine, sid); err != nil || unresolved != nil {
 		return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
 	}
-	current := conversationExecutionNow(logicalMachine, row, c)
-	if current.Machine == "" || current.Launcher == "" {
+	current, err := s.switchExecution(ctx, logicalMachine, sid, row, c)
+	if err != nil || current.Machine == "" || current.Launcher == "" {
 		return row, nil, conversationExecution{}, segmentrotate.Ref{}, false
 	}
 	if _, bad := s.launcherUnusable(ctx, current.Machine, current.Launcher); bad {
@@ -276,7 +276,6 @@ func (s *Service) startAutoFreshSegment(ctx context.Context, st logicalSwitchSto
 		epoch = c.Epoch
 	}
 	target := current
-	target.PermissionMode = cmp.Or(target.PermissionMode, "default")
 	item := conversationSwitchItem{
 		Machine:        logicalMachine,
 		ConversationID: sid,

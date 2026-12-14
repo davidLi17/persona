@@ -50,7 +50,7 @@ func (d execDecl) classifySwitch(before, after conversationExecution) proto.Swit
 	if before.Machine != "" && after.Machine != "" && before.Machine != after.Machine {
 		return switchHandoff
 	}
-	if cmp.Or(before.PermissionMode, "default") != cmp.Or(after.PermissionMode, cmp.Or(before.PermissionMode, "default")) {
+	if before.PermissionMode != after.PermissionMode {
 		return switchHandoff // a permission mode goes with a prepared segment
 	}
 	from, ok := d.switchSpec(before)

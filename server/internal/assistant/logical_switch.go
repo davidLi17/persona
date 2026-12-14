@@ -40,6 +40,7 @@ type logicalSwitchRequest struct {
 	Model              string `json:"model,omitempty"`
 	Effort             string `json:"effort,omitempty"`
 	PermissionMode     string `json:"permission_mode,omitempty"`
+	RestoreDefault     bool   `json:"restore_default,omitempty"`
 	ConfigDir          string `json:"config_dir,omitempty"`
 	AllowOfflineSource bool   `json:"allow_offline_source,omitempty"`
 }
@@ -195,6 +196,7 @@ func (s *Service) logicalSwitchRoutes() {
 			return
 		}
 		p.AllowOfflineSource = false
+		p.RestoreDefault = false
 		op, err := s.beginLogicalSwitch(r.Context(), p.SourceMachine, r.PathValue("id"), p.logicalSwitchRequest)
 		if err != nil {
 			apierr.Call(w, err)
@@ -815,11 +817,21 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 		} else if err := json.Unmarshal(op.Request, &p); err != nil {
 			return err
 		}
-		if p.PermissionMode == "" {
+		if p.PermissionMode == "" && !p.RestoreDefault {
 			source, _ := s.session(ctx, c.MachineID, c.SessionID)
-			p.PermissionMode = source.PermissionMode
-			if p.PermissionMode == "" {
-				p.PermissionMode = "default"
+			before, err := s.switchExecution(ctx, c.MachineID, c.SessionID, source, c)
+			if err != nil {
+				return err
+			}
+			p.PermissionMode = before.PermissionMode
+		}
+		explicitMode := p.PermissionMode != ""
+		if !explicitMode {
+			p.PermissionMode = s.settings(ctx).conversationDefaultMode()
+			origin, _ := s.managerOriginDecision(ctx, c.MachineID, c.SessionID, "", false)
+			if origin == OriginInbox || s.isGuest(ctx, c.MachineID, c.SessionID) ||
+				proto.IsExternalLauncher(p.Launcher) || !s.startPermissionModeSupported(ctx, p.MachineID, p.Launcher, p.PermissionMode) {
+				p.PermissionMode = proto.ModeDefault
 			}
 		}
 		handoff, claimed, err := st.ConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID)
@@ -884,6 +896,11 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			}
 		}
 		params := map[string]any{"operation_id": logicalNodeOperation(c, op.OperationID), "launcher": p.Launcher, "model": p.Model, "effort": p.Effort, "permission_mode": p.PermissionMode, "is_main": c.SessionID == s.settings(ctx).Main}
+		if explicitMode {
+			params[assistantwire.PermissionModeExplicitParam] = true
+		} else {
+			params[assistantwire.DefaultPermissionModeParam] = p.PermissionMode
+		}
 		s.withSwitchExec(ctx, params, p)
 		if err := s.fingerprintSegmentTurn(ctx, params); err != nil {
 			s.logf("[%s] %s: prepared segment's model: %v", c.MachineID, short(c.SessionID), err)
@@ -1128,14 +1145,13 @@ func (s *Service) beginZeroTurnRecoverySwitch(ctx context.Context, st logicalCon
 		return nil, err
 	}
 	p := logicalSwitchRequest{
-		OperationID:    "zero-turn-recover-" + randomHex(12),
-		ExpectedEpoch:  c.Epoch,
-		MachineID:      active.MachineID,
-		Launcher:       launcher,
-		Model:          active.Model,
-		Effort:         active.Effort,
-		PermissionMode: active.PermissionMode,
-		ConfigDir:      configDir,
+		OperationID:   "zero-turn-recover-" + randomHex(12),
+		ExpectedEpoch: c.Epoch,
+		MachineID:     active.MachineID,
+		Launcher:      launcher,
+		Model:         active.Model,
+		Effort:        active.Effort,
+		ConfigDir:     configDir,
 	}
 	request, err := json.Marshal(p)
 	if err != nil {
@@ -1247,17 +1263,10 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		if err := s.fingerprintSegmentTurn(ctx, queued.Params); err != nil {
 			s.logf("[%s] %s: queued input's segment model: %v", c.MachineID, short(c.SessionID), err)
 		}
-		// The active segment's mode is inherited state, not the queued caller's explicit choice. A Claude segment uses
-		// the current default; non-Claude and external segments keep their legacy generic mode without a resume default.
+		// The source's mode and default may both be stale by activation.
 		delete(queued.Params, assistantwire.PermissionModeExplicitParam)
-		defaultMode, _ := queued.Params[assistantwire.DefaultPermissionModeParam].(string)
-		useDefault := defaultMode != "" && !proto.IsExternalLauncher(a.Launcher) && s.startPermissionModeSupported(ctx, a.MachineID, a.Launcher, defaultMode)
-		if useDefault && a.Launcher != "" && a.Launcher != "claude" {
-			agent := s.launcherAgent(withUnhidden(ctx, a.Launcher), a.MachineID, a.Launcher)
-			useDefault = agent == "" || agent == "claude"
-		}
-		if useDefault && a.Ordinal != c.ClearFloorOrdinal {
-			delete(queued.Params, "permission_mode")
+		if a.Ordinal != c.ClearFloorOrdinal && queued.Params["origin"] != OriginInbox && !s.isGuest(ctx, c.MachineID, c.SessionID) {
+			s.putResumePermission(ctx, queued.Params, a.MachineID, a.Launcher, cmp.Or(c.ActiveSwitchPermission, s.settings(ctx).conversationDefaultMode()))
 		} else {
 			delete(queued.Params, assistantwire.DefaultPermissionModeParam)
 		}

@@ -565,7 +565,7 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	default:
 		mode, _ := params["permission_mode"].(string)
 		if mode == "" {
-			mode = cmp.Or(s.settings(ctx).DefaultPermissionMode, proto.ModeBypass)
+			mode = s.settings(ctx).conversationDefaultMode()
 			params["permission_mode"] = mode
 		}
 		if explicitPermission != "" {
@@ -705,6 +705,30 @@ func (s *Service) putInboxPermissionMode(ctx context.Context, machine, session s
 	}
 	params[assistantwire.InboxPermissionModeParam] = mode
 	return nil
+}
+
+func (v Settings) conversationDefaultMode() string {
+	return cmp.Or(v.DefaultPermissionMode, proto.ModeBypass)
+}
+
+// Send a fallback separately. The node knows whether the process is still running
+// and whether the user has since chosen a different mode on that conversation.
+func (s *Service) putResumePermission(ctx context.Context, params map[string]any, machine, launcher, mode string) {
+	delete(params, assistantwire.DefaultPermissionModeParam)
+	if proto.IsExternalLauncher(launcher) {
+		return
+	}
+	if launcher != "" && launcher != "claude" && launcher != "codex" {
+		switch s.launcherAgent(withUnhidden(ctx, launcher), machine, launcher) {
+		case "", "claude", "codex", "traex":
+		default:
+			return
+		}
+	}
+	if s.startPermissionModeSupported(ctx, machine, launcher, mode) {
+		delete(params, "permission_mode")
+		params[assistantwire.DefaultPermissionModeParam] = mode
+	}
 }
 
 // startPermissionModeSupported checks an inherited or saved mode against the launcher the start finally runs on.
@@ -1792,23 +1816,12 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 		if proto.IsExternalLauncher(used) {
 			return
 		}
-		executionMachine := s.logicalExecutionMachine(ctx, p.MachineID, p.SessionID)
-		// The manager default is a Claude Code resume policy. Other agents keep their saved AppMode even when their
-		// declared mode list contains the default; an unknown launcher keeps the node's existing validation path.
-		if used != "" && used != "claude" {
-			if agent := s.launcherAgent(withUnhidden(ctx, used), executionMachine, used); agent != "" && agent != "claude" {
-				return
-			}
+		machine, mode := p.MachineID, cfg.conversationDefaultMode()
+		if c, err := s.logicalPickConversation(ctx, machine, p.SessionID); err == nil && c != nil {
+			active, _ := c.Active()
+			machine, mode = active.MachineID, cmp.Or(c.ActiveSwitchPermission, mode)
 		}
-		if mode, _ := params["permission_mode"].(string); strings.TrimSpace(mode) != "" {
-			// logicalSendModel inherited this generic mode from the active segment; it is not a new explicit choice.
-			// Let Claude's current default take its place. Non-Claude returned above with its legacy generic mode intact.
-			delete(params, "permission_mode")
-		}
-		mode := cmp.Or(cfg.DefaultPermissionMode, proto.ModeBypass)
-		if s.startPermissionModeSupported(ctx, executionMachine, used, mode) {
-			params[assistantwire.DefaultPermissionModeParam] = mode
-		}
+		s.putResumePermission(ctx, params, machine, used, mode)
 	}()
 	if err := s.sendModel(ctx, p.MachineID, p.SessionID, params, s.appLang(ctx, p.Lang)); err != nil {
 		sendModelFailed = true

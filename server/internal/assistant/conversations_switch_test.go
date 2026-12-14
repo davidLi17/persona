@@ -74,6 +74,60 @@ func conversationSwitchTestNoSyntheticMessage(t *testing.T, r *conversationSwitc
 	}
 }
 
+func TestConversationSwitchPermissionAndResume(t *testing.T) {
+	for _, tc := range []struct {
+		name, global, requested, want, resume string
+		pinned                                bool
+	}{
+		{"omitted", proto.ModeBypass, "", proto.ModeBypass, proto.ModePlan, false},
+		{"configured plan", proto.ModePlan, "", proto.ModePlan, proto.ModePlan, false},
+		{"explicit default", proto.ModeBypass, proto.ModeDefault, proto.ModeDefault, proto.ModeDefault, true},
+		{"explicit bypass", proto.ModePlan, proto.ModeBypass, proto.ModeBypass, proto.ModeBypass, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newConversationSwitchTestRig(t)
+			r.allowNonBatchPrepare = true
+			ctx := t.Context()
+			setSettings(t, r.s, func(v *Settings) { v.DefaultPermissionMode = tc.global })
+			if err := r.d.PutSetting(ctx, "node_model.server.fresh-chat", map[string]any{"app_mode": proto.ModeDefault, "app_mode_explicit": false}); err != nil {
+				t.Fatal(err)
+			}
+			body := map[string]any{"operation_id": "model-menu", "expected_epoch": 1, "source_machine_id": "server", "machine_id": "server", "launcher": "codex"}
+			if tc.requested != "" {
+				body["permission_mode"] = tc.requested
+			}
+			raw, _ := json.Marshal(body)
+			code, reply := conversationSwitchTestCall(t, r.s, http.MethodPost, "/api/v1/assistant/conversations/fresh-chat/switch", "", string(raw))
+			if code != http.StatusOK {
+				t.Fatalf("switch: %d %s", code, reply)
+			}
+			waitFor(t, "model menu activation", func() bool {
+				r.s.logicalSweep(ctx)
+				c, err := r.d.LogicalConversation(ctx, "server", "fresh-chat")
+				return err == nil && c != nil && c.Epoch == 2
+			})
+			c, err := r.d.LogicalConversation(ctx, "server", "fresh-chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			active, ok := c.Active()
+			if !ok || active.PermissionMode != tc.want || c.ActiveSwitchPermission != tc.requested {
+				t.Fatalf("active=%+v, switch permission=%q", active, c.ActiveSwitchPermission)
+			}
+			preps := conversationSwitchTestPreparations(r)
+			if len(preps) != 1 || preps[0]["permission_mode"] != tc.want || (preps[0]["permission_mode_explicit"] == true) != tc.pinned {
+				t.Fatalf("prepare: %v", preps)
+			}
+			// Old nodes did not mark even an explicit switch. The original request still distinguishes it.
+			setSettings(t, r.s, func(v *Settings) { v.DefaultPermissionMode = proto.ModePlan })
+			got, err := r.s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "fresh-chat", Params: map[string]any{"text": "resume"}})
+			if err != nil || got["default_permission_mode"] != tc.resume || got["permission_mode"] != nil {
+				t.Fatalf("resume: %v, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestConversationSwitchesPreviewQueueAndRestore(t *testing.T) {
 	r := newConversationSwitchTestRig(t)
 	ctx := context.Background()
@@ -176,7 +230,7 @@ func TestConversationSwitchesPreviewQueueAndRestore(t *testing.T) {
 		p := conversationSwitchTestPreparationFor(t, r, item)
 		permission := item.Target.PermissionMode
 		if permission == "" {
-			permission = "default"
+			permission = proto.ModeBypass
 		}
 		if p["launcher"] != item.Target.Launcher || p["model"] != item.Target.Model || p["effort"] != item.Target.Effort || p["permission_mode"] != permission {
 			t.Errorf("prepare did not use %s's exact target: item=%+v prepare=%+v", check.id, item, p)
@@ -240,7 +294,7 @@ func TestConversationSwitchesIsolatedHubDemo(t *testing.T) {
 	t.Logf("isolated hub restored: %s", encoded)
 
 	preparations := conversationSwitchTestPreparations(r)
-	if len(preparations) != 2 || preparations[0]["model"] != "new-model" || preparations[1]["model"] != "old-model" || preparations[1]["launcher"] != "sub" || preparations[1]["effort"] != "high" || preparations[1]["permission_mode"] != "default" {
+	if len(preparations) != 2 || preparations[0]["model"] != "new-model" || preparations[1]["model"] != "old-model" || preparations[1]["launcher"] != "sub" || preparations[1]["effort"] != "high" || preparations[1]["permission_mode"] != proto.ModeBypass {
 		t.Fatalf("isolated hub did not restore the before-image: %+v", preparations)
 	}
 	conversationSwitchTestNoSyntheticMessage(t, r)

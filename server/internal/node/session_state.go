@@ -114,9 +114,7 @@ type sessionState struct {
 	// AppMode / AppEffort: the permission mode and effort set on an assistant conversation (modes.go). AppMode
 	// also retains a terminal Codex start constraint and an agy start's permission mode for later resumes and restarts.
 	// They win over what its transcript recorded and outlive the node: an old "default" there no longer locks it in.
-	// AppModeExplicit distinguishes a deliberate per-conversation mode from a legacy/default value; on Claude Code only
-	// an explicit one outranks the manager's current default, while other agents always retain their legacy AppMode
-	// precedence.
+	// AppModeExplicit distinguishes a deliberate conversation choice from an inherited mode on stopped resumes.
 	// PlanThen: the mode this session, started in plan mode, goes on in once its plan is approved (planthen.go).
 	PlanThen        string `json:"plan_then,omitempty"`
 	AppMode         string `json:"app_mode,omitempty"`

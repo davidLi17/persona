@@ -435,10 +435,11 @@ func TestLogicalQueuedInputKeepsModeProvenance(t *testing.T) {
 		wantDefault any
 	}{
 		{engine: "claude", wantDefault: proto.ModePlan},
-		{engine: "codex", wantMode: proto.ModeBypass},
+		{engine: "codex", wantDefault: proto.ModePlan},
 	} {
 		t.Run(tc.engine, func(t *testing.T) {
 			s, f, d, _ := logicalPair(t, tc.engine)
+			setSettings(t, s, func(v *Settings) { v.DefaultPermissionMode = proto.ModePlan })
 			ctx := t.Context()
 			c := activatePair(t, d)
 			if err := d.ResolveConversationSwitch(ctx, "server", "side-chat", "operation", "accepted", ""); err != nil {
@@ -465,7 +466,7 @@ func TestLogicalQueuedInputKeepsModeProvenance(t *testing.T) {
 				return map[string]bool{"ok": true}, nil
 			})
 			payload, _ := json.Marshal(logicalInput{Method: DeviceAssistantSend, Params: map[string]any{
-				"text": "continue", "client_msg_id": "queued", "default_permission_mode": proto.ModePlan,
+				"text": "continue", "client_msg_id": "queued", "default_permission_mode": proto.ModeDefault,
 			}})
 			if err := d.EnqueueConversationInput(ctx, c.MachineID, c.SessionID, "queued", c.Epoch, payload); err != nil {
 				t.Fatal(err)

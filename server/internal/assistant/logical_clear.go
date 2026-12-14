@@ -298,7 +298,7 @@ func (s *Service) clearDirection(ctx context.Context, id string, p assistantwire
 	}
 	exec := conversationExecutionNow(machine, row, c)
 	target := logicalSwitchRequest{OperationID: operation, ExpectedEpoch: p.ExpectedEpoch, MachineID: machine, Launcher: exec.Launcher,
-		Runtime: exec.Runtime, Channel: exec.Channel, Model: exec.Model, Effort: exec.Effort, PermissionMode: cmp.Or(row.PermissionMode, exec.PermissionMode, "default")}
+		Runtime: exec.Runtime, Channel: exec.Channel, Model: exec.Model, Effort: exec.Effort}
 	if target.Launcher == "" {
 		return clearRefusal(ctx, out, clearUnavailable), nil
 	}

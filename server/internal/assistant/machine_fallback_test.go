@@ -40,6 +40,7 @@ func TestMachineFallbackMovesMainWhenOfflinePastThresholdAndDrainsUndelivered(t 
 		cfg.Main = "main-chat"
 		cfg.MainMachineID = "server"
 		cfg.Leaders = nil
+		cfg.DefaultPermissionMode = proto.ModePlan
 		cfg.Launcher = "claude"
 		cfg.MachineFallbacks = []string{"backup-a", "backup-b"}
 		cfg.MachineFallbackMinutes = &mins
@@ -86,7 +87,7 @@ func TestMachineFallbackMovesMainWhenOfflinePastThresholdAndDrainsUndelivered(t 
 		t.Fatalf("logical conversation after failover: %v %+v", err, c)
 	}
 	active, ok := c.Active()
-	if !ok || active.MachineID != "backup-a" || c.Epoch != 2 {
+	if !ok || active.MachineID != "backup-a" || c.Epoch != 2 || active.PermissionMode != proto.ModePlan {
 		t.Fatalf("expected active segment on backup-a at epoch 2, got active=%+v epoch=%d", active, c.Epoch)
 	}
 
@@ -124,6 +125,9 @@ func TestMachineFallbackMovesLeaderPreservesSupervisionAndDrainsRelay(t *testing
 	r.mu.Unlock()
 
 	r.seedHistory(t, "server", "leader-1", "Supervising task T-42.")
+	if err := r.d.PutSetting(ctx, "node_model.server.leader-1", map[string]any{"app_mode": proto.ModeDefault, "app_mode_explicit": true}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Queue a supervision relay message for leader-1 while server is offline.
 	r.s.relays.mu.Lock()
@@ -162,6 +166,9 @@ func TestMachineFallbackMovesLeaderPreservesSupervisionAndDrainsRelay(t *testing
 	}
 
 	conversationSwitchTestDrive(t, r.s, leaderBatch.ID, map[string]string{"leader-1": conversationSwitchSwitched})
+	if leaderBatch.Items[0].Target.PermissionMode != proto.ModeDefault {
+		t.Fatal("offline transfer lost the deliberate default mode")
+	}
 
 	// Supervision ownership remains leader-1 (public logical ID unchanged).
 	cfg := r.s.settings(ctx)

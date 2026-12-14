@@ -49,6 +49,9 @@ type LogicalConversation struct {
 	// has none and is read through its launcher.
 	Routes map[string]SegmentRoute `json:"routes,omitempty"`
 	Switch *ConversationSwitch     `json:"switch,omitempty"`
+	// Older nodes saved even a switch's explicit permission as an inherited mode.
+	// The request identifies a choice, but a later session.modes edit wins.
+	ActiveSwitchPermission string `json:"-"`
 }
 
 // SegmentRoute is a segment's runtime and channel.
@@ -84,14 +87,21 @@ const logicalClearFloorJoin = `LEFT JOIN LATERAL (
 	ORDER BY op.expected_epoch DESC LIMIT 1
 ) clear_floor ON true`
 
+const activeSwitchPermission = `COALESCE((
+	SELECT seg.permission_mode
+	FROM conversation_switches op JOIN conversation_segments seg ON seg.id=op.target_segment
+	WHERE op.logical_machine=c.machine_id AND op.logical_session=c.session_id AND seg.state='active'
+	  AND convert_from(op.request,'UTF8')::jsonb->>'permission_mode' <> ''
+	LIMIT 1), '')`
+
 // A physical alias is resolved only inside the manager. It grants no caller authority.
 func readLogicalConversation(ctx context.Context, q conversationQuerier, machine, session string) (*LogicalConversation, error) {
 	c := &LogicalConversation{}
 	err := q.QueryRow(ctx, `SELECT c.machine_id,c.session_id,c.epoch,c.history,c.projection_version,c.revision,c.deleted_at IS NOT NULL,
-	 coalesce(clear_floor.ordinal,0),clear_floor.seq_offset,clear_floor.updated_at
+	 coalesce(clear_floor.ordinal,0),clear_floor.seq_offset,clear_floor.updated_at, `+activeSwitchPermission+`
 	 FROM logical_conversations c `+logicalClearFloorJoin+` WHERE (c.machine_id=$1 AND c.session_id=$2) OR EXISTS
 	 (SELECT 1 FROM conversation_segments s WHERE s.logical_machine=c.machine_id AND s.logical_session=c.session_id AND s.machine_id=$1 AND s.session_id=$2)`, machine, session).
-		Scan(&c.MachineID, &c.SessionID, &c.Epoch, &c.History, &c.ProjectionVersion, &c.Revision, &c.Deleted, &c.ClearFloorOrdinal, &c.ClearFloorSeq, &c.ClearFloorAt)
+		Scan(&c.MachineID, &c.SessionID, &c.Epoch, &c.History, &c.ProjectionVersion, &c.Revision, &c.Deleted, &c.ClearFloorOrdinal, &c.ClearFloorSeq, &c.ClearFloorAt, &c.ActiveSwitchPermission)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -172,7 +182,7 @@ func (d *DB) LogicalConversations(ctx context.Context) ([]LogicalConversation, e
 // readLogicalConversations is LogicalConversations inside its snapshot.
 func readLogicalConversations(ctx context.Context, q conversationQuerier) ([]LogicalConversation, error) {
 	rows, err := q.Query(ctx, `SELECT c.machine_id,c.session_id,c.epoch,c.history,c.projection_version,c.revision,c.deleted_at IS NOT NULL,
-	 coalesce(clear_floor.ordinal,0),clear_floor.seq_offset,clear_floor.updated_at
+	 coalesce(clear_floor.ordinal,0),clear_floor.seq_offset,clear_floor.updated_at, `+activeSwitchPermission+`
 	 FROM logical_conversations c `+logicalClearFloorJoin+` WHERE c.deleted_at IS NULL ORDER BY c.machine_id,c.session_id`)
 	if err != nil {
 		return nil, err
@@ -181,7 +191,7 @@ func readLogicalConversations(ctx context.Context, q conversationQuerier) ([]Log
 	index := map[[2]string]int{}
 	for rows.Next() {
 		var c LogicalConversation
-		if err = rows.Scan(&c.MachineID, &c.SessionID, &c.Epoch, &c.History, &c.ProjectionVersion, &c.Revision, &c.Deleted, &c.ClearFloorOrdinal, &c.ClearFloorSeq, &c.ClearFloorAt); err != nil {
+		if err = rows.Scan(&c.MachineID, &c.SessionID, &c.Epoch, &c.History, &c.ProjectionVersion, &c.Revision, &c.Deleted, &c.ClearFloorOrdinal, &c.ClearFloorSeq, &c.ClearFloorAt, &c.ActiveSwitchPermission); err != nil {
 			rows.Close()
 			return nil, err
 		}

@@ -327,7 +327,13 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 		})
 
 		// Writable task on Claude inherits agent.new permission_mode
+		// Task starts require a known source before they can reach mode selection.
+		todo, err := s.createTodo(ctx, "Inspect source", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
 		wTask := readonlyTestTask("")
+		wTask.TodoID = todo.ID
 		wTask.Readonly = false
 		if _, _, err := s.startTaskAgent(ctx, &wTask, false); err != nil {
 			t.Fatal(err)
@@ -338,6 +344,7 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 
 		// Writable task on AGY tier propagates auto
 		agyTask := readonlyTestTask("")
+		agyTask.TodoID = todo.ID
 		agyTask.Readonly, agyTask.Tier = false, "agy-auto"
 		if _, _, err := s.startTaskAgent(ctx, &agyTask, false); err != nil {
 			t.Fatal(err)
@@ -348,6 +355,7 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 
 		// Read-only task on Codex tier with bypassPermissions MUST remain plan!
 		roCodex := readonlyTestTask("")
+		roCodex.TodoID = todo.ID
 		roCodex.Readonly, roCodex.Tier = true, "codex-bypass"
 		if _, _, err := s.startTaskAgent(ctx, &roCodex, false); err != nil {
 			t.Fatal(err)

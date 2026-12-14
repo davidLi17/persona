@@ -60,6 +60,9 @@ func TestLimitFallbackRestoreKeepsOwnerSwitchBackToBackup(t *testing.T) {
 	ctx := context.Background()
 	const id = "main-chat"
 	limitRow(r, id, usageLimitTurn(time.Now().Add(2*time.Hour)))
+	// The owner's later switches explicitly select "default". Start with the same
+	// choice so only the new epoch distinguishes them from the automatic fallback.
+	limitRow(r, id, func(row *proto.Session) { row.PermissionMode = proto.ModeDefault })
 	r.s.limitFallbackTurnSettled(ctx, "server", id)
 	batches, _ := limitFallbackBatches(limitFallbackState(t, r.s))
 	if len(batches) != 1 {

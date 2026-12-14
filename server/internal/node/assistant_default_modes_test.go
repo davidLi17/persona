@@ -192,43 +192,50 @@ func TestNonClaudeStoppedResumeKeepsLegacyMode(t *testing.T) {
 	}
 }
 
-func TestClaudeRuntimeResumeDefaultOnlyWhenStopped(t *testing.T) {
+func TestRuntimeResumeDefaultOnlyWhenStopped(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		t.Run(agent, func(t *testing.T) { testRuntimeResumeDefault(t, agent, false) })
+		t.Run(agent+" explicit default", func(t *testing.T) { testRuntimeResumeDefault(t, agent, true) })
+	}
+}
+
+func testRuntimeResumeDefault(t *testing.T, agent string, explicit bool) {
 	n, hub := runtimeNode(t)
 	assistantHub(hub)
 	hello := assistantRuntimeHello()
-	hello["launcher"], hello["agent"] = "custom-claude-runtime", "claude"
+	hello["launcher"], hello["agent"] = "custom-"+agent+"-runtime", agent
 	hello["caps"].(map[string]any)["modes"] = true
 	host := dialRuntime(t, n, hello)
 	cwd := identity.AssistantDir(n.home)
 	host.answer = func(method string, params json.RawMessage) (any, error) {
 		if method == "session.start" {
 			return map[string]any{"session": map[string]any{
-				"session_id": "session-claude-default", "cwd": cwd, "status": "idle", "agent": "claude",
+				"session_id": "session-runtime-default", "cwd": cwd, "status": "idle", "agent": agent,
 				"capabilities": map[string]any{"permission_modes": []string{proto.ModeDefault, proto.ModePlan}},
 			}}, nil
 		}
 		return map[string]any{"ok": true}, nil
 	}
 	if _, err := nodeCall(t, n, "assistant.send", map[string]any{
-		"cwd": cwd, "launcher": "custom-claude-runtime", "text": "first",
-		"permission_mode": proto.ModeDefault, "default_permission_mode": proto.ModeDefault,
+		"cwd": cwd, "launcher": "custom-" + agent + "-runtime", "text": "first",
+		"permission_mode": proto.ModeDefault, "permission_mode_explicit": explicit,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := nodeCall(t, n, "assistant.send", map[string]any{
-		"session_id": "session-claude-default", "text": "keep the live mode", "default_permission_mode": proto.ModePlan,
+		"session_id": "session-runtime-default", "text": "keep the live mode", "default_permission_mode": proto.ModePlan,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := host.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{
-		"session_id": "session-claude-default", "cwd": cwd, "status": "offline", "agent": "claude",
+		"session_id": "session-runtime-default", "cwd": cwd, "status": "offline", "agent": agent,
 		"capabilities": map[string]any{"permission_modes": []string{proto.ModeDefault, proto.ModePlan}},
 	}}}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "stopped Claude runtime session", func() bool { return listed(t, n)["session-claude-default"].Status == proto.StatusOffline })
+	waitFor(t, "stopped runtime session", func() bool { return listed(t, n)["session-runtime-default"].Status == proto.StatusOffline })
 	if _, err := nodeCall(t, n, "assistant.send", map[string]any{
-		"session_id": "session-claude-default", "text": "resume with the current default", "default_permission_mode": proto.ModePlan,
+		"session_id": "session-runtime-default", "text": "resume with the current default", "default_permission_mode": proto.ModePlan,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +244,11 @@ func TestClaudeRuntimeResumeDefaultOnlyWhenStopped(t *testing.T) {
 	if len(sends) != 3 {
 		t.Fatalf("runtime sends: %s", sends)
 	}
-	for i, want := range []string{proto.ModeDefault, proto.ModeDefault, proto.ModePlan} {
+	resumed := proto.ModePlan
+	if explicit {
+		resumed = proto.ModeDefault
+	}
+	for i, want := range []string{proto.ModeDefault, proto.ModeDefault, resumed} {
 		var sent struct {
 			Mode string `json:"mode"`
 		}

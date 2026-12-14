@@ -152,6 +152,28 @@ func TestDefaultPermissionNewConversationInheritance(t *testing.T) {
 	}
 }
 
+func TestDefaultPermissionNewCodexConversation(t *testing.T) {
+	f := newFakeHub().withMachine()
+	s := newTestService(t, f)
+	setSettings(t, s, func(v *Settings) { v.DefaultPermissionMode = proto.ModeBypass })
+	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.codex"})
+	for _, mode := range []string{"", proto.ModeDefault} {
+		chat, err := s.Start(t.Context(), StartParams{Text: "hello", Untitled: true, PermissionMode: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := proto.ModeBypass
+		if mode != "" {
+			want = mode
+		}
+		sent := f.sends[len(f.sends)-1]
+		if sent["launcher"] != "codex" || sent["permission_mode"] != want || chat.PermissionMode != want ||
+			(sent["permission_mode_explicit"] == true) != (mode != "") {
+			t.Fatalf("requested %q: sent=%v effective=%s", mode, sent, chat.PermissionMode)
+		}
+	}
+}
+
 func TestDefaultPermissionExistingConversationPrecedence(t *testing.T) {
 	f := newFakeHub().withMachine()
 	s := newTestService(t, f)

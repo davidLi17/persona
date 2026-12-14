@@ -282,11 +282,10 @@ func (s *Service) machineFallbackSweep(ctx context.Context, now time.Time) {
 		}
 		if !known {
 			row = proto.Session{
-				MachineID:      logicalMachine,
-				SessionID:      sid,
-				Assistant:      true,
-				Launcher:       cfg.Launcher,
-				PermissionMode: cmp.Or(cfg.DefaultPermissionMode, "default"),
+				MachineID: logicalMachine,
+				SessionID: sid,
+				Assistant: true,
+				Launcher:  cfg.Launcher,
 			}
 		}
 		current := conversationExecutionNow(logicalMachine, row, c)
@@ -303,6 +302,10 @@ func (s *Service) machineFallbackSweep(ctx context.Context, now time.Time) {
 			continue
 		}
 		if now.Sub(offlineAt) < threshold {
+			continue
+		}
+		current, err = s.switchExecution(sweepCtx, logicalMachine, sid, row, c)
+		if err != nil {
 			continue
 		}
 		s.machineFallbackStart(sweepCtx, st, logicalMachine, sid, current, c, now)
@@ -355,7 +358,7 @@ func (s *Service) machineFallbackStart(ctx context.Context, st logicalSwitchStor
 		Target: conversationExecution{
 			Machine:        targetMachine,
 			Launcher:       targetLauncher,
-			PermissionMode: cmp.Or(current.PermissionMode, "default"),
+			PermissionMode: current.PermissionMode,
 		},
 		OperationID: randomHex(16),
 		Outcome:     conversationSwitchQueued,
