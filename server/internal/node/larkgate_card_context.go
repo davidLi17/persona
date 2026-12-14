@@ -431,74 +431,109 @@ var larkContextFromCLI = func(ctx context.Context, n *Node, cfg proto.AssistantL
 		if cli == nil {
 			cli = &proto.LarkCLI{}
 		}
-		args := append(larkCLIProfile(cli), "api", "GET", path)
+		args := append(larkCLIProfile(cli), "api", "GET", path, "--as", "user")
 		cmd := exec.CommandContext(ctx, bin, args...)
 		cmd.Env = larkCLIEnv(bin)
 		data, err := cmd.Output()
-		if err != nil || json.Unmarshal(data, out) != nil {
+		if err != nil || decodeLarkCardCLIData(data, out) != nil {
 			return false
 		}
 		return true
 	}
-	chat := chatID
-	if kind == "reply" {
-		var answer struct {
-			Message struct {
-				ChatID   string `json:"chat_id"`
-				ThreadID string `json:"thread_id"`
-				Sender   struct {
-					Name string `json:"name"`
-					ID   string `json:"id"`
-				} `json:"sender"`
-				Body struct {
-					Content string `json:"content"`
-				} `json:"body"`
-			} `json:"message"`
-		}
-		if !read("/open-apis/im/v1/messages/"+messageID, &answer) {
-			return larkCardContext{}
-		}
-		text := larkNestedText(answer.Message.Body.Content)
-		if text == "" {
-			return larkCardContext{}
-		}
-		if answer.Message.ChatID != "" {
-			if !safeGatePathID(answer.Message.ChatID) {
-				return larkCardContext{}
-			}
-			if chatID != "" && answer.Message.ChatID != chatID {
-				return larkCardContext{}
-			}
-			chat = answer.Message.ChatID
-		}
-		sender := answer.Message.Sender.Name
-		if sender == "" {
-			sender = answer.Message.Sender.ID
-		}
-		out := larkCardContext{Chat: chat, ReplySender: sender, ReplyText: larkExcerpt(text, 160), InTopic: answer.Message.ThreadID != ""}
-		var info struct {
-			Chat struct {
-				Name string `json:"name"`
-			} `json:"chat"`
-		}
-		if safeGatePathID(chat) && read("/open-apis/im/v1/chats/"+chat, &info) && info.Chat.Name != "" {
-			out.Chat = info.Chat.Name
-		}
-		out.OK = out.Chat != ""
-		return out
-	}
 	var info struct {
+		Name string `json:"name"`
 		Chat struct {
 			Name string `json:"name"`
 		} `json:"chat"`
 	}
+	chatName := func(chat string) string {
+		if safeGatePathID(chat) && read("/open-apis/im/v1/chats/"+chat, &info) {
+			if info.Name != "" {
+				return info.Name
+			}
+			if info.Chat.Name != "" {
+				return info.Chat.Name
+			}
+		}
+		return chat
+	}
+	chat := chatID
+	if kind == "reply" {
+		type message struct {
+			MessageID string `json:"message_id"`
+			ChatID    string `json:"chat_id"`
+			ThreadID  string `json:"thread_id"`
+			Deleted   bool   `json:"deleted"`
+			Sender    struct {
+				Name string `json:"name"`
+				ID   string `json:"id"`
+			} `json:"sender"`
+			Body struct {
+				Content string `json:"content"`
+			} `json:"body"`
+		}
+		var answer struct {
+			Items   []message `json:"items"`
+			Message *message  `json:"message"`
+		}
+		if !read("/open-apis/im/v1/messages/"+messageID, &answer) {
+			return larkCardContext{}
+		}
+		var selected *message
+		for i := range answer.Items {
+			if answer.Items[i].MessageID == messageID {
+				selected = &answer.Items[i]
+				break
+			}
+		}
+		// Retain the older CLI shape; a modern item must match the requested message.
+		if answer.Items == nil && answer.Message != nil {
+			selected = answer.Message
+		}
+		if selected == nil || selected.Deleted {
+			return larkCardContext{}
+		}
+		text := larkNestedText(selected.Body.Content)
+		if text == "" {
+			return larkCardContext{}
+		}
+		if selected.ChatID != "" {
+			if !safeGatePathID(selected.ChatID) || (chatID != "" && selected.ChatID != chatID) {
+				return larkCardContext{}
+			}
+			chat = selected.ChatID
+		}
+		sender := selected.Sender.Name
+		// The legacy shape supplied a sender label; modern sender.id is an opaque ID.
+		if answer.Items == nil && sender == "" {
+			sender = selected.Sender.ID
+		}
+		chat = chatName(chat)
+		return larkCardContext{OK: chat != "", Chat: chat, ReplySender: sender, ReplyText: larkExcerpt(text, 160), InTopic: selected.ThreadID != ""}
+	}
 	if !safeGatePathID(chat) || !read("/open-apis/im/v1/chats/"+chat, &info) {
 		return larkCardContext{}
 	}
-	if info.Chat.Name != "" {
+	if info.Name != "" {
+		chat = info.Name
+	} else if info.Chat.Name != "" {
 		chat = info.Chat.Name
 	}
 	return larkCardContext{OK: true, Chat: chat}
+}
+
+// decodeLarkCardCLIData accepts the CLI envelope and older bare API data.
+func decodeLarkCardCLIData(raw []byte, out any) error {
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return err
+	}
+	if len(envelope.Data) > 0 && string(envelope.Data) != "null" {
+		raw = envelope.Data
+	}
+	return json.Unmarshal(raw, out)
 }
 
 // larkCardContexts enriches each message write independently, with a short total budget per call. Any other gated

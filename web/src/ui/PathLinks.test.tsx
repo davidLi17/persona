@@ -26,6 +26,27 @@ const settle = async () => {
   for (let i = 0; i < 4; i++) await Promise.resolve();
 };
 
+it("opens a multi-range Markdown citation at the first line with the original path", async () => {
+  const path = "src/a.ts";
+  const text = `See \`${path}:10-20,30-40\`.`;
+  askPaths("mac", "/repo", textPaths(text));
+  await settle();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    act(() => root.render(<Markdown text={text} mid="mac" cwd="/repo" />));
+    const link = host.querySelector<HTMLAnchorElement>("a")!;
+    expect(link.textContent).toBe("src/a.ts:10-20,30-40");
+    act(() => link.click());
+    expect(getPanel()).toMatchObject({ kind: "file", path: "/repo/src/a.ts", line: 10 });
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+    closePanel();
+  }
+});
+
 // The machine has these (relative paths in /repo).
 const there: Record<string, string> = {
   "/tmp/persona-tasks/1664-lark-test.md": "file",

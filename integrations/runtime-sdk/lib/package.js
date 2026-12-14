@@ -166,7 +166,8 @@ const RECENT_VERSIONS = 3
 export function currentHash(store) {
   try {
     const target = readlinkSync(join(store, 'current'))
-    return HASH_DIR.test(target) ? target : ''
+    const name = process.platform === 'win32' ? basename(target) : target
+    return HASH_DIR.test(name) ? name : ''
   } catch {
     return ''
   }
@@ -364,9 +365,9 @@ export function registerActiveVersion(store, hash) {
 }
 
 /**
- * Store a checked package and point <store>/current at it (a symlink replaced by a rename: whoever reads `current`
- * sees the old version or the new one, never neither). For a runtime whose host loads it from a fixed path
- * (pi's settings name <store>/current/pi). Keeps the current and previous versions, hashes still used by running
+ * Store a checked package and point <store>/current at it (an atomic symlink rename on Unix; a junction swap under
+ * the store lock on Windows). For a runtime whose host loads it from a fixed path (pi's settings name
+ * <store>/current/pi). Keeps the current and previous versions, hashes still used by running
  * callers, and the three most recently installed other versions. Older idle versions and temporary files are removed.
  * @param {{keep?: Iterable<string>}} [options] - keep: package hashes that running processes still use.
  * @returns {string} the version's directory.
@@ -380,11 +381,25 @@ export function installCurrent(store, hash, files, { keep = [] } = {}) {
     if (before !== hash) {
       check()
       const tmp = join(store, `.current.${randomBytes(4).toString('hex')}.tmp`)
+      const current = join(store, 'current')
       try {
-        symlinkSync(hash, tmp)
-        renameSync(tmp, join(store, 'current'))
+        if (process.platform === 'win32') symlinkSync(join(store, hash), tmp, 'junction')
+        else symlinkSync(hash, tmp)
+        try {
+          renameSync(tmp, current)
+        } catch (err) {
+          if (process.platform !== 'win32') throw err
+          const previous = `${tmp}.previous`
+          try { renameSync(current, previous) } catch { throw err }
+          try { renameSync(tmp, current) } catch (swapErr) {
+            // If restoring fails, retain the old junction for recovery.
+            try { renameSync(previous, current) } catch {}
+            throw swapErr
+          }
+          rmSync(previous, { recursive: true, force: true })
+        }
       } finally {
-        rmSync(tmp, { force: true })
+        rmSync(tmp, { recursive: true, force: true })
       }
     }
     const entries = readdirSync(store)

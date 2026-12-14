@@ -3,6 +3,15 @@ import { codePathRef, findPathRefs, splitAtRefs, uniquePaths } from "./path-refs
 
 const paths = (t: string) => findPathRefs(t).map((r) => (r.line ? `${r.path}:${r.line}${r.col ? `:${r.col}` : ""}` : r.path));
 
+it.each(["/workspace/src/example.ts", "src/example.ts", String.raw`C:\Work Tree\src\example.ts`, String.raw`\\server\share\src\example.ts`])("keeps multi-range citations out of the file path: %s", (path) => {
+  const citation = `${path}:10-20,30-40,55`;
+  expect(codePathRef(citation)).toEqual({ start: 0, end: citation.length, path, line: 10, col: undefined });
+  const text = `See \`${citation}\`.`;
+  const [ref] = findPathRefs(text);
+  expect(ref.path).toBe(path);
+  expect(text.slice(ref.start, ref.end)).toBe(citation);
+});
+
 describe("findPathRefs", () => {
   it("finds absolute, ~ and relative paths with a folder, where a message names them", () => {
     expect(paths("读 /tmp/persona-tasks/1664-lark-test.md 并完整执行这个任务")).toEqual(["/tmp/persona-tasks/1664-lark-test.md"]);

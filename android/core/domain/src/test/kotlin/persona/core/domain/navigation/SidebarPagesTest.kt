@@ -7,10 +7,27 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.contracts.api.SidebarPageGroup
+import persona.core.contracts.api.SIDEBAR_PAGES_MAX
 import persona.core.contracts.api.SidebarPrefs
 import persona.core.contracts.api.canonicalSidebarPageKey
 
 class SidebarPagesTest {
+    @Test fun disabledPagesKeepTheirSlotsAfterReorderAndRestore() {
+        val prefs = SidebarPrefs(order = listOf("inbox", "health", "todos", "settings"), hidden = listOf("health"))
+        val moved = prefs.withSidebarPageOrder(listOf("todos", "inbox", "settings"))
+        assertEquals(prefs.copy(order = listOf("todos", "health", "inbox", "settings")), moved)
+        assertEquals(listOf("todos", "health", "inbox", "settings"), orderedSidebarPages(listOf("inbox", "todos", "health", "settings"), moved.order))
+        assertEquals(moved.order, moved.withSidebarPageShown("health", true).order)
+    }
+
+    @Test fun availablePagesFitWhenSavedDisabledPagesReachTheLimit() {
+        val disabled = List(SIDEBAR_PAGES_MAX - 2) { "p:old$it/page" }
+        val prefs = SidebarPrefs(order = listOf("inbox") + disabled + "todos")
+        val moved = prefs.withSidebarPageOrder(listOf("todos", "todos", "inbox", "p:notes/new"))
+        assertEquals(listOf("todos") + disabled.dropLast(1) + listOf("inbox", "p:notes/new"), moved.order)
+        assertEquals(SIDEBAR_PAGES_MAX, moved.order.size)
+    }
+
     private data class Page(
         val key: String,
         val group: SidebarPageGroup? = null,
