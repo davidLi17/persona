@@ -222,7 +222,7 @@ describe("what a pick sends", () => {
 describe("what the pill says", () => {
   it("uses only the matching model default when the chat has no explicit level", () => {
     const inherited = session({ agent: "codex", model: "gpt-6.3-astra", effort: undefined });
-    const list = { agent: "codex", models: [{ id: "gpt-6.3-astra", default_effort: "medium" }] };
+    const list = { agent: "codex", models: [{ id: "gpt-6.3-astra", name: "GPT-6.3 Astra", default_effort: "medium" }] };
     expect(pillView(inherited, { list }).effort).toBe("medium");
     expect(pillView({ ...inherited, effort: "high" }, { list }).effort).toBe("high");
     expect(pillView({ ...inherited, effort: "auto" }, { list }).effort).toBe("medium");

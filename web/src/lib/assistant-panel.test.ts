@@ -105,7 +105,7 @@ describe("the setup a Persona chat's next message runs on", () => {
 
   it("shows the native effort for a Codex chat without its own override", () => {
     const running = chat({ session: session({ agent: "codex", launcher: "codex", model: "gpt-6.3-astra", effort: undefined }) });
-    const list = { agent: "codex", models: [{ id: "gpt-6.3-astra", default_effort: "medium" }] };
+    const list = { agent: "codex", models: [{ id: "gpt-6.3-astra", name: "GPT-6.3 Astra", default_effort: "medium" }] };
     const setup = assistantSetup(running, info);
     expect(assistantPillView(running, setup, info, { list }).effort).toBe("medium");
     expect(assistantPillView(running, { ...setup, effort: "high" }, info, { list }).effort).toBe("high");
