@@ -456,6 +456,7 @@ func TestTaskExecutionLegacySDKContextStartsFreshCLI(t *testing.T) {
 	f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}}
 	st := newSettingsFaultStore()
 	s := newServiceOn(t, f, st)
+	followMainForSchedules(t, s)
 	setTasks(s, Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
 	first, err := runNow(t, s, "job")
 	if err != nil {
@@ -494,7 +495,7 @@ func TestTaskExecutionLegacySDKContextStartsFreshCLI(t *testing.T) {
 	}
 }
 
-func TestTaskExecutionLegacyDefaultsRemainInherited(t *testing.T) {
+func TestTaskExecutionLegacyUsesScheduleDefault(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeHub().withMachine()
 	st := newSettingsFaultStore()
@@ -505,12 +506,8 @@ func TestTaskExecutionLegacyDefaultsRemainInherited(t *testing.T) {
 	}
 	s := newServiceOn(t, f, st)
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "inherited-model", Effort: "low"})
-	main, err := s.resolveModel(ctx, "assistant")
-	if err != nil {
-		t.Fatal(err)
-	}
 	view, ok := s.taskView(ctx, "legacy")
-	if !ok || view.Execution == nil || view.Execution.Launcher != "claude" || view.Execution.Model != main.Model || view.Execution.Effort != main.Effort {
+	if !ok || view.Execution == nil || view.Execution.Launcher != "codex" || view.Execution.Model != "gpt-6.3-astra" || view.Execution.Effort != "medium" || view.Execution.Speed != "standard" {
 		t.Fatalf("legacy defaults: %+v", view)
 	}
 	r := request(s, "PUT", "/api/v1/assistant/tasks/legacy", `{"title":"Edited old task","prompt":"Check files","repeat":"interval","every_minutes":30,"enabled":true}`)
@@ -537,7 +534,7 @@ func TestTaskExecutionLegacyDefaultsRemainInherited(t *testing.T) {
 	if err != nil || second.SessionID != first.SessionID {
 		t.Fatalf("legacy reuse: %+v %v", second, err)
 	}
-	if got := f.lastSend(t); got["launcher"] != "claude" || got["model"] != "inherited-model" || got["effort"] != "low" || got["resume_only"] != true {
+	if got := f.lastSend(t); got["launcher"] != "codex" || got["model"] != "gpt-6.3-astra" || got["effort"] != "medium" || got["resume_only"] != true {
 		t.Fatalf("legacy execution: %v", got)
 	}
 }

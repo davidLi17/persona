@@ -114,6 +114,7 @@ func TestTaskViewResolvesOnlyRequestedTask(t *testing.T) {
 func TestTasksViewMemoSkipsLauncherRecovery(t *testing.T) {
 	productionWait(t, &launcherRecoverySecond)
 	s, f, _ := taskViewFixture(t)
+	followMainForSchedules(t, s)
 	f.setHello(func(h *Hello) {
 		h.Models.LauncherRecovery = map[string]LauncherRecovery{
 			"remote": {WaitSeconds: 10, Fallbacks: map[string][]string{"wrap": {"codex"}}},
@@ -156,6 +157,7 @@ func TestTasksViewMemoSkipsLauncherRecovery(t *testing.T) {
 
 func TestTasksViewMemoLeavesFailedDiscoveryUnknown(t *testing.T) {
 	s, f, _ := taskViewFixture(t)
+	followMainForSchedules(t, s)
 	advance := launcherListTestClock(s)
 	f.mu.Lock()
 	remote := f.zshrc["remote"]

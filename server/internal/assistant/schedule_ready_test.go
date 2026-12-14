@@ -169,7 +169,7 @@ func TestRoutineNotReadySkipsNeverPush(t *testing.T) {
 			st := readyStore(t)
 			ctx := context.Background()
 			f := readyHub()
-			f.settings = &Settings{Timezone: "UTC", Main: "main-" + randomHex(6)}
+			f.settings = &Settings{Timezone: "UTC", Main: "main-" + randomHex(6), ScheduleDefaultModel: &scheduleModel{Launcher: "claude"}}
 			if scenario == "signed_out" {
 				f.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeNotLoggedIn, AuthMethod: "none"}}
 			}
@@ -285,6 +285,7 @@ func TestRoutineGoesOnceANewerHealthCheckAnswers(t *testing.T) {
 	f, s, _ := readyMachine(t, proto.Session{SessionID: "m1", State: proto.StateIdle, TurnError: "Not logged in · Please run /login",
 		UpdatedAt: time.Now().Add(-time.Hour)})
 	f.auth = map[string]proto.ClaudeAuthStatus{"server/claude": {State: proto.ClaudeLoggedIn, AuthMethod: "api_key"}}
+	followMainForSchedules(t, s)
 	ctx := context.Background()
 	at := time.Date(2026, 11, 2, 9, 1, 0, 0, s.location(ctx))
 	setTasks(s, Task{ID: "morning", Title: "早报", Prompt: "x", Repeat: repeatDaily, Time: "09:00", Enabled: true, LastRun: at.Add(-24 * time.Hour)})
@@ -311,6 +312,7 @@ func TestRoutineOnMainChatsLauncherDoesNotWaitOnThePicksFailure(t *testing.T) {
 	ctx := context.Background()
 	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}})
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Model: "model-a"})
+	followMainForSchedules(t, s)
 	morning := Task{ID: "morning", Title: "早报", Prompt: "x", Repeat: repeatDaily, Time: "09:00", Enabled: true}
 	gwJob := Task{ID: "gwjob", Title: "巡检", Prompt: "y", Repeat: repeatDaily, Time: "10:00", Enabled: true}
 	setTasks(s, morning, gwJob)

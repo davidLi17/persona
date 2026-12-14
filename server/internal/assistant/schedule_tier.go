@@ -63,13 +63,17 @@ func (s *Service) taskTierCandidates(ctx context.Context, tier, machine string, 
 	return eligible, nil
 }
 
-// taskBinding is what t's own conversation runs on: its tier's pick when it names one, else its model record over
-// Main chat's.
-func (s *Service) taskBinding(ctx context.Context, t Task, machine string) (ModelBinding, error) {
+// Readiness and previews use the same choices as taskRunSnapshot.
+func (s *Service) taskBinding(ctx context.Context, t Task, machine string) (taskRunModel, error) {
 	if t.Tier != "" {
-		return s.taskTierBinding(ctx, t.Tier, machine)
+		b, err := s.taskTierBinding(ctx, t.Tier, machine)
+		return taskRunModel{effective: b, override: b}, err
 	}
-	return s.resolveModel(ctx, "task."+t.ID)
+	r, err := s.modelRecord(ctx, "task."+t.ID)
+	if err != nil {
+		return taskRunModel{}, err
+	}
+	return s.taskRecordModel(ctx, t, r)
 }
 
 // scheduleToolTier returns the requested replacement. Omitting all fields preserves the existing tier.

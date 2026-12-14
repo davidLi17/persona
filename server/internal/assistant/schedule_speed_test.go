@@ -50,6 +50,7 @@ func TestRoutineCodexStartSpeed(t *testing.T) {
 		if present != (tier != "") || present && got != tier || p["launcher"] != "codex" || p["model"] != "test-model" || p["effort"] != "high" {
 			t.Fatalf("speed %q: unexpected start parameters: %v", speed, p)
 		}
+		s.updateRun(lastRunOf(t, s, id), runOK, "") // the next manual run requires a finished turn
 	}
 	check("", "")
 	save(`{"id":"` + id + `","speed":"standard","user_requested":true}`)

@@ -47,7 +47,7 @@ func TestATaskRunsInItsOwnConversation(t *testing.T) {
 		t.Fatalf("the first run starts a conversation with the whole message: %v", p)
 	}
 	task, _ := taskByID(h, "r")
-	if task.RunSessionID != first.SessionID || task.RunMachineID != "server" || task.RunLauncher != "claude" {
+	if task.RunSessionID != first.SessionID || task.RunMachineID != "server" || task.RunLauncher != "codex" {
 		t.Fatalf("the new conversation is the task's own: %+v", task)
 	}
 
@@ -184,6 +184,7 @@ func TestFreshEachRunOnRescheduleUsesFinalRepeat(t *testing.T) {
 func TestATaskStartsANewConversationWhenItsOwnCannotGoOn(t *testing.T) {
 	n := newFakeHub().withMachine()
 	h := newTestService(t, n)
+	followMainForSchedules(t, h)
 	setTasks(h, Task{ID: "p", Title: "巡检", Prompt: "巡检", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
 	first, _ := runNow(t, h, "p")
 

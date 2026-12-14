@@ -167,9 +167,9 @@ func TestTaskExecutionComputerCanFollowAssistant(t *testing.T) {
 		name, patch, launcher, model string
 		configured                   bool
 	}{
-		{"untouched", ``, "codex", "other-model", false},
+		{"untouched", ``, "codex", "gpt-6.3-astra", false},
 		{"clear computer", `,"execution_machine_id":""`, "claude", "chosen-model", true},
-		{"clear all", `,"execution_machine_id":"","launcher":"","model":"","effort":""`, "codex", "other-model", true},
+		{"clear all", `,"execution_machine_id":"","launcher":"","model":"","effort":""`, "codex", "gpt-6.3-astra", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()

@@ -186,9 +186,10 @@ func TestRoutineTierReplacesItsOwnModel(t *testing.T) {
 	}
 }
 
-// A task without a tier runs exactly as before: Main chat's launcher, model and effort, or its own.
+// With Main chat selected as the schedule default, an explicit task choice still wins.
 func TestRoutineWithoutTierUnchanged(t *testing.T) {
 	s, f := routineTierFixture(t)
+	followMainForSchedules(t, s)
 	setTasks(s, Task{ID: "report", Title: "Report", Prompt: "Give the report", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
 	if _, ok := listedTask(t, s, "report")["tier"]; ok {
 		t.Fatal("a task without a tier lists one")

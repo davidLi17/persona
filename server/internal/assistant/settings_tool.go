@@ -492,6 +492,11 @@ func (s *Service) allOwnSettings() []ownSetting {
 			Value: "prefer-existing or prefer-new"},
 			get: func(ctx context.Context) (string, error) { return s.taskWorkspacePreference(ctx), nil },
 			set: s.setTaskWorkspacePreference},
+		{Setting: Setting{Key: scheduleDefaultKey, Title: "Default model for scheduled tasks", Actions: getSet,
+			About: "Used at run time by routines and follow-ups in their own conversation without a tier or model choice. Existing conversations keep their launcher. Set replaces the whole default.",
+			Value: `{"launcher":"codex","model":"gpt-6.3-astra","effort":"medium","speed":"standard"} (omit optional fields to use launcher defaults), or {"inherit_main":true} to follow Main chat`},
+			get: func(ctx context.Context) (string, error) { return s.scheduleDefault(ctx).String(), nil },
+			set: s.setScheduleDefault},
 		{Setting: Setting{Key: "assistant.recording_audio_days", Title: "Keep recording audio", Actions: getSet,
 			About: "how many days recording audio is kept: the phone and watch delete their local recordings (audio and their " +
 				"copy of the text) older than this; the hub keeps no meeting audio past its minutes. 14 by default. " +
@@ -1351,6 +1356,7 @@ var settingTitles = map[string]string{assistantwire.FeishuCardChartsSetting: "ti
 	autopullIdleDirectionsKey:             "title_autopull_idle_directions",
 	autopullReplenishIdleDirectionsKey:    "title_autopull_replenish_idle_directions",
 	"assistant.task_workspace_preference": "title_task_workspace_preference",
+	scheduleDefaultKey:                    "title_schedule_default_model",
 	"assistant.start_requested_tasks":     "title_start_requested_tasks", "assistant.launcher": "title_launcher", "assistant.limit_fallbacks": "title_limit_fallbacks", "assistant.rulebooks": "title_rulebooks",
 	"assistant.machine_fallbacks": "title_machine_fallbacks", "assistant.machine_fallback_minutes": "title_machine_fallback_minutes",
 	"assistant.recording_days": "title_recording_days", "assistant.recording_audio_days": "title_recording_audio_days", "assistant.recording_text_days": "title_recording_text_days", "assistant.delivery_gate": "title_delivery_gate", "assistant.done_needs_delivery": "title_done_needs_delivery",

@@ -1,4 +1,6 @@
 {
+  "title_schedule_default_model": "定期タスクの既定モデル",
+  "change_schedule_default_model": "定期タスクとフォローアップが専用の会話で使う既定モデル：{before} → {after}",
   "title_token_speed": "Android のアシスタント会話で生成速度を表示",
   "change_token_speed": "Android のアシスタント会話で生成速度を表示 ({before} → {after})",
   "title_phone_control": "スマートフォンの遠隔操作を許可",

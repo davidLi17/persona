@@ -50,7 +50,7 @@ func (s *Service) taskTarget(ctx context.Context, t Task, mainLauncher string) (
 	}
 	launcher, machine = mainLauncher, s.taskMachine(ctx, t)
 	if b, err := s.taskBinding(ctx, t, machine); err == nil {
-		launcher = strings.TrimPrefix(b.Provider, "launcher.")
+		launcher = strings.TrimPrefix(b.effective.Provider, "launcher.")
 	}
 	return machine, launcher, true
 }

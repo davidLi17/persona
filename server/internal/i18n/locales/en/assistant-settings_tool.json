@@ -1,4 +1,6 @@
 {
+  "title_schedule_default_model": "Default model for scheduled tasks",
+  "change_schedule_default_model": "Default model for scheduled tasks and follow-ups in their own conversations: {before} → {after}",
   "title_token_speed": "Show output speed in Android Assistant chats",
   "change_token_speed": "Show output speed in Android Assistant chats ({before} → {after})",
   "title_phone_control": "Allow remote phone control",
