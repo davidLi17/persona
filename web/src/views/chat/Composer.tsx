@@ -1382,7 +1382,7 @@ export const Composer = memo(function Composer({
             <span className="min-w-0 truncate">{t("chat-composer.blocked_hint", { label: blocked.label })}</span>
           </div>
         )}
-        <div data-dictating={dictating || undefined} className={cx("flex items-center gap-1 [@media(pointer:coarse)]:gap-2", dictating && "[&>*:not([data-dictation-control])]:!hidden")}>
+        <div data-dictating={dictating || undefined} className={cx("flex items-center gap-1 [@media(pointer:coarse)]:gap-2 @max-[420px]/composer:has-[[data-ask-advisor]]:gap-1!", dictating && "[&>*:not([data-dictation-control])]:!hidden")}>
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => e.target.files && void addFiles(e.target.files).finally(() => (e.target.value = ""))} />
           {/* cindy's +: bare until hover, as the model pill; it opens the + / @ panel (files, Plan mode, sessions…) */}
           <button
