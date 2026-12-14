@@ -145,7 +145,7 @@ func TestMain(m *testing.M) {
 		serveSecretUserExtensionForTest()
 		return
 	}
-	if os.Getenv("PERSONA_TEST_PLUGIN") == "ui" {
+	if os.Getenv("PERSONA_TEST_PLUGIN") == "ui" || os.Getenv("EXAMPLE_UI_TEST") == "1" {
 		serveUIExtensionForTest()
 		return
 	}

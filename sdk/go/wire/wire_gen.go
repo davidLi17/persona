@@ -1347,6 +1347,19 @@ type UIItem struct {
 	Group *UIGroup `json:"group,omitempty"`
 	// An optional custom Web page for a full-page placement. A static-only page needs no RPC runtime.
 	WebBundle *WebBundle `json:"web_bundle,omitempty"`
+	// Full pages and side panels only: the files a button of this page (action.upload) may take from the user.
+	Upload *UIUpload `json:"upload,omitempty"`
+}
+
+// UIUpload: the files a page takes from the user (docs "Files from the user"): the hub refuses any other type, a
+// larger file and more files at once, and hands the rest to ui.action as files.
+type UIUpload struct {
+	// File name extensions, lowercase with the dot (".epub").
+	Accept []string `json:"accept"`
+	// The most one file may be, in bytes (at most 1 GiB).
+	MaxBytes int `json:"max_bytes"`
+	// The most files one press takes (1 when not said).
+	MaxFiles int `json:"max_files,omitempty"`
 }
 
 // WebBundleTier: static pages have no action bridge. Privileged pages may declare named extension actions.
@@ -1733,6 +1746,17 @@ type UIParams struct {
 	Machine        *UIMachine     `json:"machine,omitempty"`
 	Launcher       *UILauncher    `json:"launcher,omitempty"`
 	Item           *UIInboxItem   `json:"item,omitempty"`
+	// ui.action only, for an action with upload: the files the user picked, in the order picked.
+	Files []UIFile `json:"files,omitempty"`
+}
+
+// UIFile: A file the user uploaded for an action (docs "Files from the user"): its name as the user's file was called
+// (no directories), its size in bytes, and where it is now, inside the extension's own data directory. The hub
+// deletes it when ui.action returns: move or copy it to keep it.
+type UIFile struct {
+	Name string `json:"name"`
+	Size int    `json:"size"`
+	Path string `json:"path"`
 }
 
 // UIImageParams: ui.image's parameters (UI version 6): the hub asks the extension for a picture it drew as a ref, for
@@ -2397,6 +2421,7 @@ var ButtonRoles = []string{"normal", "destructive"}
 
 // Placement: A slot in the apps an extension draws at (docs "UI slots"). extension_page is plugin_page's new name (UI
 // version 3): the hub takes both and answers the new API with extension_page, the old one with plugin_page.
+// side_panel is a page the Web opens in the right-hand panel beside any page; clients that do not know it ignore it.
 const (
 	PlacementPluginPage      = "plugin_page"
 	PlacementLauncherSection = "launcher_section"
@@ -2407,10 +2432,11 @@ const (
 	PlacementExtensionPage   = "extension_page"
 	PlacementWidget          = "widget"
 	PlacementCapsuleCard     = "capsule_card"
+	PlacementSidePanel       = "side_panel"
 )
 
 // Placements are the values of Placement, in order.
-var Placements = []string{"plugin_page", "launcher_section", "nav_page", "overview_card", "machine_section", "inbox_item", "extension_page", "widget", "capsule_card"}
+var Placements = []string{"plugin_page", "launcher_section", "nav_page", "overview_card", "machine_section", "inbox_item", "extension_page", "widget", "capsule_card", "side_panel"}
 
 // Size: how much room a view has: compact (a card), full (a page, a section), or for a widget the family it is drawn
 // for (WidgetFamily).
@@ -3396,6 +3422,10 @@ type Action struct {
 	// Open a page on top of this one instead of calling ui.action (an app of UI version 3; an older one calls ui.action
 	// with id).
 	Push *Push `json:"push,omitempty"`
+	// Ask the user for files first: the app offers the files the page's ui contribution declares in upload (manifest),
+	// uploads them to the hub, and sends this action with them; the extension gets them as files. An app that does not
+	// know it sends the action without files.
+	Upload bool `json:"upload,omitempty"`
 	// Values the action carries (UI version 4): sent with the page's and the component's values, these winning on a name
 	// they share. An older app sends none.
 	Values map[string]string `json:"values,omitempty"`
@@ -11093,6 +11123,7 @@ var newDef = map[string]func() any{
 	"MCPToolItem":                    func() any { return new(MCPToolItem) },
 	"PromptSectionItem":              func() any { return new(PromptSectionItem) },
 	"UIItem":                         func() any { return new(UIItem) },
+	"UIUpload":                       func() any { return new(UIUpload) },
 	"WebBundle":                      func() any { return new(WebBundle) },
 	"WebBundleActionMetadata":        func() any { return new(WebBundleActionMetadata) },
 	"WebBundleFile":                  func() any { return new(WebBundleFile) },
@@ -11117,6 +11148,7 @@ var newDef = map[string]func() any{
 	"ExtensionInfo":                  func() any { return new(ExtensionInfo) },
 	"InitializeResult":               func() any { return new(InitializeResult) },
 	"UIParams":                       func() any { return new(UIParams) },
+	"UIFile":                         func() any { return new(UIFile) },
 	"UIImageParams":                  func() any { return new(UIImageParams) },
 	"UIImage":                        func() any { return new(UIImage) },
 	"UIMachine":                      func() any { return new(UIMachine) },

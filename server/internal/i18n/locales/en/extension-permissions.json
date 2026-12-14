@@ -177,5 +177,9 @@
   "schedules_title": "Runs on a schedule",
   "schedules_more_title": "Runs on a new schedule",
   "schedule_item": "{title} ({rule})",
-  "notification_categories_title": "Sends these kinds of alerts"
+  "notification_categories_title": "Sends these kinds of alerts",
+  "slot_side_panel": "Panel beside any page on the web, kept open while you move between pages",
+  "uploads_title": "Takes files you choose",
+  "uploads_more_title": "Takes more files you choose",
+  "uploads_item": "{page}: {types}, up to {size} each"
 }

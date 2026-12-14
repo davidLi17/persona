@@ -301,6 +301,7 @@ export interface HubExtensionDetail extends HubExtension {
   /** The field (format machine) that picks the computers its program runs on; their rows say how it is there. */
   node_machines?: string;
   contributions?: Contribution[];
+  local_web_ui?: ExtensionWebUIAccess;
   depends?: DependencyState[];
   extension_pack?: PackMember[];
   /** A pack whose Enabled switch takes its installed members along (#1830); a hub before it switches the pack alone. */
@@ -351,6 +352,9 @@ export const changed = <T>(r: T): T => {
 };
 export const setExtensionEnabled = (id: string, enabled: boolean, cascade = false, client?: ScopedAssistantClient) =>
   extensionWrite(id, "enabled", { method: "PUT", json: { enabled, ...(cascade ? { cascade } : {}) } }, client).then(changed);
+export interface ExtensionWebUIAccess { side_panel: boolean; file_picker: boolean; chunk_upload: boolean }
+export const setExtensionWebUI = (id: string, access: ExtensionWebUIAccess, client: ScopedAssistantClient) =>
+  extensionWrite(id, "local-web-ui", { method: "PUT", json: access }, client).then(changed);
 export const setContribution = (id: string, point: string, cid: string, enabled: boolean, client?: ScopedAssistantClient) =>
   extensionWrite(id, `contributions/${enc(point)}/${enc(cid)}`, { method: "PUT", json: { enabled } }, client).then(changed);
 export const setExtensionAutoUpgrade = (id: string, auto: boolean, client?: ScopedAssistantClient) =>

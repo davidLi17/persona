@@ -174,5 +174,10 @@
   "entry_remove_body": "The entry and its saved secret are deleted when you save.",
   "entry_remove_confirm": "Remove entry",
   "setup_guide_button": "Setup guide",
-  "setup_guide_open_link": "Open link"
+  "setup_guide_open_link": "Open link",
+  "local_web_ui": "Web extension features",
+  "local_web_side_panel": "Persistent side panel",
+  "local_web_file_picker": "Choose files",
+  "local_web_chunk_upload": "Chunked uploads",
+  "local_web_upload_hint": "File uploads need both Choose files and Chunked uploads turned on."
 }
