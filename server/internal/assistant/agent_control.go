@@ -1532,7 +1532,10 @@ func (s *Service) reportNowSignal(ctx context.Context, t Todo, machine, session,
 	if len(associationPR) > 0 {
 		g.DeliveryAssociationPR = associationPR[0]
 	}
-	if !s.prepareSupervisorReport(ctx, &g, immediate) && !s.deliverReportingReport(ctx, t, g) {
+	if !immediate && effectiveKind != upReportProgress && s.reportsMidTurn(ctx, machine, session) {
+		g.NotBefore = now.Add(reportStopHold) // it waits for its Agent's stop, to go out with it (releaseReportsLocked)
+	}
+	if !s.deliverReportingReport(ctx, t, g) {
 		s.signal(g)
 	}
 	progress := TaskProgress{Evidence: append([]string(nil), evidence...), Kind: effectiveKind, Step: step, Steps: steps, Text: clip(oneLine(text), 200), At: now.UTC(),
@@ -1572,32 +1575,14 @@ func (s *Service) reportNowSignal(ctx context.Context, t Todo, machine, session,
 		"other work in the task; stop when you cannot go on.", nil
 }
 
-// prepareSupervisorReport keeps a working Agent's report for its stop. A late report
-// for a stop already told only updates the task and feed (true). Match the exact
-// session row too, since a new turn may start before its start event reaches us.
-func (s *Service) prepareSupervisorReport(ctx context.Context, g *superviseSignal, immediate bool) bool {
-	if g.Machine == "" || g.Session == "" || g.Report == upReportProgress || g.DeliveryAssociationPR != "" {
+// reportsMidTurn: the Agent that reports is in the middle of a turn, so the turn's end signal follows its report
+// (reportStopHold). One that is not working, or not known, has no stop coming: its report goes out as it always did.
+func (s *Service) reportsMidTurn(ctx context.Context, machine, session string) bool {
+	if machine == "" || session == "" || s.noReportHold {
 		return false
 	}
-	row, ok := s.session(ctx, g.Machine, g.Session)
-	if !ok {
-		return false
-	}
-	if row.State == proto.StateWorking {
-		if !immediate && !s.noReportHold {
-			g.NotBefore = g.At.Add(reportStopHold)
-		}
-		return false
-	}
-	e, ok := s.turnOf(ctx, g.Todo)
-	if !ok || e.Machine != g.Machine || e.Session != g.Session || g.At.Before(e.Work) || !s.taskWorkCurrent(g.Todo, e.Work) {
-		return false
-	}
-	if !e.sameRow(row) && !(e.Rev == 0 && !e.Seen.IsZero() && row.UpdatedAt.Equal(e.Seen)) {
-		return false
-	}
-	g.JudgedIdleKey = e.judgedIdleKey()
-	return g.JudgedIdleKey != "" && e.Signal.Told != nil
+	c, ok := s.session(ctx, machine, session)
+	return ok && c.State == proto.StateWorking
 }
 
 // deliverReportingReport sends g to an active reporting conversation through the same notice path as its quiet tasks:

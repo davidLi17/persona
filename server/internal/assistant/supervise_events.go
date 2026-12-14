@@ -262,7 +262,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		}
 		detail += "）"
 	}
-	s.signal(superviseSignal{Todo: t.ID, Kind: sigIdle, Key: key, JudgedIdleKey: key, Detail: detail})
+	s.signal(superviseSignal{Todo: t.ID, Kind: sigIdle, Key: key, Detail: detail})
 }
 
 // closedSince: task id is closed now (accepted, cancelled, closed by hand), or a review accepted or cancelled it after

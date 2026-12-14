@@ -263,14 +263,6 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 	b.last = now
 	b.mu.Unlock()
 	for _, g := range list {
-		// A report can arrive while the previous digest is delivering the stop. Only a
-		// confirmed receipt covers it. A failed delivery still retries both together.
-		if g.Kind == sigReport && g.JudgedIdleKey != "" {
-			if e, ok := s.turnOf(ctx, g.Todo); ok && e.judgedIdleKey() == g.JudgedIdleKey && e.Signal.Told != nil {
-				s.ackSupervisePending([]superviseSignal{g})
-				continue
-			}
-		}
 		if next := s.currentSupervisorSignal(g); next.To != g.To {
 			s.replaceSupervisePending(g, next)
 			g = next

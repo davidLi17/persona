@@ -172,15 +172,6 @@ func (sig *turnSignal) matches(g superviseSignal) bool {
 	return err == nil && ordinaryReviewKey(at) == stored
 }
 
-func (e taskTurn) judgedIdleKey() string {
-	if e.State != turnDone || e.Judged == nil || e.Judged.Err != "" || e.Judged.Skip != "" ||
-		e.Signal == nil || e.Signal.Kind != sigIdle || e.Signal.Handoff ||
-		e.Signal.Key != e.Work.UTC().Format(time.RFC3339Nano) {
-		return ""
-	}
-	return e.Signal.Key
-}
-
 // replayTurnSignal queues only the still-current, untold ledger signal. Recovery can wait on Inbox I/O while
 // another turn is taken or judged: replay must never use signal's normal path to replace that newer ledger entry.
 func (s *Service) replayTurnSignal(todo string, expected taskTurn) {
@@ -202,7 +193,7 @@ func (s *Service) replayTurnSignal(todo string, expected taskTurn) {
 	// Keep the ledger lock until queued, so an obsolete replay cannot replace a newer pending signal.
 	// The digest releases its mutex before consulting or marking the turn ledger.
 	g := superviseSignal{Todo: todo, Kind: sig.Kind, Key: sig.Key, Machine: sig.Machine, Recipient: sig.Recipient, Detail: sig.Detail, Handoff: sig.Handoff,
-		JudgeDown: sig.JudgeDown, JudgedIdleKey: current.judgedIdleKey()}
+		JudgeDown: sig.JudgeDown}
 	if d := current.deferredAction(); d != nil && d.ResultID != "" && sig.Kind == sigReview && sig.Key == d.signalKey() {
 		if d.Outcome != "" {
 			return
