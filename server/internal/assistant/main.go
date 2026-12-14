@@ -389,7 +389,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	var svc *Service
 	var ext *extmgr.Manager
 	// ConfigFile: its usage section (the account-pool gateways and their keys) is the devices', read and written there.
-	devs := devices.New(devices.Options{Edition: build.Edition, PackageHub: func() *bus.Client { return bh.Client() }, Store: database, ConfigFile: o.ConfigFile, TailcatKey: o.TailcatKey, ManagerID: o.ID,
+	devs := devices.New(extensionNodeCallbacks(devices.Options{Edition: build.Edition, PackageHub: func() *bus.Client { return bh.Client() }, Store: database, ConfigFile: o.ConfigFile, TailcatKey: o.TailcatKey, ManagerID: o.ID,
 		Logf:         log.New(stderr, "devices: ", log.LstdFlags).Printf,
 		ProjectState: func(st devicewire.States) devicewire.States { return svc.logicalProjectStates(st) },
 		Answer: func(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
@@ -414,7 +414,6 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		// The extensions' part of a node's connection and its events (internal/extmgr).
 		Own: func(ctx context.Context, machine string) map[string]json.RawMessage { return ext.Own(ctx, machine) },
 		OnConnected: func(machine string) {
-			ext.NodeConnected(machine)
 			if svc != nil {
 				svc.NodeConnected(ctx, machine)
 			}
@@ -462,7 +461,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 			if svc != nil {
 				svc.invalidateDevicesList()
 			}
-		}}})
+		}}}, func(machine string) { ext.NodeConnected(machine) }))
 	// The run-time module switch (the modules settings row), read once here, before the extensions: the kernel and every
 	// provider seam (moduleswitch) get the same list, so a module switched off is absent as one built out.
 	assistantStore := repositorystore.New(database)

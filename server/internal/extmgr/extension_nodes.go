@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
@@ -56,6 +58,8 @@ type extensionNodes struct {
 	pkgLocks map[string]*pkgLockEntry
 	// syncing: one sync at a time per machine.
 	syncing map[string]*sync.Mutex
+	// recovery joins overlapping connection/lease notifications; settings changes keep their own full sync.
+	recovery singleflight.Group
 }
 
 type nodePackage struct {
@@ -613,6 +617,17 @@ func (ps *extensions) nodeSnapshotCurrent(all []*extension.Extension) bool {
 	return true
 }
 
+// resyncExtensionNodes restores the programs after a connection or lease recovers.
+func (h *Manager) resyncExtensionNodes(ctx context.Context, m *Machine) error {
+	if h.extensions == nil {
+		return nil
+	}
+	_, err, _ := h.extensions.nodes.recovery.Do(m.cfg.ID, func() (any, error) {
+		return nil, h.syncExtensionNodes(ctx, m)
+	})
+	return err
+}
+
 // syncExtensionNodes makes m run what it should of plugins' programs, and nothing else.
 func (h *Manager) syncExtensionNodes(ctx context.Context, m *Machine) error {
 	ps := h.extensions
@@ -924,9 +939,24 @@ func (h *Manager) renewMachineLeases(ctx context.Context, m *Machine, known, unk
 		}
 	}
 	renew(unknown, left) // the grant stays what it was: nothing is extended on unknown readiness
-	if m.nodePackageRetryDue() {
-		go h.syncExtensionNodes(ctx, m)
+	if m.nodePackageRetryDue() || h.extensions.machineHasLeaseExpired(m.cfg.ID, known) {
+		go h.resyncExtensionNodes(ctx, m)
 	}
+}
+
+func (ps *extensions) machineHasLeaseExpired(machine string, ids []string) bool {
+	if ps == nil {
+		return false
+	}
+	pn := &ps.nodes
+	pn.mu.Lock()
+	defer pn.mu.Unlock()
+	for _, id := range ids {
+		if pn.states[id][machine].State == "lease_expired" {
+			return true
+		}
+	}
+	return false
 }
 
 // leaseEligibility is nodeRunsOn with the registry's readiness from memory (ready): eligible, or unknown when the

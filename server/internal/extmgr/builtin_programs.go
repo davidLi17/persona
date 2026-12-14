@@ -37,7 +37,7 @@ func (h *Manager) reconcileNodePrograms(ctx context.Context, m *Machine) {
 	for _, connected := range builtinConnected {
 		go connected(h, ctx, m)
 	}
-	go h.syncExtensionNodes(ctx, m)    // plugins' programs on this computer (extension_nodes.go)
+	go h.resyncExtensionNodes(ctx, m)  // plugins' programs on this computer (extension_nodes.go)
 	go h.syncAgentSkills(ctx, m, true) // the skills its Agents get (agent_skills.go)
 }
 
