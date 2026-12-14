@@ -129,7 +129,9 @@ const (
 	QueuedMost = 10 * time.Minute // the message is not in the conversation yet: it waits behind another turn
 	// AnswerSettle is how long a turn read as over without words at its end is read again before it counts as one
 	// without an answer: the node says a turn is over a moment before its last words are in the transcript.
-	AnswerSettle  = 10 * time.Second
+	AnswerSettle = 10 * time.Second
+	// InFlightMost allows legacy transcripts without a closing duration to settle after inactivity.
+	InFlightMost  = 3 * time.Minute
 	MissingAfter  = 3 * time.Minute // the conversation is not listed (closed, deleted)
 	OfflineGrace  = time.Minute
 	HeldIdleMost  = 10 * time.Minute // a held run's background work ended without a word
@@ -298,6 +300,10 @@ type Reading struct {
 	// Completed: the last answered turn's items end in the assistant's words and carry a closing turn_duration
 	// marker belonging to that turn, proving it finished cleanly before a subsequent restart or offline blip.
 	Completed bool
+	// InFlight: the last meaningful item is a tool call/result without a closing duration.
+	InFlight bool
+	// LastItemAt is the latest timestamp within this run's last turn (zero for undated transcripts).
+	LastItemAt time.Time
 	// Unrelated: an ordinary user turn followed a held run, rather than the background wake it was waiting for.
 	Unrelated bool
 }
@@ -327,6 +333,9 @@ func (r *Run) Decide(rd Reading, l Look) *Result {
 	held := l.Background > 0
 	if r.Held && rd.Unrelated {
 		return &Result{Quiet: true, End: EndUnrelated, Last: rd.Last, History: rd.History, Rescanned: rd.Rescanned}
+	}
+	if rd.InFlight && rd.Stopped == "" && !l.Failed && !l.Offline && !rd.LastItemAt.IsZero() && l.Now.Sub(rd.LastItemAt) < InFlightMost {
+		return nil // an idle session status can arrive before the tools and final answer finish
 	}
 	if strings.TrimSpace(rd.Answer) == "" {
 		switch {

@@ -148,6 +148,9 @@ func (s *Service) checkChannelRun(id string) (unrelated bool) {
 	}
 	res := snap.Decide(rd, look)
 	if res == nil {
+		c.mu.Lock()
+		prog.unsettled = time.Time{} // tool activity invalidates a settle mark taken before this wait
+		c.mu.Unlock()
 		return
 	}
 	if res.Note != "" && channel.Placeholder(res.Answer) {
@@ -306,12 +309,15 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	sink, err := s.sinkFor(ctx, r.Channel)
+	if err == nil && sink == nil {
+		err = errNoChannel // the plugin can be between starts; no send has been attempted
+	}
 	if err != nil {
 		if s.answerAgain(prog, now) {
 			s.logf("channels: %s: where to answer: %v; trying again", r.ID, err)
 			return
 		}
-		s.logf("channels: %s: where to answer: %v; giving up on it", r.ID, err)
+		s.logf("channels: %s: where to answer: %v; giving up on it: its answer (%d bytes) is not sent", r.ID, err, len(res.Answer))
 	}
 	if sink != nil {
 		quiet := res.Quiet || strings.TrimSpace(res.Answer) == "" && res.Note == "" && snap.Held

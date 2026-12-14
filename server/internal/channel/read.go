@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -169,14 +170,16 @@ func readTurnPass(ctx context.Context, src ItemSource, r *Run, startAfter int, r
 	}
 	words := endsInWords(tail)
 	return Reading{
-		Answer:    strings.Join(out, "\n\n"),
-		Found:     true,
-		Last:      after,
-		History:   history,
-		Rescanned: rescan,
-		Stopped:   Stopped(tail),
-		Words:     words,
-		Completed: words && lastTurnCompleted(tail),
+		Answer:     strings.Join(out, "\n\n"),
+		Found:      true,
+		Last:       after,
+		History:    history,
+		Rescanned:  rescan,
+		Stopped:    Stopped(tail),
+		Words:      words,
+		Completed:  words && lastTurnCompleted(tail),
+		InFlight:   inFlight(tail),
+		LastItemAt: lastItemAt(tail),
 	}, firstTo, true, nil
 }
 
@@ -314,6 +317,35 @@ func UnrelatedHeldTurn(items []proto.Item) bool {
 		}
 	}
 	return false
+}
+
+// inFlight ignores thinking and compaction, which can occur inside a tool turn.
+// A duration closes that turn even when it ends without text.
+func inFlight(items []proto.Item) bool {
+	for i := len(items) - 1; i >= 0; i-- {
+		it := items[i]
+		switch {
+		case it.Kind == proto.KindThinking, it.Kind == proto.KindText && strings.TrimSpace(it.Text) == "",
+			it.Kind == proto.KindNotice && it.Task == nil && compaction(it):
+			continue
+		case isTurnDuration(it):
+			return false
+		case it.Kind == proto.KindToolUse || it.Kind == proto.KindToolResult:
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+func lastItemAt(items []proto.Item) time.Time {
+	var at time.Time
+	for _, it := range items {
+		if it.TS.After(at) {
+			at = it.TS
+		}
+	}
+	return at
 }
 
 // endsInWords: the last of items that says anything is the assistant's text (a turn that ended with its answer).

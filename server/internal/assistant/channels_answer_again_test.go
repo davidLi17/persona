@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // endedRunHub is a run whose turn is over (not working) and whose transcript ends on a tool result: its last words
@@ -153,5 +154,102 @@ func TestSettleWaitStartsAgainAfterWorking(t *testing.T) {
 	s.checkChannelRun(r.ID)
 	if len(*sent) != 0 || r.Asked() {
 		t.Fatalf("the old wait counted: sent %v, asked %v", *sent, r.Asked())
+	}
+}
+
+// An idle session can still be inside a tool call or an automatic compaction.
+func TestChannelReplyWaitsForRecentToolActivity(t *testing.T) {
+	s, h, sent, r, clock := endedRunHub(t)
+	at := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
+	h.items = append(h.items[:1],
+		proto.Item{ID: "a2", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "Checking."},
+		proto.Item{ID: "t3", Seq: 3, Role: "assistant", Kind: proto.KindToolUse, TS: at},
+		proto.Item{ID: "r4", Seq: 4, Role: "user", Kind: proto.KindToolResult, TS: at},
+		proto.Item{ID: "n5", Seq: 5, Role: "system", Kind: proto.KindNotice, Text: transcript.CompactedNotice, TS: at})
+	s.checkChannelRun(r.ID)
+	clock(channel.AnswerSettle + time.Second)
+	s.checkChannelRun(r.ID)
+	if len(*sent) != 0 || r.Asked() {
+		t.Fatalf("tool work was answered early: sent %v, asked %v", *sent, r.Asked())
+	}
+	h.items = append(h.items,
+		proto.Item{ID: "a6", Seq: 6, Role: "assistant", Kind: proto.KindText, Text: "Finished checking."},
+		proto.Item{ID: "d7", Seq: 7, Role: "system", Kind: "turn_duration"})
+	s.checkChannelRun(r.ID)
+	s.checkChannelRun(r.ID)
+	if len(*sent) != 1 || (*sent)[0]["text"] != "Finished checking." || (*sent)[0]["reply_to"] != "m9" || len(s.channelRuns("examplechat")) != 0 {
+		t.Fatalf("final answer = %v, runs %+v", *sent, s.channelRuns("examplechat"))
+	}
+}
+
+// Fresh tool work invalidates a settle mark made before it started.
+func TestChannelReplySettleRestartsAfterToolWait(t *testing.T) {
+	for _, end := range []string{"duration", "inactive"} {
+		t.Run(end, func(t *testing.T) {
+			s, h, sent, r, clock := endedRunHub(t)
+			s.checkChannelRun(r.ID)
+			at := time.Date(2026, 11, 6, 10, 0, 30, 0, time.UTC)
+			h.items = append(h.items,
+				proto.Item{ID: "a4", Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "Checking."},
+				proto.Item{ID: "t5", Seq: 5, Role: "assistant", Kind: proto.KindToolUse, TS: at},
+				proto.Item{ID: "r6", Seq: 6, Role: "user", Kind: proto.KindToolResult, TS: at})
+			clock(30 * time.Second)
+			s.checkChannelRun(r.ID)
+			if end == "duration" {
+				h.items = append(h.items, proto.Item{ID: "d7", Seq: 7, Role: "system", Kind: "turn_duration"})
+				clock(time.Second)
+			} else {
+				clock(4 * time.Minute)
+			}
+			s.checkChannelRun(r.ID)
+			if len(*sent) != 0 || r.Asked() {
+				t.Fatalf("old settle mark survived tool work: sent %v, asked %v", *sent, r.Asked())
+			}
+			h.items = append(h.items, proto.Item{ID: "a8", Seq: 8, Role: "assistant", Kind: proto.KindText, Text: "Final answer."})
+			s.checkChannelRun(r.ID)
+			if len(*sent) != 1 || (*sent)[0]["text"] != "Final answer." {
+				t.Fatalf("final answer = %v", *sent)
+			}
+		})
+	}
+}
+
+// No send has been attempted while the plugin is absent. Recovery must keep the
+// original reply destination and send ref, and timeout must leave a useful log.
+func TestChannelReplyWaitsForMissingPlugin(t *testing.T) {
+	for _, recover := range []bool{true, false} {
+		t.Run(map[bool]string{true: "recovers", false: "expires"}[recover], func(t *testing.T) {
+			s, h, sent, r, clock := endedRunHub(t)
+			logged := noMainLog(s)
+			missing := true
+			h.answerApp(AppChannels, ChannelsList, func(json.RawMessage) (any, error) {
+				if missing {
+					return map[string]any{}, nil
+				}
+				return map[string]any{"channels": []channel.View{{ID: "examplechat", Kind: channel.KindIM, Source: channel.SourcePlugin,
+					Installed: true, State: channel.StateConnected}}}, nil
+			})
+			h.items = append(h.items, proto.Item{ID: "a4", Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "Final answer."})
+			s.forgetChannelList()
+			s.checkChannelRun(r.ID)
+			if len(*sent) != 0 || len(s.channelRuns("examplechat")) != 1 || logged("trying again") != 1 {
+				t.Fatalf("missing plugin lost answer: sent %v, runs %+v", *sent, s.channelRuns("examplechat"))
+			}
+			missing = !recover
+			s.forgetChannelList()
+			clock(channelAnswerTries)
+			s.checkChannelRun(r.ID)
+			s.checkChannelRun(r.ID)
+			if len(s.channelRuns("examplechat")) != 0 {
+				t.Fatal("completed run retained")
+			}
+			if recover {
+				if len(*sent) != 1 || (*sent)[0]["text"] != "Final answer." || (*sent)[0]["reply_to"] != "m9" || (*sent)[0]["ref"] != "examplechat_m9:0" {
+					t.Fatalf("recovery sent %v", *sent)
+				}
+			} else if len(*sent) != 0 || logged("its answer (13 bytes) is not sent") != 1 {
+				t.Fatalf("timeout sent %v without an answer-loss log", *sent)
+			}
+		})
 	}
 }
