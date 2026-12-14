@@ -11,6 +11,34 @@ import (
 	"testing"
 )
 
+// The first tool loaded during module registration used to panic on Windows
+// checkouts. Exercise the actual template, including its shared language text.
+func TestMCPWindowsCheckout(t *testing.T) {
+	const name = "mcp/agents/a2a_cancel"
+	raw, err := files.ReadFile(name + ".md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lf := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	for _, ending := range []string{"\r\n", "\n"} {
+		set := newTemplateSet()
+		if err := set.parseSource(name, []byte(strings.ReplaceAll(lf, "\n", ending))); err != nil {
+			t.Fatal(err)
+		}
+		for _, lang := range []string{"", "en", "ja"} {
+			got := set.render(name, MCPData{Lang: lang}) + "\n"
+			desc, rest, ok := strings.Cut(got, schemaFence)
+			schema, closed := strings.CutSuffix(rest, "\n```\n")
+			if !ok || !closed || !json.Valid([]byte(schema)) || strings.Contains(got, "\r") {
+				t.Fatalf("invalid MCP schema fence or line endings for %q with %q", lang, ending)
+			}
+			if desc != Tool("a2a_cancel", lang).Description {
+				t.Fatalf("description changed for %q with %q", lang, ending)
+			}
+		}
+	}
+}
+
 // Recorded from the unlocalized upstream tool inventory, including task_plan
 // ownership (#13362), agent_supervise leader adoption (#13357), default
 // cross-machine/cross-harness A2A subagent launches (#14215), and the Agent
