@@ -58,6 +58,34 @@ afterEach(async () => {
 });
 
 describe("ManagerModulesPanel", () => {
+  it("keeps the switch off while a live briefing finishes, then refreshes the actual state", async () => {
+    setRoster(makeRoster([{ id: "work", name: "Work", online: true }], "work"));
+    let view: AssistantModulesView = { enabled: [], disabled: [], opt_in: [], loaded: ["briefing"], hot_reload: ["briefing"], restart_required: false };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+      if (init?.method === "PUT") view = { ...view, disabled: ["briefing"], draining: ["briefing"] };
+      return Response.json(view);
+    });
+    act(() => root.render(<ManagerModulesPanel manager="work" />));
+    await settle();
+    const row = host.querySelector<HTMLElement>('[data-manager-module="briefing"]')!;
+    expect(row.textContent).toContain(t("settings-integrations.module_hot_reload_hint"));
+    vi.useFakeTimers();
+    try {
+      const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
+      await click(toggle);
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect(row.textContent).toContain(t("settings-features.module_draining_hint"));
+      expect(row.hasAttribute("data-module-pending-restart")).toBe(false);
+      view = { ...view, loaded: [], draining: [] };
+      await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+      await settle();
+      expect(row.textContent).toContain(t("settings-labs.module_status_off"));
+      expect(row.textContent).not.toContain(t("settings-features.module_draining_hint"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("loads Manager modules, saves switches with pending-restart guidance, restarts and reloads, and never touches localStorage", async () => {
     let view: AssistantModulesView = {
       enabled: [],

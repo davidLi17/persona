@@ -129,8 +129,8 @@ func TestSwitchedOffBriefingModuleIsAbsent(t *testing.T) {
 	}
 	f := newFakeHub().withMachine()
 	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), ModulesOff: off}))
-	if s.modules.Loaded("briefing") || s.briefingOn() || s.modules.Skipped("briefing") != "switched off" {
-		t.Fatalf("loaded %+v, skipped %q", s.modules.Modules(), s.modules.Skipped("briefing"))
+	if k := s.currentModules(); k.Loaded("briefing") || s.briefingOn() || k.Skipped("briefing") != "switched off" {
+		t.Fatalf("loaded %+v, skipped %q", k.Modules(), k.Skipped("briefing"))
 	}
 	assertBriefingAbsent(t, s)
 	if _, err := s.updateSettings(ctx, func(v *Settings) error { note := "kept apart"; v.Notes = &note; return nil }); err != nil {
@@ -161,11 +161,16 @@ func assertBriefingAbsent(t *testing.T, s *Service) {
 	if _, err := s.moduleSettingGet("assistant.briefing_waits")(ctx); err == nil {
 		t.Error("the hidden setting answered a get")
 	}
+	laterStatus := http.StatusNotFound
+	if s.briefSwitch.offView != nil {
+		// The retained route can still settle earlier cards. Unknown IDs conflict.
+		laterStatus = http.StatusConflict
+	}
 	for _, tc := range []struct {
 		path   string
 		status int
 	}{
-		{"/api/v1/later/old/handled", http.StatusNotFound},
+		{"/api/v1/later/old/handled", laterStatus},
 		{"/api/v1/todos/review/accept", http.StatusBadRequest}, // still served: requires asked_at
 	} {
 		w := httptest.NewRecorder()

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -253,6 +254,28 @@ func (k *Kernel) take(h *host) error {
 		k.jobs[name] = job
 	}
 	k.jobOrder = append(k.jobOrder, h.jobOrder...)
+	return nil
+}
+
+// WithoutScheduleFacts returns an admission view sharing all registrations except
+// the facts provider and its settings. Its sole route settles existing cards.
+func (k *Kernel) WithoutScheduleFacts(id string) *Kernel {
+	for _, m := range k.loaded {
+		if m.ID != id || !m.HotReload || len(m.Schedules) != 1 || m.Schedules[0] != modapi.ScheduleFactsName ||
+			len(m.MCPTools) != 0 || len(m.BackgroundJobs) != 0 || k.facts == nil || k.facts.Runner == nil {
+			continue
+		}
+		off := *k
+		off.loaded = slices.DeleteFunc(k.Modules(), func(info modapi.Info) bool { return info.ID == id })
+		off.skipped = maps.Clone(k.skipped)
+		off.skipped[id] = "switched off"
+		off.facts = nil
+		off.settings = maps.Clone(k.settings)
+		for _, key := range m.Settings {
+			delete(off.settings, key)
+		}
+		return &off
+	}
 	return nil
 }
 

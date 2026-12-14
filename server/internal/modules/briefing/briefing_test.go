@@ -17,7 +17,7 @@ import (
 
 func TestManifest(t *testing.T) {
 	info := Module{}.Info()
-	if info.ID != "briefing" || info.API != modapi.API || info.Origin != modapi.OriginBuiltin {
+	if !info.HotReload || info.ID != "briefing" || info.API != modapi.API || info.Origin != modapi.OriginBuiltin {
 		t.Fatalf("manifest: %+v", info)
 	}
 	if len(info.Settings) != 1 || info.Settings[0] != SettingKey || len(info.Schedules) != 1 || info.Schedules[0] != modapi.ScheduleFactsName {

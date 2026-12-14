@@ -2,6 +2,7 @@
   "$schema": "../../../../schema/module.schema.json",
   "id": "briefing",
   "api": 1,
+  "hot_reload": true,
   "origin": "builtin",
   "categories": ["apps"],
   "tier": "featured",

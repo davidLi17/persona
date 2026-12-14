@@ -11,7 +11,6 @@ import (
 )
 
 var cliResidentTools = []string{
-	consultAdvisor,
 	"ask_user", "ask_user_withdraw", "task_plan", "task_review", "agents_list",
 	"agent_read", "agent_send", "todo_get", "todo_update", "view_show", "supervision_finish",
 }

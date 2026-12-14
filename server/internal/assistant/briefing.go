@@ -13,7 +13,8 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
-// Scheduled routines use the loaded schedule facts runner, when present.
+// Generation uses the runner captured at dispatch. Delivery and late card
+// callbacks keep the same session index even after a switch.
 
 type (
 	briefFacts = modapi.BriefSnapshot
@@ -52,7 +53,7 @@ func briefScheduleRun(r ScheduleRun) modapi.BriefScheduleRun {
 }
 
 func (s *Service) briefStart(ctx context.Context, t Task, now time.Time) string {
-	r, ok := s.briefingRunner()
+	r, ok := factsRunner(s.taskModules(t))
 	if !ok {
 		return ""
 	}
@@ -60,7 +61,7 @@ func (s *Service) briefStart(ctx context.Context, t Task, now time.Time) string 
 }
 
 func (s *Service) briefReportStart(ctx context.Context, t Task, now time.Time) string {
-	r, ok := s.briefingRunner()
+	r, ok := factsRunner(s.taskModules(t))
 	if !ok {
 		return ""
 	}
@@ -68,13 +69,13 @@ func (s *Service) briefReportStart(ctx context.Context, t Task, now time.Time) s
 }
 
 func (s *Service) briefSent(run ScheduleRun) {
-	if r, ok := s.briefingRunner(); ok {
+	if r, ok := factsRunner(s.modules); ok {
 		r.Sent(briefScheduleRun(run))
 	}
 }
 
 func (s *Service) briefOf(session string) *briefRun {
-	r, ok := s.briefingRunner()
+	r, ok := factsRunner(s.modules)
 	if !ok {
 		return nil
 	}
@@ -82,7 +83,7 @@ func (s *Service) briefOf(session string) *briefRun {
 }
 
 func (s *Service) briefClaim(session, asked, turn string, cut bool) (*briefRun, bool) {
-	r, ok := s.briefingRunner()
+	r, ok := factsRunner(s.modules)
 	if !ok {
 		return nil, false
 	}
@@ -90,7 +91,7 @@ func (s *Service) briefClaim(session, asked, turn string, cut bool) (*briefRun, 
 }
 
 func (s *Service) briefFailure(session, asked string, cut bool) bool {
-	r, ok := s.briefingRunner()
+	r, ok := factsRunner(s.modules)
 	if !ok {
 		return false
 	}
@@ -98,14 +99,14 @@ func (s *Service) briefFailure(session, asked string, cut bool) bool {
 }
 
 func (s *Service) briefFallback(ctx context.Context, scheduled ScheduleRun, t Task, m Device) {
-	if r, ok := s.briefingRunner(); ok {
+	if r, ok := factsRunner(s.modules); ok {
 		t = taskWithNoticeOrigin(t, scheduled)
 		r.Fallback(ctx, briefScheduleRun(scheduled), s.briefTaskInfo(ctx, t), modapi.BriefDevice{ID: m.ID, Name: m.Name})
 	}
 }
 
 func (s *Service) briefNotStarted(ctx context.Context, t Task, failed ScheduleRun, retry bool) {
-	if r, ok := s.briefingRunner(); ok {
+	if r, ok := factsRunner(s.modules); ok {
 		t = taskWithNoticeOrigin(t, failed)
 		r.NotStarted(ctx, s.briefTaskInfo(ctx, t), briefScheduleRun(failed), retry)
 	}
@@ -121,7 +122,7 @@ func taskWithNoticeOrigin(t Task, run ScheduleRun) Task {
 }
 
 func (s *Service) briefPush(session string, l i18n.Lang, report bool) string {
-	r, ok := s.briefingRunner()
+	r, ok := factsRunner(s.modules)
 	if !ok {
 		return ""
 	}
@@ -129,7 +130,7 @@ func (s *Service) briefPush(session string, l i18n.Lang, report bool) string {
 }
 
 func (s *Service) briefReached(session string) {
-	if r, ok := s.briefingRunner(); ok {
+	if r, ok := factsRunner(s.modules); ok {
 		r.Reached(session)
 	}
 }
@@ -165,7 +166,7 @@ func (s *Service) postBriefMirror(ctx context.Context, to assistantwire.LarkMirr
 }
 
 func (s *Service) scheduleCards(f *briefFacts, label, answer, header, openLabel, openURL string) ([]modapi.BriefCardPage, string, []string) {
-	r, ok := s.briefingRunner()
+	r, ok := factsRunner(s.modules)
 	if !ok {
 		return nil, "", nil
 	}

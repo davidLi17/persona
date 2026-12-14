@@ -1,8 +1,6 @@
 package assistant
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
 	"slices"
 
@@ -24,6 +22,8 @@ func (s *Service) getModulesHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.settingsTarget(w, r, false) {
 		return
 	}
+	s.moduleWrites.Lock()
+	defer s.moduleWrites.Unlock()
 	sw, err := s.storedModuleSwitch(r.Context())
 	if err != nil {
 		apierr.Write(w, http.StatusInternalServerError, err)
@@ -53,21 +53,14 @@ func (s *Service) putModuleHTTP(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.module_switch_unknown", i18n.Args{"id": in.Module}))
 		return
 	}
-	st, ok := s.store().(interface {
-		UpdateSetting(context.Context, string, func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error)
-	})
+	st, ok := s.store().(moduleUpdater)
 	if !ok {
 		apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("assistant-profile.module_switch_unavailable"))
 		return
 	}
-	var sw ModuleSwitch
-	_, err := st.UpdateSetting(r.Context(), modulesKey, func(raw json.RawMessage) (json.RawMessage, error) {
-		if len(raw) != 0 {
-			if err := json.Unmarshal(raw, &sw); err != nil {
-				return nil, err
-			}
-		}
-		before := canonicalModuleSwitch(sw)
+	s.moduleWrites.Lock()
+	defer s.moduleWrites.Unlock()
+	sw, err := s.updateModuleSwitchLocked(r.Context(), st, func(sw ModuleSwitch) (ModuleSwitch, error) {
 		matches := func(id string) bool { return id == in.Module }
 		sw.Enabled = slices.DeleteFunc(sw.Enabled, matches)
 		sw.Disabled = slices.DeleteFunc(sw.Disabled, matches)
@@ -79,11 +72,7 @@ func (s *Service) putModuleHTTP(w http.ResponseWriter, r *http.Request) {
 				sw.Enabled = append(sw.Enabled, in.Module)
 			}
 		}
-		sw = canonicalModuleSwitch(sw)
-		if before.equal(sw) {
-			return nil, nil
-		}
-		return json.Marshal(sw)
+		return sw, nil
 	})
 	if err != nil {
 		apierr.Write(w, http.StatusInternalServerError, err)
@@ -98,8 +87,17 @@ func (s *Service) writeModuleSwitchView(w http.ResponseWriter, r *http.Request, 
 		apierr.Write(w, http.StatusInternalServerError, err)
 		return
 	}
+	k, draining := s.moduleView()
+	var hot, finishing []string
+	if s.briefSwitch.offView != nil {
+		hot = []string{briefingID}
+	}
 	loaded := []string{}
-	for _, mod := range s.modules.Modules() {
+	if draining {
+		finishing = []string{briefingID}
+		loaded = append(loaded, briefingID)
+	}
+	for _, mod := range k.Modules() {
 		loaded = append(loaded, mod.ID)
 	}
 	slices.Sort(loaded)
@@ -112,6 +110,7 @@ func (s *Service) writeModuleSwitchView(w http.ResponseWriter, r *http.Request, 
 	slices.Sort(next)
 	apierr.WriteJSON(w, assistantwire.ModuleSwitchView{
 		Enabled: append([]string{}, sw.Enabled...), Disabled: sw.Disabled, OptIn: optIn, Loaded: loaded,
-		RestartRequired: !s.modules.MatchesSwitch(off), EnabledAfterRestart: next,
+		HotReload: hot, Draining: finishing,
+		RestartRequired: !k.MatchesSwitch(off), EnabledAfterRestart: next,
 	})
 }

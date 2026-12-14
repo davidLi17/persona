@@ -30,7 +30,7 @@ import (
 // kernel (internal/assistant/kernel), which loads those compiled in (internal/modules/all) and switched on.
 
 // modulesKey is the settings row that switches built-in modules: {"disabled": ["<id>", …], "enabled": ["<id>", …]}.
-// A module switched off is not loaded at the manager's next start, as if it were not compiled in; its settings stay
+// Briefing switches live. Other changes apply at startup. Settings of disabled modules stay
 // stored, hidden. An opt-in module (modapi.OptInModules) is off unless enabled names it.
 const modulesKey = "modules"
 
@@ -91,7 +91,7 @@ func (sw ModuleSwitch) off(optIn []string) []string {
 
 // ReadModuleSwitch reads the modules settings row: the ids of the modules switched off, built-in ones, client-only
 // ones (modapi.ClientModules) and those installed extensions may supply (modapi.ExtensionModules). The manager reads it
-// once, when it starts (main.go), and hands it to New, so the switch takes effect at the next start; New itself reads
+// at startup (main.go) and hands it to New. Live changes are published after a successful write. New itself reads
 // no database. A row that cannot be read switches nothing off but the opt-in modules.
 func ReadModuleSwitch(ctx context.Context, st Store, logf func(format string, args ...any)) []string {
 	return readModuleSwitchFor(ctx, st, kernel.Builtin(), logf)
@@ -226,8 +226,7 @@ func (s *Service) validateSwitchModule(modID string, optIn []string) error {
 		"; modules from extensions: " + strings.Join(extensionModuleIDs(), ", "))
 }
 
-// setModuleSwitch prepares a validated, owner-approved change of the runtime module switch. The manager reads this row
-// only at startup, so saving never pretends to change the modules in the running process.
+// setModuleSwitch prepares a validated settings change.
 func (s *Service) setModuleSwitch(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 	var next ModuleSwitch
 	if err := json.Unmarshal(raw, &next); err != nil {
@@ -270,7 +269,7 @@ func (s *Service) setModuleSwitch(ctx context.Context, raw json.RawMessage) (*ow
 	return &ownChange{cardText: func(l i18n.Lang) string {
 		return i18n.T(l, "assistant-settings_tool.change_modules", i18n.Args{"before": string(beforeJSON), "after": string(afterJSON)})
 	}, apply: func(ctx context.Context) (string, error) {
-		if err := st.PutSetting(ctx, modulesKey, next); err != nil {
+		if err := s.replaceModuleSwitch(ctx, st, before, next); err != nil {
 			return "", err
 		}
 		return i18n.T(s.lang(ctx), "assistant-settings_tool.modules_saved", i18n.Args{"after": string(afterJSON)}), nil
@@ -311,12 +310,22 @@ func (s *Service) loadModules(mods []modapi.Module, off []string) {
 		return routes.check(proposed)
 	}
 	s.modulesOff = slices.Clone(off)
+	// Register briefing once even on an off start. Its manifest opts in to
+	// live changes and its only route processes previously delivered cards.
+	live := slices.ContainsFunc(mods, func(m modapi.Module) bool {
+		info := m.Info()
+		return info.ID == briefingID && info.HotReload && len(info.MCPTools) == 0 && len(info.BackgroundJobs) == 0
+	})
 	s.modules = kernel.NewWithOptions(mods, kernel.LoadOptions{
-		Off:   func(id string) bool { return slices.Contains(off, id) },
+		Off:   func(id string) bool { return slices.Contains(off, id) && !(live && id == briefingID) },
 		Logf:  s.logf,
 		Check: check,
 		Ports: s.modulePorts(),
 	})
+	if live {
+		s.briefSwitch.offView = s.modules.WithoutScheduleFacts(briefingID)
+		s.briefSwitch.off = s.briefSwitch.offView != nil && slices.Contains(off, briefingID)
+	}
 	for _, pattern := range s.modules.HubRoutes() {
 		handler, _ := s.modules.HubRoute(pattern)
 		s.handle(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -325,7 +334,7 @@ func (s *Service) loadModules(mods []modapi.Module, off []string) {
 			handler(w, r.WithContext(larkhost.WithLayer(r.Context(), s.larkModule)))
 		})
 	}
-	s.logf("modules: loaded %s", loadedModules(s.modules))
+	s.logf("modules: loaded %s", loadedModules(s.currentModules()))
 }
 
 // reservedCoreToolNames are names a module may not take, whether a conditional core tool is enabled now or later.
@@ -415,7 +424,7 @@ func loadedModules(k *kernel.Kernel) string {
 // a module built out is unknown to the kernel and the list would announce it.
 func (s *Service) moduleFeatures() []string {
 	out := []string{modulesFeature}
-	for _, m := range s.modules.Modules() {
+	for _, m := range s.currentModules().Modules() {
 		if m.Feature != "" && !slices.Contains(out, m.Feature) {
 			out = append(out, m.Feature)
 		}
@@ -526,7 +535,7 @@ func unavailableModuleSetting(key string) error {
 // moduleSettingGet is persona_settings' get of a module setting: the value in force.
 func (s *Service) moduleSettingGet(key string) func(ctx context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
-		m, ok := s.modules.Setting(key)
+		m, ok := s.currentModules().Setting(key)
 		if !ok {
 			return "", unavailableModuleSetting(key)
 		}
@@ -540,7 +549,7 @@ func (s *Service) moduleSettingGet(key string) func(ctx context.Context) (string
 // automatic path; switch-off keeps the module's effective-value no-op behavior.
 func (s *Service) moduleSettingSet(key, cardKey, applied string) func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 	return func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-		m, ok := s.modules.Setting(key)
+		m, ok := s.currentModules().Setting(key)
 		if !ok {
 			return nil, unavailableModuleSetting(key)
 		}
@@ -596,7 +605,12 @@ func (s *Service) moduleSettingSet(key, cardKey, applied string) func(ctx contex
 // briefingWaits are the wait rules of the routine facts' module for the settings v; false when no module gives the
 // routine facts (the briefing is off or not compiled in).
 func (s *Service) briefingWaits(v Settings) (modapi.WaitRules, bool) {
-	f, ok := s.modules.ScheduleFacts()
+	k, draining := s.moduleView()
+	// In-flight collection may still be asking for its wait rows.
+	if draining {
+		k = s.modules
+	}
+	f, ok := k.ScheduleFacts()
 	if !ok {
 		return nil, false
 	}
@@ -606,15 +620,11 @@ func (s *Service) briefingWaits(v Settings) (modapi.WaitRules, bool) {
 // briefingOn says whether a module gives the routine facts: without one a routine with facts on opens with none, and
 // a daily report with the north star's lines alone.
 func (s *Service) briefingOn() bool {
-	_, ok := s.modules.ScheduleFacts()
+	_, ok := s.currentModules().ScheduleFacts()
 	return ok
 }
 
 // briefingRunner returns the loaded briefing module's runtime runner, or false when the module is off or built out.
 func (s *Service) briefingRunner() (modapi.ScheduleFactsRunner, bool) {
-	f, ok := s.modules.ScheduleFacts()
-	if !ok || f.Runner == nil {
-		return nil, false
-	}
-	return f.Runner, true
+	return factsRunner(s.currentModules())
 }

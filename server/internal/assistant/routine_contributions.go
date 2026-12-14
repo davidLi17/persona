@@ -17,18 +17,19 @@ func (s *Service) prepareRoutineFacts(ctx context.Context, task *Task, at time.T
 	if !task.Facts && !task.Report {
 		return false
 	}
+	s.admitBriefing(task)
 	var lang string
 	if source, ok := s.ext.(modapi.RoutineContributionSource); ok {
 		day := at.In(s.location(ctx)).Format(time.DateOnly)
 		lang = string(s.botLang(ctx))
 		task.routineContributions = source.RoutineContributions(ctx, day, lang)
 	}
-	includeAgedDecisions := task.Facts && task.Repeat == repeatDaily && s.briefingOn()
+	includeAgedDecisions := task.Facts && task.Repeat == repeatDaily && s.briefingFor(*task)
 	if includeAgedDecisions {
 		task.agedDecisions = s.agedDecisionBrief(ctx, at)
 	}
 	var base string
-	runner, _ := s.briefingRunner()
+	runner, _ := factsRunner(s.taskModules(*task))
 	if preflight, ok := runner.(modapi.ScheduleFactsPreflight); ok && skip != nil && task.agedDecisions == "" {
 		var skipped bool
 		base, skipped = preflight.StartUnlessQuiet(ctx, s.briefTaskInfo(ctx, *task), at, skip)
@@ -51,7 +52,7 @@ const routineContributionNoticePrefix = "feed_routine_contributions_"
 // report-only run or a build without the briefing module, use a plain conversation
 // notice. One durable ID covers retries and a manager restart for the same occurrence.
 func (s *Service) writeRoutineContributionNotice(run ScheduleRun, task Task) {
-	if len(task.routineContributions) == 0 || task.Facts && s.briefingOn() {
+	if len(task.routineContributions) == 0 || task.Facts && s.briefingFor(task) {
 		return
 	}
 	var sources []string

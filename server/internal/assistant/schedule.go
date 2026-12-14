@@ -120,6 +120,7 @@ type Task struct {
 	RunIf  *routineCheck `json:"run_if,omitempty"`
 	// factsText is the run's facts as the model is given them (briefing.go); set on the copy a run is made from, never stored.
 	factsText string
+	briefing  *briefingAdmission
 	// quietOK: this run may end as nothing to report (schedule_quiet.go); set on the copy a run is made from, never stored.
 	quietOK bool
 	// Contributions belong to this run snapshot and never enter the stored routine.
@@ -3074,6 +3075,12 @@ func (s *Service) runReservedTask(t Task, due, now time.Time, manual, retried bo
 		return s.runTerminalFollowup(ctx, t, run, due, now, manual)
 	}
 	t, model, err := s.taskRunSnapshot(ctx, t)
+	draftHandedOff := false
+	defer func() {
+		if !draftHandedOff {
+			s.finishBriefing(t)
+		}
+	}()
 	run.Kind, run.Title = t.kind(), t.label()
 	if t.TodoID != "" && t.Repeat != repeatOnce {
 		run.TodoProgress = &ScheduleTodoAssessment{TodoID: t.TodoID, State: "pending"}
@@ -3166,7 +3173,6 @@ func (s *Service) runReservedTask(t Task, due, now time.Time, manual, retried bo
 		before, _ := s.scheduledTodoSnapshot(ctx, t, run)
 		t.todoBefore = &before
 	}
-	draftHandedOff := false
 	startRun := func(m *Device) {
 		draftHandedOff = true
 		taskRunCompatibilityEvidence(ctx, &run)
@@ -3514,7 +3520,7 @@ func (s *Service) oneOffFailed(ctx context.Context, t Task, run ScheduleRun) {
 // retry the unchanged parameters automatically.
 func (s *Service) oneOffNotStarted(ctx context.Context, t Task, run ScheduleRun, cause error) {
 	retry := !taskConfigurationRefusal(cause)
-	if (t.Facts || t.Report) && s.briefingOn() {
+	if (t.Facts || t.Report) && s.briefingFor(t) {
 		s.briefNotStarted(ctx, t, run, retry)
 		return
 	}
@@ -3783,7 +3789,9 @@ func (s *Service) startScheduledRunTracked(run ScheduleRun, t Task, m *Device, d
 	delete(s.sched.waitTold, t.ID) // it runs again: a later wait on the user is news again
 	s.sched.mu.Unlock()
 	if t.Facts || t.Report {
-		s.briefSent(run)
+		if s.briefingFor(t) {
+			s.briefSent(run)
+		}
 		s.writeAgedDecisionBrief(run, t)
 		s.writeRoutineContributionNotice(run, t)
 	}
@@ -3805,6 +3813,7 @@ func (s *Service) startScheduledRunTracked(run ScheduleRun, t Task, m *Device, d
 		s.endRound(run.MachineID, run.SessionID, t.ID) // no watcher to see its turn end: its plans ask
 		// There's no watcher to confirm success. Discard the draft so the next run reads only the last saved note.
 		s.takeTaskStateDraft(t.stateRunKey)
+		s.finishBriefing(t)
 		return
 	}
 	s.registerFailureNoticeRun(t, run) // before the watcher: an earlier pending run orders a later outcome
@@ -3829,6 +3838,7 @@ func (s *Service) startScheduledRunTracked(run ScheduleRun, t Task, m *Device, d
 
 func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...scheduledRunWatch) {
 	defer s.takeTaskStateDraft(t.stateRunKey)
+	defer func() { s.finishBriefing(t) }()
 	s.registerFailureNoticeRun(t, run) // a directly watched run (tests, an older path) is ordered too
 	var watch scheduledRunWatch
 	if len(opts) > 0 {
@@ -3930,7 +3940,7 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 		if t.PageID != "" {
 			s.pageChanged(t.PageID, pageStatus)
 		}
-		if t.Facts {
+		if t.Facts && s.briefingFor(t) {
 			s.briefReached(run.SessionID) // the briefing is in its conversation, whether or not a push follows
 		}
 		s.finishScheduledTodo(ctx, t, run)
@@ -3959,7 +3969,7 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 	}
 	run.backoffCode = schedulebackoff.Code(cmp.Or(sessionTurnErrorCode(failedSession), failedSession.TurnErrorCode), turnErrorCode(full))
 	s.logf("task %s run %s failed: %s", t.ID, run.ID, text)
-	briefing := (t.Facts || t.Report) && s.briefingOn()
+	briefing := (t.Facts || t.Report) && s.briefingFor(t)
 	streak := s.updateRun(run, runFailed, text, briefing || t.PageID != "")
 	run.Status, run.Error = runFailed, text
 	s.finishScheduledTodo(ctx, t, run)
@@ -3968,6 +3978,9 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 		s.pageChanged(t.PageID, pageStatus)
 	case briefing:
 		s.briefFallback(ctx, run, t, m)
+		// Retry delays can last hours. A retry is a fresh dispatch.
+		s.finishBriefing(t)
+		t.briefing = nil
 	case failureNoticeTracked(t, run):
 		// A streak notice that already went out covers this run too; otherwise this is the first, or a changed, error.
 		s.settleFailureNoticeFailure(ctx, t, run, text, streak)
