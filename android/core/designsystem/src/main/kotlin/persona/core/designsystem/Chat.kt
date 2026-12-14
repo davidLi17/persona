@@ -688,14 +688,28 @@ private fun GlassComposerToolbar(
     toolbarEnd: (@Composable RowScope.() -> Unit)?,
     trailing: @Composable RowScope.() -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        leading?.invoke(this)
-        if (toolbarEnd != null) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                Row(verticalAlignment = Alignment.CenterVertically, content = toolbarEnd)
-            }
-        } else Spacer(Modifier.weight(1f))
-        if (hasTrailing) trailing()
+    // Keep the action targets intact. On a crowded phone give the model its own line
+    // instead of shrinking it below a readable width or dropping it from the toolbar.
+    Layout(content = {
+        Row(verticalAlignment = Alignment.CenterVertically) { leading?.invoke(this) }
+        Row(verticalAlignment = Alignment.CenterVertically) { toolbarEnd?.invoke(this) }
+        Row(verticalAlignment = Alignment.CenterVertically) { if (hasTrailing) trailing() }
+    }) { (start, model, end), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val left = start.measure(loose)
+        val right = end.measure(loose.offset(horizontal = -left.width))
+        val remaining = constraints.maxWidth - left.width - right.width
+        val stacked = remaining < Tokens.Size.box120.roundToPx()
+        val pill = model.measure(if (stacked) loose else loose.copy(maxWidth = remaining))
+        val actions = maxOf(left.height, right.height)
+        val height = if (stacked) actions + pill.height else maxOf(actions, pill.height)
+        layout(constraints.maxWidth, height) {
+            val row = if (stacked) actions else height
+            left.placeRelative(0, (row - left.height) / 2)
+            right.placeRelative(constraints.maxWidth - right.width, (row - right.height) / 2)
+            val endX = if (stacked) constraints.maxWidth else constraints.maxWidth - right.width
+            pill.placeRelative(endX - pill.width, if (stacked) actions else (row - pill.height) / 2)
+        }
     }
 }
 

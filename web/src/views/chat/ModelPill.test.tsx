@@ -88,7 +88,7 @@ describe("the pill's states", () => {
     expect(desktop).toContain('title="Claude Code · Opus 5.5 · Claude Desktop · High"');
   });
 
-  it("takes the composer card's widths: its words' width under 600, a step smaller under 520, the mark and chevron alone under 420", () => {
+  it("takes the composer card's widths: its words' width under 600, a step smaller under 520, model and effort instead of the mark under 420", () => {
     const html = markup(<ModelPill current={opus} onOpen={() => {}} />);
     const root = /^<button[^>]*class="([^"]*)"/.exec(html)![1];
     expect(root).toContain("max-w-[min(320px,100%)]");
@@ -97,18 +97,18 @@ describe("the pill's states", () => {
     expect(root).not.toMatch(/@max-\[600px\]\/composer:w-\[/);
     expect(root).toContain("shrink");
     expect(root).toContain("@max-[520px]/composer:text-[12px]");
-    expect(root).toContain("@max-[420px]/composer:w-[64px]");
+    expect(root).not.toContain("@max-[420px]/composer:w-[64px]");
     const name = /<span title="Opus 5.5" class="([^"]*)"/.exec(html)![1];
     expect(name).toContain("@max-[600px]/composer:max-w-[108px]");
-    expect(name).toContain("@max-[420px]/composer:hidden");
+    expect(name).not.toContain("@max-[420px]/composer:hidden");
     expect(name).toContain("shrink-[1000]"); // the name gives way before the effort
-    // the engine's mark stays under 420 px, with the chevron
-    expect(classOf(html, 'data-pill-engine="claude"')).not.toContain("@max-[420px]/composer:hidden");
-    // narrow, the effort may truncate (the engine and effort stay; the name gives way first)
-    expect(classOf(html, "data-pill-effort")).toContain("@max-[600px]/composer:truncate");
+    expect(classOf(html, 'data-pill-engine="claude"')).toContain("@max-[420px]/composer:hidden");
+    expect(classOf(html, "data-pill-effort")).toContain("@max-[420px]/composer:before:content-");
   });
 
   it("narrow, a name drops its bracketed qualifier instead of being cut; the tooltip keeps it all (audit item 50)", () => {
+    expect(pillShortName("Claude Opus 5.5")).toBe("Opus 5.5");
+    expect(pillShortName("claude-opus-5-5")).toBe("Opus 5.5");
     expect(pillShortName("Default (recommended)")).toBe("Default");
     expect(pillShortName("GPT-5 (beta)")).toBe("GPT-5");
     expect(pillShortName("Opus 5.5")).toBe("Opus 5.5");
@@ -120,7 +120,7 @@ describe("the pill's states", () => {
     expect(pillShortName("Sonnet 4.5 [1m]")).not.toBe(pillShortName("Sonnet 4.5"));
     const html = markup(<ModelPill current={{ ...opus, model: "Opus 5.5 (1M context)" }} onOpen={() => {}} />);
     const name = /<span title="Opus 5.5 \(1M context\)" class="([^"]*)"/.exec(html)![1];
-    expect(name).toContain("@max-[420px]/composer:hidden");
+    expect(name).not.toContain("@max-[420px]/composer:hidden");
     const full = /<span class="([^"]*)">Opus 5.5 \(1M context\)<\/span>/.exec(html)![1];
     expect(full).toContain("@max-[600px]/composer:hidden");
     const short = classOf(html, "data-pill-short");
@@ -146,14 +146,14 @@ describe("the pill's states", () => {
     expect(html).toContain(`title="Codex · 5.5 · gateway · High · ${t("chat-sessiondialogs.speed_fast")}"`);
   });
 
-  it("loading or failed, the pill keeps its 64 px under 420 px: only a waiting switch makes it grow there", () => {
+  it("loading or failed, the compact pill takes the width of the status", () => {
     for (const html of [
       markup(<ModelPill current={{ engine: "claude", provider: "gateway" }} loading onOpen={() => {}} />),
       markup(<ModelPill current={{ engine: "claude", provider: "gateway" }} failed onOpen={() => {}} />),
     ]) {
       const root = /^<button[^>]*class="([^"]*)"/.exec(html)![1];
-      expect(root).toContain("@max-[420px]/composer:w-[64px]");
-      expect(root).not.toContain("@max-[420px]/composer:w-auto");
+      expect(root).not.toContain("@max-[420px]/composer:w-[64px]");
+      expect(root).toContain("@max-[420px]/composer:w-auto");
     }
   });
 
@@ -194,7 +194,6 @@ describe("the pill's states", () => {
     const html = markup(<ModelPill current={opus} pending={next} onOpen={() => {}} />);
     expect(html).toMatch(/data-pill-target[^>]*>work<\/span>/);
     expect(html).toContain('data-agent-mark="claude"'); // the target's engine
-    // under 420 px the clock, the mark and the chevron: wider than the plain pill's 64 px
     expect(html).toContain("@max-[420px]/composer:w-auto");
     expect(html).not.toContain("@max-[420px]/composer:w-[64px]");
     expect(html).toContain(`title="${t("chat-modelpill.current_and_next", { current: "Claude Code · Opus 5.5 · gateway · High", next: "Claude Code · GLM 5.3 · work · High" })}"`);

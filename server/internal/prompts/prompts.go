@@ -60,7 +60,14 @@ func (s *templateSet) parse(name string) error {
 	if err != nil {
 		return err
 	}
-	t, err := s.root.New(name).Parse(strings.TrimSuffix(string(raw), "\n"))
+	return s.parseSource(name, raw)
+}
+
+func (s *templateSet) parseSource(name string, raw []byte) error {
+	// go:embed preserves checkout line endings. Normalize the source before
+	// dropping the editor newline so MCP schema fences survive Windows builds.
+	source := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	t, err := s.root.New(name).Parse(strings.TrimSuffix(source, "\n"))
 	if err != nil {
 		return err
 	}
