@@ -120,6 +120,13 @@ export function useDetailModuleLifecycle(
       }
     : null;
 
+  const draining = lifecycle?.hotReload && !lifecycle.enabled && lifecycle.loaded && !saving;
+  useEffect(() => {
+    if (!draining || !model) return;
+    const timer = window.setInterval(() => model.refresh(), 3000);
+    return () => window.clearInterval(timer);
+  }, [draining, model]);
+
   const toggle = useCallback(async (nextOn: boolean) => {
     if (!serverLifecycle || !serverLifecycle.compiled || saving || isRestarting) return;
     const id = serverLifecycle.module_id;
@@ -336,7 +343,10 @@ export function ModuleLifecycleManagementRow({
   const { lifecycle, saving, saveError, conflictNotice, isRestarting, toggle } = ctl;
   if (!lifecycle) return null;
 
-  const badge = !lifecycle.compiled ? (
+  const finishing = lifecycle.hotReload && !lifecycle.enabled && lifecycle.loaded;
+  const badge = finishing ? (
+    <Pill tone="orange">{t("settings-features.module_draining")}</Pill>
+  ) : !lifecycle.compiled ? (
     <Pill>{t("settings-integrations.module_uncompiled_badge")}</Pill>
   ) : lifecycle.restartRequired ? (
     <Pill tone="orange">{t("settings-integrations.restart_pending_badge")}</Pill>
@@ -346,7 +356,7 @@ export function ModuleLifecycleManagementRow({
     <Pill>{t("settings-labs.module_status_off")}</Pill>
   );
 
-  const hint = !lifecycle.compiled
+  const hint = finishing ? t("settings-features.module_draining_hint") : !lifecycle.compiled
     ? (lifecycle.reason || t("settings-integrations.module_uncompiled_hint"))
     : lifecycle.reason || (lifecycle.restartRequired
       ? (lifecycle.enabled ? t("settings-labs.module_saved_on_pending_restart") : t("settings-labs.module_saved_off_pending_restart"))

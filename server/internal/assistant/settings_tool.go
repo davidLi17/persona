@@ -289,7 +289,7 @@ func (c *ownChange) card(l i18n.Lang) string {
 func (s *Service) ownSettings() []ownSetting {
 	// A module's setting is listed only while its module is loaded (modules.go): its value stays stored, hidden.
 	return slices.DeleteFunc(s.allOwnSettings(), func(o ownSetting) bool {
-		_, loaded := s.modules.Setting(o.Key)
+		_, loaded := s.currentModules().Setting(o.Key)
 		return moduleSettingKeys[o.Key] && !loaded
 	})
 }
@@ -313,7 +313,7 @@ func (s *Service) allOwnSettings() []ownSetting {
 		s.hiddenDirSetting(),
 		s.blockedHerdrSessionsSetting(),
 		{Setting: Setting{Key: modulesKey, Title: "Built-in modules", Actions: getSet,
-			About: "built-in feature modules switched off, and the opt-in ones switched on; a change applies when the manager next starts, not to the running process",
+			About: "built-in feature modules switched off, and the opt-in ones switched on; briefing switches live after current work finishes, other modules apply at the next manager start",
 			Value: `{"disabled": ["<module id>", …], "enabled": ["<opt-in module id>", …]}; null or empty lists restore the default: every compiled-in module but the opt-in ones (execution-pools)`},
 			get: s.getModuleSwitch, set: s.setModuleSwitch},
 		{Setting: Setting{Key: standingAuthorizationsKey, Title: "Standing authorizations", Actions: getSet,

@@ -320,6 +320,10 @@ func init() {
 		h.bus.mu.Lock()
 		changed := c.presence.PendingRestart != p.PendingRestart
 		c.presence.PendingRestart = p.PendingRestart
+		if features, _ := capabilityList(p.Features); slices.Contains(features, managerModulesMarker) && !slices.Equal(c.presence.Features, features) {
+			c.presence.Features = features
+			changed = true
+		}
 		h.bus.mu.Unlock()
 		if changed {
 			h.tellManagers()

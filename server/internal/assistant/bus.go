@@ -114,6 +114,7 @@ type BusHub struct {
 	// pendingRestart: true while this manager has detected a replaced binary on disk and is waiting for idle before
 	// restarting (carried on manager.hello and live manager.status events).
 	pendingRestart atomic.Bool
+	statusMu       sync.Mutex
 
 	// deltas are the text a followed conversation writes (session.delta), the latest one per conversation: one waits
 	// in events for each at most, so they never crowd out the others (bus_events.go).
@@ -325,7 +326,18 @@ func (b *BusHub) SetPendingRestart(pending bool) {
 	if b.pendingRestart.Swap(pending) == pending {
 		return
 	}
-	_ = b.client.Notify(assistantwire.EventManagerStatus, assistantwire.ManagerStatus{PendingRestart: pending})
+	b.PublishManagerStatus()
+}
+
+// PublishManagerStatus serializes feature reports with binary restart updates.
+func (b *BusHub) PublishManagerStatus() {
+	b.statusMu.Lock()
+	defer b.statusMu.Unlock()
+	status := assistantwire.ManagerStatus{PendingRestart: b.pendingRestart.Load()}
+	if b.opts.Features != nil && b.service() != nil {
+		status.Features = b.opts.Features()
+	}
+	_ = b.client.Notify(assistantwire.EventManagerStatus, status)
 }
 
 // CredentialRevoked checks the hub's credential status for a kept message's sender.
@@ -393,10 +405,10 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 	// An update on this connection follows the hello already delivered to the managers.
 	b.helloKept(conn)
 	reported.seal()
-	if b.pendingRestart.Load() && ctx != nil {
+	if (b.pendingRestart.Load() || b.opts.Features != nil) && ctx != nil {
 		go func() {
 			if b.client.Wait(ctx) == nil {
-				_ = b.client.Notify(assistantwire.EventManagerStatus, assistantwire.ManagerStatus{PendingRestart: b.pendingRestart.Load()})
+				b.PublishManagerStatus()
 			}
 		}()
 	}

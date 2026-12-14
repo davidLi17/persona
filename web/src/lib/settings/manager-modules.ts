@@ -11,6 +11,8 @@ export interface AssistantModulesView {
   disabled: string[];
   opt_in: string[];
   loaded: string[];
+  hot_reload?: string[];
+  draining?: string[];
   enabled_after_restart?: string[];
   restart_required: boolean;
 }
@@ -31,6 +33,8 @@ function normalizeView(raw: Partial<AssistantModulesView> | null | undefined): A
     disabled: stringList(raw?.disabled),
     opt_in: stringList(raw?.opt_in),
     loaded: stringList(raw?.loaded),
+    hot_reload: raw?.hot_reload && stringList(raw.hot_reload),
+    draining: raw?.draining && stringList(raw.draining),
     enabled_after_restart: raw?.enabled_after_restart && stringList(raw.enabled_after_restart),
     restart_required: raw?.restart_required === true,
   };

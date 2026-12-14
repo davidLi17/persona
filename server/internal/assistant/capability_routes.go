@@ -92,13 +92,19 @@ func writeCapabilityUnavailable(w http.ResponseWriter) {
 }
 
 func (s *Service) capabilityModules(savedOff, off []string) []integrationcatalog.ModuleState {
-	modules := s.modules
+	modules, draining := s.moduleView()
 	manifests := modules.Manifests()
 	out := make([]integrationcatalog.ModuleState, 0, len(manifests))
 	for _, manifest := range manifests {
 		id := manifest.ID
-		state := integrationcatalog.NewModuleState(manifest, !slices.Contains(savedOff, id), modules.Loaded(id),
-			slices.Contains(s.modulesOff, id), modules.Skipped(id) != "" && modules.Skipped(id) != "switched off")
+		loaded, appliedOff := modules.Loaded(id), slices.Contains(s.modulesOff, id)
+		manifest.HotReload = id == briefingID && s.briefSwitch.offView != nil
+		if manifest.HotReload {
+			loaded = loaded || draining
+			appliedOff = !loaded
+		}
+		state := integrationcatalog.NewModuleState(manifest, !slices.Contains(savedOff, id), loaded,
+			appliedOff, modules.Skipped(id) != "" && modules.Skipped(id) != "switched off")
 		state.NeedsTasksKernel = !slices.Contains(savedOff, id) && slices.Contains(off, id)
 		out = append(out, state)
 	}

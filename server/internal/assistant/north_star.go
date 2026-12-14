@@ -1084,7 +1084,7 @@ func (b briefNorthStar) body(lines []string) modapi.BriefBodyNorthStar {
 // north star's lines alone, keeping no snapshot for a fallback.
 func (s *Service) runFacts(ctx context.Context, t Task, now time.Time) string {
 	switch {
-	case !s.briefingOn():
+	case !s.briefingFor(t):
 		if t.Report {
 			return s.northStarRunFacts(ctx, now)
 		}

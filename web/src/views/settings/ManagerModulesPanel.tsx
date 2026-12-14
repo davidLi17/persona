@@ -82,7 +82,9 @@ function ManagerModuleRow({
   const meta = describeManagerModule(id);
   const { enabled, loaded, pendingRestart, saving } = setting;
 
-  const badge = pendingRestart ? (
+  const badge = setting.draining ? (
+    <Pill tone="orange">{t("settings-features.module_draining")}</Pill>
+  ) : pendingRestart ? (
     <Pill tone="orange">{t("settings-labs.module_pending_restart_badge")}</Pill>
   ) : enabled && loaded ? (
     <Pill tone="green">{t("settings-labs.personal_todos_status_active")}</Pill>
@@ -90,7 +92,9 @@ function ManagerModuleRow({
     <Pill>{t("settings-labs.module_status_off")}</Pill>
   );
 
-  const note = setting.needsKernel ? t("settings-features.module_requires_tasks_kernel") : enabled && !loaded
+  const note = setting.draining ? t("settings-features.module_draining_hint")
+    : setting.hotReload ? t("settings-integrations.module_hot_reload_hint")
+    : setting.needsKernel ? t("settings-features.module_requires_tasks_kernel") : enabled && !loaded
     ? t("settings-labs.module_saved_on_pending_restart")
     : !enabled && loaded
       ? t("settings-labs.module_saved_off_pending_restart")
@@ -393,7 +397,7 @@ function ManagerModulesBody({ manager }: { manager: string }) {
                         icon="retry"
                         testId="manager-modules-restart-button"
                         busy={isRestarting}
-                        disabled={isRestarting}
+                        disabled={isRestarting || Boolean(view?.draining?.length)}
                         onClick={() => {
                           clearRestartError();
                           setConfirmOpen(true);

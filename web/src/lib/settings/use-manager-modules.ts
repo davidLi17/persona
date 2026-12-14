@@ -37,6 +37,8 @@ export interface ManagerModuleSetting {
   enabled: boolean;
   loaded: boolean;
   pendingRestart: boolean;
+  hotReload?: boolean;
+  draining?: boolean;
   needsKernel: boolean;
   saving: boolean;
 }
@@ -213,6 +215,12 @@ export function useManagerModules(manager: string, refreshKey?: boolean, opts?: 
   useEffect(() => {
     if (autoLoad) void control.reload();
   }, [control, refreshKey, autoLoad]);
+  const draining = Boolean(read.view?.draining?.length);
+  useEffect(() => {
+    if (!autoLoad || !draining || change) return;
+    const timer = window.setTimeout(() => void control.reload(), 3000);
+    return () => window.clearTimeout(timer);
+  }, [control, autoLoad, draining, change, read]);
 
   return {
     ...read,
@@ -223,7 +231,9 @@ export function useManagerModules(manager: string, refreshKey?: boolean, opts?: 
       const loaded = read.view.loaded.includes(id);
       const next = saving ? enabled : read.view.enabled_after_restart?.includes(id) ?? enabled;
       const needsKernel = enabled && !next && (id === "task-workspace" || id === "personal-todos");
-      return { enabled, loaded, pendingRestart: next !== loaded, needsKernel, saving };
+      const hotReload = read.view.hot_reload?.includes(id);
+      return { enabled, loaded, pendingRestart: !hotReload && next !== loaded, needsKernel, saving,
+        hotReload, draining: read.view.draining?.includes(id) };
     },
     savingModule: change?.id ?? null,
     restartRequired: read.view?.restart_required === true,

@@ -154,7 +154,8 @@ const (
 
 // ManagerStatus is EventManagerStatus's params: live runtime status a connected manager reports to the hub's roster.
 type ManagerStatus struct {
-	PendingRestart bool `json:"pending_restart"`
+	Features       []string `json:"features,omitempty"`
+	PendingRestart bool     `json:"pending_restart"`
 }
 
 // TodoAnswerDelivery is EventTodoAnswerDelivery's params (#25289): how the way to its Agent ended for an owner's answer

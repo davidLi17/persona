@@ -124,8 +124,10 @@ type Service struct {
 
 	toolVisibility   toolVisibilityBook
 	blockerReconcile todoBlockerReconciler
-	// modules are the feature modules loaded (modules.go); nil, none.
-	modules *kernel.Kernel
+	// Keep registrations for the manager lifetime. New work uses currentModules().
+	moduleWrites sync.Mutex
+	briefSwitch  briefingSwitch
+	modules      *kernel.Kernel
 	// moduleSwitch is the same list as the provider seams read it (moduleswitch): recording's and Lark's layers.
 	moduleSwitch    moduleswitch.Set
 	modulesOff      []string // the ids the modules setting switched off at start (loadModules): built-in and client-only
