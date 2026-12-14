@@ -60,6 +60,12 @@ func assertScopedHandoff(t *testing.T, prompt string) {
 // Every assignment keeps its own work and asks the main conversation for other Workers.
 func assertHandoffContract(t *testing.T, prompt string) {
 	t.Helper()
+	for _, want := range []string{"In every `report_to_supervisor` call", "做完了", "没做完", "what remains or is blocking you",
+		"first stop your background commands and watchers, then report with `kind=done` and end the turn immediately"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("missing completion instructions: %q", want)
+		}
+	}
 	for _, want := range []string{"Complete this assignment yourself in this session", "Only the main conversation and scheduled tasks may assign Workers", "use `report_to_supervisor`"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("handoff note lacks %q: %s", want, prompt)

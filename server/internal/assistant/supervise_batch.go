@@ -71,26 +71,10 @@ func (s *Service) supervisionBatchInterval(ctx context.Context) time.Duration {
 // legacy shared last-message gap, so one recipient cannot hold up another. New routine signals make one scheduling pass
 // after the ordinary gather, where gateDigestBatches assigns their recipient's deadline.
 func digestWaitWithBatch(now, last time.Time, pending []superviseSignal, p superviseTimings, batch time.Duration) (time.Duration, bool) {
-	if batch <= 0 {
-		return digestWait(now, last, pending, p)
+	if batch > 0 {
+		last = time.Time{} // use each recipient's batchUntil instead of the shared gap
 	}
-	var due time.Time
-	for _, g := range pending {
-		at := superviseGatherAt(g, p.gather)
-		if g.NotBefore.After(at) {
-			at = g.NotBefore
-		}
-		if batch > 0 && !g.immediate() && g.batchUntil.After(at) {
-			at = g.batchUntil
-		}
-		if due.IsZero() || at.Before(due) {
-			due = at
-		}
-	}
-	if due.IsZero() {
-		return 0, false
-	}
-	return max(0, due.Sub(now)), true
+	return digestWait(now, last, pending, p)
 }
 
 // supervisionBatchDeferred reports whether g stays pending while another recipient or an immediate signal is delivered.

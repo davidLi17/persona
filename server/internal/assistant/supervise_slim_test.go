@@ -136,6 +136,88 @@ func TestReportAndStopOfOneTurnAreOneMessage(t *testing.T) {
 	waitFor(t, "the report", func() bool { return len(assistantSendsTo(f2, "conv1")) == 1 })
 }
 
+func TestJudgedIdleGather(t *testing.T) {
+	now := time.Now()
+	idle := superviseSignal{Todo: "a", Kind: sigIdle, At: now, Key: "turn", JudgedIdleKey: "turn"}
+	report := superviseSignal{Todo: "a", Kind: sigReport, Report: upReportDone, At: now.Add(-4 * time.Second)}
+	other := report
+	other.Todo = "b"
+	ordinary := idle
+	ordinary.JudgedIdleKey = ""
+	for _, tc := range []struct {
+		name string
+		list []superviseSignal
+		want time.Duration
+	}{
+		{"alone", []superviseSignal{idle}, 2 * time.Second},
+		{"already gathering", []superviseSignal{report, idle}, 11 * time.Second},
+		{"other task", []superviseSignal{idle, other}, 2 * time.Second},
+		{"no judgment", []superviseSignal{ordinary}, 15 * time.Second},
+	} {
+		for _, batch := range []time.Duration{0, time.Minute} {
+			got, ok := digestWaitWithBatch(now, time.Time{}, tc.list, superviseTimings{gather: 15 * time.Second}, batch)
+			if !ok || got != tc.want {
+				t.Errorf("%s (batch %s): wait %s, want %s", tc.name, batch, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestJudgedIdleLateReport(t *testing.T) {
+	for _, when := range []string{"pending", "delivering", "sent"} {
+		t.Run(when, func(t *testing.T) {
+			ctx := context.Background()
+			s, f, todo := newSupervisedService(t)
+			stopSupervisionTimers(s)
+			row := proto.Session{MachineID: "box", SessionID: todo.Agents[0].SessionID, Rev: 42,
+				Status: proto.StatusDone, State: proto.StateUnread, UpdatedAt: time.Now()}
+			f.setSessions("box", row)
+			work := time.Now()
+			s.takeTurn(ctx, todo, row, nil, turnClose{Key: "turn-1"}, true, work, turnDone)
+			check := taskDoneCheck{Verdict: verdictNotDone}
+			s.turnJudged(ctx, todo.ID, check, nil, "")
+			s.superviseJudged(ctx, todo, work, check, nil)
+			s.superviseJudged(ctx, todo, work, check, nil)
+			g := s.supervise.pending[todo.ID+"|"+sigIdle]
+			if len(s.supervise.pending) != 1 || g.JudgedIdleKey == "" {
+				t.Fatalf("expected one judged idle: %+v", s.supervise.pending)
+			}
+			report := func() {
+				if _, err := s.reportNow(ctx, todo, "box", row.SessionID, upReportDone, "finished", []string{"proof"}, 0, 0, time.Now(), false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch when {
+			case "pending":
+				report()
+			case "delivering":
+				s.digestTakenHook = report
+			}
+			flushSuperviseDigest(t, ctx, s)
+			s.digestTakenHook = nil
+			if when == "sent" {
+				report()
+			}
+			flushSuperviseDigest(t, ctx, s)
+			if n := len(assistantSendsTo(f, "conv1")); n != 1 || len(s.supervise.pending) != 0 {
+				t.Fatalf("got %d wakes and %d pending", n, len(s.supervise.pending))
+			}
+			if when == "pending" && !strings.Contains(lastSendTo(f, "conv1")["text"].(string), "signal=idle+report") {
+				t.Fatal("pending stop did not include the report")
+			}
+			if got := onlyTodo(s).Supervision.Progress; got == nil || got.Text != "finished" || len(got.Evidence) != 1 {
+				t.Fatalf("report evidence lost: %+v", got)
+			}
+			row.Rev++
+			f.setSessions("box", row)
+			report()
+			if len(s.supervise.pending) != 1 {
+				t.Fatal("a report from a new turn was suppressed")
+			}
+		})
+	}
+}
+
 // A done report waits for its Agent's stop (reportStopHold) and goes out with it, in one message; the stop releases
 // it in memory and in the durable outbox.
 func TestReportWaitsForItsTurnEnd(t *testing.T) {

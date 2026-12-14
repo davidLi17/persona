@@ -129,6 +129,8 @@ type superviseSignal struct {
 	WorkerSet       string `json:"worker_set,omitempty"` // accepted child generation of an orphaned leader
 	Todo, Kind, Key string
 	TaskResultID    string `json:"task_result_id,omitempty"`
+	// JudgedIdleKey links a judged stop and a late report from that same stretch of work.
+	JudgedIdleKey string `json:"judged_idle_key,omitempty"`
 	// Handoff is an idle-shaped report that an owner's decision or review rework did not reach the agent.
 	// It is not a turn-end stop, so a native wakeup must not defer it.
 	Handoff bool
@@ -1073,9 +1075,12 @@ func (s *Service) superviseTimings() superviseTimings {
 	return p
 }
 
-func superviseGatherAt(g superviseSignal, gather time.Duration) time.Time {
+func superviseGatherAt(g superviseSignal, gather time.Duration, alone bool) time.Time {
 	if g.Kind == sigIdle && g.Handoff || g.TaskResultID != "" {
 		return g.At
+	}
+	if alone && g.Kind == sigIdle && g.JudgedIdleKey != "" {
+		gather = min(gather, 2*time.Second)
 	}
 	return g.At.Add(gather)
 }
@@ -1083,9 +1088,13 @@ func superviseGatherAt(g superviseSignal, gather time.Duration) time.Time {
 // digestWait is how long until the pending signals are due (false: none): most wait p.gather after they came, and
 // p.every after the last message (last; zero: none yet), except an immediate one (custodyClass: Return or Decision).
 func digestWait(now, last time.Time, pending []superviseSignal, p superviseTimings) (time.Duration, bool) {
+	byTodo := make(map[string]int)
+	for _, g := range pending {
+		byTodo[g.Todo]++
+	}
 	var due time.Time
 	for _, g := range pending {
-		at := superviseGatherAt(g, p.gather)
+		at := superviseGatherAt(g, p.gather, byTodo[g.Todo] == 1)
 		if g.NotBefore.After(at) {
 			at = g.NotBefore
 		}
