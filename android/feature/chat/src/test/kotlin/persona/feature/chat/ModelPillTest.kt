@@ -3,6 +3,7 @@ package persona.feature.chat
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -12,14 +13,17 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CancellationException
@@ -141,39 +145,48 @@ class ModelPillTest {
         assertFalse("a Codex thread", SessionModes.showsInComposer(Session("box", "x", agent = "codex", status = "idle")))
     }
 
-    @Test fun thePillSaysVeryHighAsExtra() {
-        assertEquals("Extra", pillEffort("xhigh", res))
-        assertEquals("High", pillEffort("high", res))
+    @Test fun thePillUsesEnglishEffortAndKeepsLocalizedSpeech() {
+        assertEquals("XHigh", pillEffort("xhigh"))
+        assertEquals("High", pillEffort("high"))
+        assertEquals("Medium", pillEffort("medium"))
         val (content, spoken) = pillContent(persona.core.domain.models.PillView(persona.core.domain.models.PillSetup("claude", "work", "Opus 5.5", "xhigh")),
             null, ultracode = true, res)
-        assertEquals("Extra", content.effort)
+        assertEquals("XHigh", content.effort)
         assertTrue(content.ultracode)
         assertEquals("Select model. Current: Opus 5.5, thinking effort: Very high", spoken)
     }
 
-    /** A Persona chat's pill names the runtime: the same model on Antigravity and on Claude Code reads differently. */
-    @Test fun aPersonaPillNamesTheRuntimeInWordsAndSpeech() {
+    @Test fun thePillAvoidsDuplicateEffortsAndProviderPrefixes() {
+        fun name(model: String, effort: String? = "high") =
+            pillDisplayName(persona.core.domain.models.PillSetup("agy", "Antigravity CLI", model, effort))
+        assertEquals("Gemini 4 Neon", name("gemini-4-neon-high"))
+        assertEquals("Gemini 4 Neon", name("Gemini 4 Neon (High)"))
+        assertEquals("Opus 5.5 (1M context)", name("Claude Opus 5.5 (High) (1M context)"))
+        assertEquals("GPT-6.3 Astra", name("gpt-6.3-astra", null))
+        assertEquals("Custom (High)", name("Custom (High)", null))
+    }
+
+    @Test fun aPersonaPillNamesTheRuntimeInSpeech() {
         val agy = persona.core.domain.models.PillView(persona.core.domain.models.PillSetup("agy", "Antigravity CLI", "Opus 5.5", "high"))
         val claude = persona.core.domain.models.PillView(persona.core.domain.models.PillSetup("claude", "Claude Code", "Opus 5.5", "high"))
         val (onAgy, agySpoken) = pillContent(agy, null, ultracode = false, res, runtime = true)
         val (onClaude, claudeSpoken) = pillContent(claude, null, ultracode = false, res, runtime = true)
-        assertEquals("Antigravity CLI", onAgy.runtime)
-        assertEquals("Claude Code", onClaude.runtime)
+        assertEquals(onAgy.model, onClaude.model)
         assertEquals(AgentMarkKind.Antigravity, onAgy.engine?.kind)
         assertEquals(AgentMarkKind.Claude, onClaude.engine?.kind)
         assertEquals("Select model. Current: Claude Code · Opus 5.5, thinking effort: High", claudeSpoken)
         assertTrue(agySpoken, agySpoken.contains("Antigravity CLI · Opus 5.5"))
         // An Agent chat's pill keeps its words: its engine is the chat's own.
         val (agent, agentSpoken) = pillContent(claude, null, ultracode = false, res)
-        assertNull(agent.runtime)
+        assertEquals("Opus 5.5", agent.model)
         assertEquals("Select model. Current: Opus 5.5, thinking effort: High", agentSpoken)
         // A requested switch is drawn at once as the target runtime, waiting.
         val (waiting, _) = pillContent(agy, claude.setup, ultracode = false, res, runtime = true)
         assertTrue(waiting.pending)
-        assertEquals("Claude Code", waiting.runtime)
+        assertEquals(AgentMarkKind.Claude, waiting.engine?.kind)
     }
 
-    @Test fun theCompactPersonaPillShowsTheRuntimeName() {
+    @Test fun theCompactPersonaPillShowsOnlyModelAndEnglishEffort() {
         val claude = persona.core.domain.models.PillView(persona.core.domain.models.PillSetup("claude", "Claude Code", "Opus 5.5", "high"))
         val (content, spoken) = pillContent(claude, null, ultracode = false, res, runtime = true)
         rule.setContent {
@@ -181,6 +194,34 @@ class ModelPillTest {
                 width = ModelPillWidth.AgentComposer)
         }
         rule.onNodeWithTag("pill").assertContentDescriptionContains("Claude Code · Opus 5.5", substring = true)
+        rule.onNodeWithText("Opus 5.5 · High", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("Claude Code", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk = [35], qualifiers = "zh-w400dp-h760dp-xhdpi")
+    @Test fun aPhoneDropsTheEngineBeforeShorteningAndKeepsBothBolts() {
+        val setup = persona.core.domain.models.PillSetup("claude", "Claude Code", "Opus 5.5 (1M context)", "high", "ultrafast")
+        val (content, spoken) = pillContent(persona.core.domain.models.PillView(setup), null, false, res)
+        var limit by mutableStateOf(320.dp)
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass) {
+                persona.core.designsystem.JModelPill(content, spoken, {}, androidx.compose.ui.Modifier.widthIn(max = limit)
+                    .testTag("pill"), width = ModelPillWidth.Compact)
+            }
+        }
+        val engine = rule.onNodeWithTag("pill-engine", useUnmergedTree = true)
+        val full = rule.onNodeWithText("Opus 5.5 (1M context) · High", useUnmergedTree = true)
+        engine.assertExists()
+        full.assertExists()
+        val bounds = rule.onNodeWithTag("pill").getBoundsInRoot()
+        rule.runOnIdle { limit = bounds.right - bounds.left - 8.dp }
+        engine.assertDoesNotExist()
+        full.assertExists()
+        rule.runOnIdle { limit = 130.dp }
+        rule.onNodeWithText("Opus 5.5 1M · High", useUnmergedTree = true).assertExists()
+        val bolts = rule.onNodeWithTag("pill-speed-ultrafast", useUnmergedTree = true).getBoundsInRoot()
+        assertEquals(24.dp, bolts.right - bolts.left)
     }
 
     /** #8143: a Paseo provider is named and marked as itself on the pill and in the panel's words, never as "paseo". */

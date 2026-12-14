@@ -180,7 +180,8 @@ object PersonaModelPanel {
 
     /** What the pill draws for a requested switch to [target] while it waits ([switchSettled] false). */
     fun pendingPill(chat: Chat, target: ModelPick, info: AssistantLaunchers?, own: ModelList): PillSetup =
-        pill(chat, Setup(target.launcher, target.model?.takeIf(String::isNotEmpty), target.effort?.takeIf(String::isNotEmpty), Source.Pick), info, own).setup
+        pill(chat, Setup(target.launcher, target.model?.takeIf(String::isNotEmpty), target.effort?.takeIf(String::isNotBlank), Source.Pick),
+            info, own, pending = true).setup
 
     /** The setup the chat's next message runs on, as the hub decides it (assistant/start.go `sendModel`). */
     fun setup(chat: Chat, info: AssistantLaunchers?): Setup {
@@ -318,18 +319,19 @@ object PersonaModelPanel {
     }
 
     /** What the pill draws: the launcher as people read it, the model as its list names it (none set: its default entry, else the model it is set up with), the effort and speed. */
-    fun pill(chat: Chat, setup: Setup, info: AssistantLaunchers?, own: ModelList): PillView {
+    fun pill(chat: Chat, setup: Setup, info: AssistantLaunchers?, own: ModelList, pending: Boolean = false): PillView {
         val launcher = info?.launchers?.firstOrNull { it.name == setup.provider }
         val row = AgentModelPanel.currentModelRow(own.list?.models.orEmpty(), setup.model)
         val id = setup.model ?: launcher?.let(::launcherExplicitModel)
-        val model = row?.label ?: id?.takeIf(String::isNotEmpty)?.let(AgentModelPanel::modelLabel)
+        val model = AgentModelPanel.pillModel(row, id)
+        val effort = if (pending || chat.session == null) setup.effort else chat.session.pillEffort
         val engine = launcher?.let(::engineOf) ?: chat.session?.let(AgentModelPanel::engine) ?: "claude"
         val speed = when {
             chat.session != null -> SessionSpeed.badge(chat.session)
             chat.startSpeedSupported -> startServiceTier(row, setup.speed)?.let(SessionSpeed::speedId)
             else -> null
         }
-        return PillView(PillSetup(engine, launcher?.title ?: setup.provider, model, setup.effort, speed = speed),
+        return PillView(PillSetup(engine, launcher?.title ?: setup.provider, model, effort, speed = speed),
             loading = !own.read && own.loading && model == null, failed = !own.read && own.error != null && model == null)
     }
 }

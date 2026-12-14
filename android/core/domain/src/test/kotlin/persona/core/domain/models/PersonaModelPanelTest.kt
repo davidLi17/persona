@@ -43,6 +43,16 @@ class PersonaModelPanelTest {
     private fun of(session: Session?, main: Boolean = false, kept: Boolean = true, page: ModelPick? = null) =
         PersonaModelPanel.Chat(session, isMain = main, kept = kept, config = "claude", pagePick = page)
 
+    @Test fun pillsDoNotGuessEffortFromTheCatalogOnOlderHubs() {
+        val list = ModelList(read = true, list = LauncherModels("codex", listOf(AgentModel("gpt-6.3-astra", "GPT-6.3 Astra", defaultEffort = "medium"))))
+        for (effort in listOf(null, "high")) {
+            val session = chat.copy(agent = "codex", launcher = "cx", model = "gpt-6.3-astra", effort = effort)
+            val setup = PersonaModelPanel.setup(of(session), info)
+            assertEquals(effort, PersonaModelPanel.pill(of(session), setup, info, list).setup.effort)
+            assertEquals(effort, AgentModelPanel.pill(session.copy(assistant = false), list, info.launchers).setup.effort)
+        }
+    }
+
     private val sharedCase = FixtureReader.read("assistant-launchers").single().value
     private val sharedCandidates = sharedCase.getValue("candidates").jsonArray.map {
         JsonCodec.decodeFromJsonElement<AgentLauncher>(it)
@@ -148,7 +158,29 @@ class PersonaModelPanelTest {
         assertNull(PersonaModelPanel.pickOf(PanelConfig("team", "two words"), lists["team"], current))
     }
 
+    @Test fun livePillsPreferEffectiveEffortAndNeverGuessItFromTheCatalog() {
+        val received = JsonCodec.decodeFromString<Session>(
+            """{"machine_id":"mac","session_id":"c2","launcher":"claude","model":"opus","effective_effort":"xhigh","service_tier":"fast"}""")
+        for ((session, expected) in listOf(received to "xhigh", received.copy(effort = "low") to "xhigh",
+            received.copy(effectiveEffort = null, effort = "medium") to "medium",
+            received.copy(effectiveEffort = " ", effort = null) to null)) {
+            val main = of(session.copy(assistant = true), main = true)
+            val setup = PersonaModelPanel.setup(main, info)
+            val assistant = PersonaModelPanel.pill(main, setup, info, read("claude")).setup
+            val agent = AgentModelPanel.pill(session, read("claude"), info.launchers).setup
+            for (pill in listOf(assistant, agent)) {
+                assertEquals(expected, pill.effort)
+                assertEquals("fast", pill.speed)
+            }
+            assertEquals("low", PersonaModelPanel.pendingPill(main, ModelPick("team", "sonnet", "low"), info, read("team")).effort)
+        }
+    }
+
     @Test fun thePillSaysWhatTheNextMessageRunsOn() {
+        val defaults = chat.copy(model = null, modelPick = ModelPick("claude"))
+        val page = of(defaults)
+        assertEquals("Opus 5.5", PersonaModelPanel.pill(page, PersonaModelPanel.setup(page, info), info, read("claude")).setup.model)
+        assertEquals("Opus 5.5", AgentModelPanel.pill(defaults, read("claude"), null).setup.model)
         val picked = chat.copy(modelPick = ModelPick("team"))
         val setup = PersonaModelPanel.setup(of(picked), info)
         val pill = PersonaModelPanel.pill(of(picked), setup, info, read("team"))
