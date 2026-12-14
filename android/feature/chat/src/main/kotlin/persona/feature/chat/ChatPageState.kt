@@ -371,9 +371,9 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
     val childPlaces = remember(key) { persona.core.domain.lines.ChildSessionPlaces() }
     val places = remember(children) { childPlaces.places(children) }
     val earliest = remember(snapshot.hasOlder, snapshot.items) { loadedEarliest(snapshot.items, snapshot.hasOlder) }
-    val baseLines = remember(assistantPresentation, search.selected, resolvedJumpItem, feed, tasks, taskPlans, taskTodos,
+    val replyModelProjection = remember(assistantPresentation, search.selected, resolvedJumpItem, feed, tasks, taskPlans, taskTodos,
         taskCardProjection, renderStyle, inlineRecords, nestedSubagents, viewedStrips, modelChanges, places, snapshot.hasOlder, earliest, openWork) {
-        searchVisibleLines(assistantPresentation.foreground, search.selected?.itemId ?: resolvedJumpItem)
+        val base = searchVisibleLines(assistantPresentation.foreground, search.selected?.itemId ?: resolvedJumpItem)
             .let {
                 when {
                     tasks == null -> it
@@ -388,7 +388,14 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
             .let { if (viewedStrips) it else it.filterNot { line -> line is ChatLine.Viewed } }
             .let { if (modelChanges) persona.core.domain.lines.ModelChanges.mark(it) else it }
             .let { if (renderStyle == ChatRenderStyle.Agent) persona.core.domain.lines.EngineChanges.mark(it) else it }
+        persona.core.domain.lines.ModelChanges.markReplyModels(
+            lines = base,
+            asked = persona.core.domain.lines.ModelChanges.effectiveRequestedModel(session),
+            replyModelAgent = session?.agent, activeModelFallback = session?.modelFallback,
+            stale = snapshot.loading || snapshot.error != null,
+        )
     }
+    val baseLines = replyModelProjection.lines
     val applicableModeChanges = remember(renderStyle, modeChanges, earliest, modeChangesUntil) {
         if (renderStyle == ChatRenderStyle.Assistant || modeChanges.isEmpty()) emptyList()
         else modeChanges.filter { change ->
@@ -401,7 +408,7 @@ internal fun rememberChatPageLines(key: SessionKey, renderStyle: ChatRenderStyle
         if (applicableModeChanges.isEmpty()) baseLines.asReversed()
         else persona.core.domain.lines.ModeChanges.merge(baseLines, applicableModeChanges).asReversed()
     }
-    return ChatPageLines(jumpItemState, assistantPresentation, subagentCards, lines)
+    return ChatPageLines(jumpItemState, assistantPresentation, subagentCards, lines, replyModelProjection.byId)
 }
 
 /**
@@ -420,6 +427,7 @@ internal class ChatPageLines(
     val assistantPresentation: persona.core.domain.tasks.AssistantConversation,
     val subagentCards: Boolean,
     val lines: List<ChatLine>,
+    val replyModels: Map<String, persona.core.domain.lines.ReplyModel> = emptyMap(),
 )
 
 /** ChatPage's open recap line and what closes it (moved as is). */

@@ -1005,6 +1005,7 @@ private fun ChatPageBodyHost(ctx: ChatPageContext) {
         LocalChatJumpToCall provides jumpToCall,
         LocalToolNames provides pageLinks.toolNames,
         LocalReplyUsage provides ctx.replyUsage,
+        LocalReplyModels provides ctx.pageLines.replyModels,
         LocalLiveAnswerId provides ctx.liveAnswerId,
         LocalChatChildren provides ctx.childCards,
         LocalCanonicalItemIds provides ctx.viewSnapshot.canonicalItemIds,

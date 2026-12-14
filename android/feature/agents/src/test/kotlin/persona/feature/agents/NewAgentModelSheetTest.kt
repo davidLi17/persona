@@ -51,6 +51,7 @@ class NewAgentModelSheetTest {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
             }
         }
-        rule.onNodeWithText("Team Relay · claude-fable-5-2").assertExists()
+        rule.onAllNodesWithText("Team Relay", substring = true).onFirst().assertExists()
+        rule.onNodeWithText("claude-fable-5-2").assertExists()
     }
 }

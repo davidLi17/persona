@@ -64,7 +64,7 @@ import persona.core.domain.models.PanelPrefs
  * (`PUT …/model`) and cleared (`DELETE`) through the real pill and panel.
  */
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [35], qualifiers = "en")
+@Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
 class ModelPillTest {
     @get:Rule val rule = createComposeRule()
     private val res = ApplicationProvider.getApplicationContext<Context>().resources
@@ -543,7 +543,8 @@ class ModelPillTest {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
             }
         }
-        rule.onNode(hasDialogText("Team API · claude-sonnet-4-5"), useUnmergedTree = true).assertExists()
+        rule.onNode(hasDialogText("Team API"), useUnmergedTree = true).assertExists()
+        rule.onNode(hasDialogText("claude-sonnet-4-5"), useUnmergedTree = true).assertExists()
     }
 
     @Test fun nonMainAssistantConversationsExposeTheModelPillAndKeepPicks() {
