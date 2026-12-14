@@ -5,14 +5,14 @@
 // 600 px the pill takes the width its words need (the name at most 108 px, a bracketed qualifier left out but for a
 // context size, `pillShortName`) and gives way
 // only when the row is short. Under 520 px its text and marks are a step smaller. Under 420 px the compact pill keeps the
-// engine, speed mark and chevron. Explicit Agent launcher labels stay visible (#10248). The Agent's mark comes first
-// and only once (#5497).
+// model, effort and speed, dropping the launcher and engine mark first.
 // An agent that can switch neither its model nor its effort gets the same
 // words as a label, except Codex: its panel explains why. A Persona chat (and the new-chat page) has `AssistantModelPill`
 // (#5033): the same pill over what the assistant's computer can run Persona chats on, its panel saying whether the chat
 // follows the default.
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { t } from "../../i18n";
+import { modelShort } from "../../lib/context-usage";
 import { agentName } from "../../lib/agent-kind";
 import { onModelPicker, requestModelPicker, sessionLauncher } from "../../lib/model-switch";
 import { effortVariantBase, withoutEffortQualifier } from "../../lib/launcher-models";
@@ -62,7 +62,8 @@ function pillSpeedLabel(speed?: string): string {
  *  "GPT-5 (beta)" → "GPT-5"), except a context size, which names another model and stays as a short mark, as the chat's
  *  model names have it ("Opus 5.5 (1M context)" and "Opus 5.5 [1m]" → "Opus 5.5 1M"). The tooltip and the accessible
  *  name keep the whole name. */
-export function pillShortName(name: string): string {
+export function pillShortName(raw: string): string {
+  const name = modelShort(raw).replace(/^Claude\s+(?=(?:Opus|Sonnet|Haiku|Fable)\b)/i, "");
   const m = /^(.*?)\s*[(（[]([^()（）[\]]*)[)）\]]\s*$/u.exec(name);
   const base = m?.[1].trim();
   if (!m || !base) return name;
@@ -131,18 +132,18 @@ export function ModelPill({
       {pending && <Icon name="clock" stroke={2} className="size-[12px] shrink-0 text-ink-3 @max-[520px]/composer:size-[11px]" />}
       {unknown && loading && <Spinner size={13} />}
       {unknown && failed && !loading && <Icon name="warning" stroke={2} className="size-[13px] shrink-0 text-red @max-[520px]/composer:size-[12px]" />}
-      <span aria-hidden data-pill-engine={shown.engine} className="mr-1 flex shrink-0 items-center @max-[520px]/composer:scale-[0.933]">
+      <span aria-hidden data-pill-engine={shown.engine} className={cx("mr-1 flex shrink-0 items-center @max-[520px]/composer:scale-[0.933]", ULTRA_HIDDEN)}>
         <ProviderMark engine={shown.engine} label={shown.engineLabel} className={failed && !unknown ? "text-red" : "text-ink-2"} />
       </span>
       {(launcher || pending) && (
         <>
-          <span data-pill-target title={target} className={cx("max-w-[96px] truncate text-ink-3", launcher ? "min-w-[3ch] shrink" : "shrink-0 @max-[600px]/composer:hidden")}>{target}</span>
-          <span aria-hidden className={cx("shrink-0 text-ink-3", !launcher && "@max-[600px]/composer:hidden")}>·</span>
+          <span data-pill-target title={target} className={cx("max-w-[96px] truncate text-ink-3", launcher ? "min-w-[3ch] shrink @max-[420px]/composer:hidden" : "shrink-0 @max-[600px]/composer:hidden")}>{target}</span>
+          <span aria-hidden className={cx("shrink-0 text-ink-3", launcher ? ULTRA_HIDDEN : "@max-[600px]/composer:hidden")}>·</span>
         </>
       )}
       {/* the name gives way first (a far larger shrink than the effort's): narrow, the effort truncates only once the
           name has no room left */}
-      <span title={name} className={cx("shrink-[1000] truncate text-ink @max-[600px]/composer:max-w-[108px]", launcher ? "min-w-[3ch]" : "min-w-0", !launcher && ULTRA_HIDDEN)}>
+      <span title={name} className={cx("shrink-[1000] truncate text-ink @max-[600px]/composer:max-w-[108px] @max-[420px]/composer:line-clamp-2 @max-[420px]/composer:whitespace-normal @max-[420px]/composer:leading-[13px] @max-[420px]/composer:wrap-anywhere", launcher ? "min-w-[3ch]" : "min-w-0")}>
         {short === name ? name : (
           <>
             <span className="@max-[600px]/composer:hidden">{name}</span>
@@ -151,7 +152,7 @@ export function ModelPill({
         )}
       </span>
       {shown.effort && (
-        <span title={effort} data-pill-effort className={cx("ml-1 shrink-0 whitespace-nowrap text-ink @max-[600px]/composer:min-w-0 @max-[600px]/composer:shrink @max-[600px]/composer:truncate", ULTRA_HIDDEN)}>
+        <span title={effort} data-pill-effort className="ml-1 shrink-0 whitespace-nowrap text-ink @min-[420px]/composer:@max-[600px]/composer:min-w-0 @min-[420px]/composer:@max-[600px]/composer:shrink @min-[420px]/composer:@max-[600px]/composer:truncate @max-[420px]/composer:ml-0 @max-[420px]/composer:before:mr-1 @max-[420px]/composer:before:content-['·']">
           {effort}
         </span>
       )}
@@ -163,7 +164,7 @@ export function ModelPill({
       {workflow && !pending && <UltraMark size={12} label={workflow.label} title={workflow.title} className={cx("ml-0.5", ULTRA_HIDDEN)} />}
       {!unknown && loading && <span className="ml-0.5 flex shrink-0"><Spinner size={12} /></span>}
       {!unknown && failed && !loading && <Icon name="warning" stroke={2} className="ml-0.5 size-[12px] shrink-0 text-red @max-[520px]/composer:size-[11px]" />}
-      {onOpen && <Icon name="chevron" stroke={2} className="size-[14px] shrink-0 text-ink-2 @max-[520px]/composer:size-[13px]" />}
+      {onOpen && <Icon name="chevron" stroke={2} className="size-[14px] shrink-0 text-ink-2 @max-[520px]/composer:size-[13px] @max-[320px]/composer:hidden" />}
     </>
   );
   const shell = cx(
@@ -172,8 +173,7 @@ export function ModelPill({
     // narrow, it still takes the width its words need (a fixed width cut "Opus 5.5" to "Opus …" beside free room) and
     // shrinks, the name first, only when the row is short of room
     "@max-[520px]/composer:text-[12px] @max-[420px]/composer:min-w-[64px]",
-    // Under 420 px the fixed width fits the engine and chevron. A launcher or speed mark needs its own width.
-    (pending || launcher || speedLabel) ? "@max-[420px]/composer:w-auto" : "@max-[420px]/composer:w-[64px]",
+    "@max-[420px]/composer:w-auto @max-[420px]/composer:px-1",
   );
   // the clip is inside, so the touch target (touch-hit) can reach past the pill's 30 px
   const inner = "flex min-w-0 flex-1 items-center gap-1 overflow-hidden";
@@ -225,8 +225,8 @@ export const AgentModelPill = memo(function AgentModelPill({ session }: { sessio
   const view = pillView(session, modelList(mid, own, undefined, ownHost), launchModel);
   const opens = switches.model || switches.effort || view.engine === "codex";
   useEffect(() => {
-    if (opens) void readModels(mid, own, { first: true, host: ownHost });
-  }, [opens, mid, own, ownHost, scope]);
+    if (opens || !session.effort) void readModels(mid, own, { first: true, host: ownHost });
+  }, [opens, session.effort, mid, own, ownHost, scope]);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const key = `${mid}/${session.session_id}`;

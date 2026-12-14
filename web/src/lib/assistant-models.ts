@@ -259,7 +259,8 @@ export function assistantPillView(c: AssistantChat, setup: AssistantSetup, info:
   };
   if (c.session?.agent_label && matchesSession && engine === agentId(sessionEng)) out.engineLabel = c.session.agent_label;
   // a suffixed id says its effort itself (the runtime is passed none of its own): that is what the next message runs at
-  if (setup.effort && !effortOfModel(row, activeModel)) out.effort = setup.effort;
+  if (setup.effort && setup.effort !== "auto" && !effortOfModel(row, activeModel)) out.effort = setup.effort;
+  if (!out.effort && row?.default_effort) out.effort = row.default_effort;
   if (setup.speed && (c.session || startSpeedTier(row, setup.speed))) out.speed = setup.speed;
   return out;
 }

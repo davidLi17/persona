@@ -96,14 +96,14 @@ export const PermissionPicker = memo(function PermissionPicker({ session, assist
           "touch-hit flex h-[30px] min-w-0 max-w-full shrink items-center gap-1 rounded-full border border-transparent px-2.5 text-[13px] leading-none whitespace-nowrap transition-colors duration-150",
           "hover:border-line-strong hover:bg-hover aria-expanded:border-line-strong aria-expanded:bg-hover focus-visible:rounded-full!",
           // a very narrow box keeps the symbol (the words stay its accessible name and tooltip), as cindy's icon-only chip
-          "@max-[300px]/composer:px-2",
+          "@max-[420px]/composer:px-2",
           quiet && "px-2",
           danger ? "text-red" : mode === "auto" ? "text-mode-acts" : "text-ink",
         )}
       >
         <Icon name={own && mode === "default" ? LISTED_DEFAULT_ICON : pickerIcon(mode)} size={14} stroke={2} className="shrink-0" />
-        {!quiet && <span className="min-w-0 truncate @max-[300px]/composer:hidden">{label}</span>}
-        {!quiet && <Icon name="chevron" size={14} stroke={2} className="shrink-0 @max-[300px]/composer:hidden" />}
+        {!quiet && <span className="min-w-0 truncate @max-[420px]/composer:hidden">{label}</span>}
+        {!quiet && <Icon name="chevron" size={14} stroke={2} className="shrink-0 @max-[420px]/composer:hidden" />}
       </button>
       {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} side="top" width={300} items={pickerItems(session, (m) => void set({ permission_mode: m }), assistant, all)} />}
     </>

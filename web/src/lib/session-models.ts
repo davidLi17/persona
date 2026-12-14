@@ -522,7 +522,8 @@ export function pendingView(s: Session, listOf: (launcher: string) => ModelList)
   const to = pendingEngine(s);
   const model = (!ps.model && defaultRunsName(list)) || (row ? modelName(row) : ps.model ? modelLabel(ps.model) : t("chat-modelpill.default_model"));
   const out: PillSetup = { engine: to || sessionEngine(s), provider: ps.launcher, model };
-  const effort = ps.effort || (to ? row?.default_effort : s.effort);
+  const chosen = ps.effort || (to ? undefined : s.effort);
+  const effort = chosen && chosen !== "auto" ? chosen : row?.default_effort;
   if (effort) out.effort = effort;
   return out;
 }
@@ -534,7 +535,8 @@ export function pillView(s: Session, e: ModelList, displayModel?: string): PillV
   const runs = !active && row?.id === LAUNCHER_DEFAULT_MODEL_ID && defaultRunsName(e.list);
   const out: PillView = { ...(runs ? { model: runs } : pillModel(row, active)), engine: sessionEngine(s), provider: sessionLauncher(s), loading: e.list === undefined && Boolean(e.loading), failed: e.list === undefined && Boolean(e.error) };
   if (s.agent_label) out.engineLabel = s.agent_label;
-  if (s.effort && !effortOfModel(row, active)) out.effort = s.effort; // a suffixed id says its effort itself
+  if (s.effort && s.effort !== "auto" && !effortOfModel(row, active)) out.effort = s.effort; // a suffixed id says its effort itself
+  if (!out.effort && row?.default_effort) out.effort = row.default_effort;
   if (s.service_tier) out.speed = speedId(s.service_tier);
   return out;
 }

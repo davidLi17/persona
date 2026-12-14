@@ -103,6 +103,15 @@ describe("the setup a Persona chat's next message runs on", () => {
     expect(assistantSetup(named({ model: "gemini-4-neon" }), gw)).toMatchObject({ model: "claude-opus-5-5" });
   });
 
+  it("shows the native effort for a Codex chat without its own override", () => {
+    const running = chat({ session: session({ agent: "codex", launcher: "codex", model: "gpt-6.3-astra", effort: undefined }) });
+    const list = { agent: "codex", models: [{ id: "gpt-6.3-astra", default_effort: "medium" }] };
+    const setup = assistantSetup(running, info);
+    expect(assistantPillView(running, setup, info, { list }).effort).toBe("medium");
+    expect(assistantPillView(running, { ...setup, effort: "high" }, info, { list }).effort).toBe("high");
+    expect(assistantPillView(running, { ...setup, effort: "auto" }, info, { list }).effort).toBe("medium");
+  });
+
   it("a Main chat default of another agent kind keeps what the conversation runs; same-kind and unknown defaults stay unchanged", () => {
     const running = chat({ isMain: true, session: session({ agent: "codex", launcher: "codex", model: "gpt-5.5" }) });
     expect(assistantSetup(running, info)).toEqual({ provider: "codex", model: "gpt-5.5", effort: "medium", source: "own" });

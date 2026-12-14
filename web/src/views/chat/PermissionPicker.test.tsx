@@ -99,7 +99,7 @@ describe("the chip (#5324)", () => {
     expect(bypass).toMatch(/data-testid="permission-picker"[^>]*class="[^"]*text-red/);
     const words = chip().querySelector("span")!;
     expect(words.className).toContain("truncate");
-    expect(words.className).toContain("@max-[300px]/composer:hidden");
+    expect(words.className).toContain("@max-[420px]/composer:hidden");
   });
 
   it("shows Plan mode while the session plans, which has no row of its own", () => {
