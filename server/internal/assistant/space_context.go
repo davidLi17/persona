@@ -93,3 +93,38 @@ func (s *Service) spaceContext(ctx context.Context, slug string) string {
 	c.Zone = c.Now.Location().String()
 	return textfmt.Cut(prompts.RenderSpaceContext(c), spaceContextMax)
 }
+
+// setSpaceHandoffContext adds only the handed-over task's own context. It never reads a space's history,
+// instructions or other tasks, and uses the same path for initial delivery and queued re-rendering.
+func (s *Service) setSpaceHandoffContext(ctx context.Context, to string, e *prompts.SuperviseEntry) {
+	t, ok := s.todoNow(e.ID)
+	if !ok || t.Origin == "" || t.Origin == to || t.Origin == s.settings(ctx).Main || s.isLeaderRef(t.Origin) {
+		return
+	}
+	source, known := s.handoffConversationSpace(ctx, t.Origin)
+	if !known || source == "" {
+		return
+	}
+	target, _ := s.handoffConversationSpace(ctx, to)
+	if source == target || s.crossSpaceDenied(ctx, target, source) {
+		return
+	}
+	e.SourceSpace, e.SourceSpaceTitle = source, source
+	e.Language = answerLanguage(s.hello(ctx).Locale)
+	if track, ok := s.trackEntryOf(ctx, source); ok && track.Title != "" {
+		e.SourceSpaceTitle = clip(oneLine(track.Title), trackTitleMax)
+	}
+	e.HandoffContext = clipMiddle(strings.TrimSpace(t.Notes), 600)
+	if e.Decisions == "" {
+		e.Decisions = s.todoDecisionsContext(ctx, t.ID)
+	}
+}
+
+// A saved source remains usable after its conversation has gone or been archived. Unknown space data
+// stays unknown rather than borrowing the receiving conversation's space or an in-flight start.
+func (s *Service) handoffConversationSpace(ctx context.Context, id string) (string, bool) {
+	if space, ok := s.notedSpaces(ctx, []string{id})[id]; ok {
+		return space, true
+	}
+	return s.selfSpace(ctx, id)
+}

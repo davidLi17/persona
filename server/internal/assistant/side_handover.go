@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -288,11 +289,13 @@ func (s *Service) sideHandoverNotice(ctx context.Context, t Todo, side, to, reas
 	if !fresh {
 		return
 	}
+	e := prompts.SuperviseEntry{ID: t.ID}
+	s.setSpaceHandoffContext(ctx, to, &e)
 	if _, ok := s.keepRelayLater(to, relayMsg{
 		From:      "side_handover",
 		FromTitle: title,
 		Tool:      "side_handover",
-		Text:      body,
+		Text:      appendSnapshotSection(appendSnapshotSection(body, prompts.RenderSpaceHandoff(e)), e.Decisions),
 		At:        time.Now().UTC(),
 		Internal:  true,
 	}); ok {

@@ -860,9 +860,12 @@ type SuperviseEntry struct {
 	Link            string              // the task's page ("" when the hub has no public_url)
 	// Origin conversation that dispatched the task, preserved across hand-overs (#13657).
 	OriginID, OriginTitle, OriginLink string
-	Quiet                             bool               // the user was not pushed about it
-	Orphan                            string             // orphaned: why nobody works on it (error, closed, offline)
-	Review                            *SuperviseReviewed // review: what the independent reviewer found (#2173), nil when none ran
+	// Cross-space handoff context is limited to this task and the source space's identity.
+	Language                                      string
+	SourceSpace, SourceSpaceTitle, HandoffContext string
+	Quiet                                         bool               // the user was not pushed about it
+	Orphan                                        string             // orphaned: why nobody works on it (error, closed, offline)
+	Review                                        *SuperviseReviewed // review: what the independent reviewer found (#2173), nil when none ran
 	// report: what its agent reported (progress, question, blocked, done), its words, evidence and step.
 	// Reported: on the entry of a turn's end (review, idle, unjudged, interrupted), the kind of the report its agent
 	// made before it stopped, told in that one entry (assistant.joinTurnReports); Said, Evidence and Step are the report's.
@@ -1007,6 +1010,8 @@ type SuperviseAsk struct {
 }
 
 func RenderSupervise(s Supervise) string { return render("assistant/supervise", s) }
+
+func RenderSpaceHandoff(e SuperviseEntry) string { return render("assistant/space_handoff", e) }
 
 type DraftPR struct {
 	Language, URL, Head string
