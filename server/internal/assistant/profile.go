@@ -114,8 +114,9 @@ type Settings struct {
 	IdleReleaseMinutes        *int  `json:"idle_release_minutes,omitempty"` // #12008, idle_compact_settings.go
 	// StartRequestedTasks: a task_plan task the user asked for in so many words starts without the card's "Start"
 	// (#2559). nil is on (the default).
-	StartRequestedTasks     *bool  `json:"start_requested_tasks,omitempty"`
-	TaskWorkspacePreference string `json:"task_workspace_preference,omitempty"`
+	StartRequestedTasks     *bool          `json:"start_requested_tasks,omitempty"`
+	TaskWorkspacePreference string         `json:"task_workspace_preference,omitempty"`
+	ScheduleDefaultModel    *scheduleModel `json:"schedule_default_model,omitempty"`
 	// ReadonlyMode leaves runtime protection unchanged unless the owner opts into prompt-only task constraints.
 	ReadonlyMode string `json:"readonly_mode,omitempty"`
 	// OrchestrationPolicy controls how strictly Persona prescribes task workflows

@@ -1,4 +1,6 @@
 {
+  "title_schedule_default_model": "定时任务的默认模型",
+  "change_schedule_default_model": "定时任务和跟进在独立对话中使用的默认模型：{before} → {after}",
   "title_token_speed": "在安卓助手对话中显示每秒输出速度",
   "change_token_speed": "在安卓助手对话中显示每秒输出速度 ({before} → {after})",
   "title_phone_control": "允许远程操控手机",

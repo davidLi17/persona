@@ -45,7 +45,7 @@ import (
 // skipped run instead of running it. A one-off ignores Until.
 // A run goes into the conversation the task came from (SessionID), else into the task's own conversation
 // (RunSessionID: the first run starts it, later ones continue it so each run sees the ones before), with the task's
-// own launcher, permission mode and effort ("" = the assistant's defaults). A finished run pushes its answer like any agent turn
+// own model choice or the schedule default. A finished run pushes its answer like any agent turn
 // (Machine.notifyFinished). The list and the history of runs live in Postgres settings, so they outlive a hub
 // restart: a run is marked before it starts (no repeats), a once / interval task missed while the hub was down runs
 // once when it is back (and is told how late it is), a daily one missed by more than 30 minutes is skipped and the
@@ -144,8 +144,8 @@ type Task struct {
 	Cwd                string         `json:"cwd,omitempty"`
 	Execution          *TaskExecution `json:"execution,omitempty"` // resolved view, never trusted from clients
 	ExecutionError     string         `json:"execution_error,omitempty"`
-	// How claude runs, chosen in the app only (the assistant can't raise its own permissions): "" = the assistant's
-	// launcher, Claude Code's default mode, the launcher's effort.
+	// Views show the stored model choice separately from the resolved execution.
+	// Only the user chooses the permission mode.
 	Launcher       string `json:"launcher,omitempty"`
 	Model          string `json:"model,omitempty"`
 	ModelRevision  int64  `json:"model_revision,omitempty"`
@@ -1657,7 +1657,7 @@ func (s *Service) describeScheduleScope(ctx context.Context, callerSpace string,
 		history[run.RefID] = append(history[run.RefID], run)
 	}
 	var b strings.Builder
-	b.WriteString("Scheduled tasks (the user sees and edits them in Persona › 定时任务; permission mode is theirs to set; a launcher / model / effort is the task's own when it has one, Main chat's otherwise):\n")
+	fmt.Fprintf(&b, "Scheduled tasks (the user sees and edits them in Persona › 定时任务 and sets permissions there). Own conversations use the task's tier or model choice, otherwise %s=%s. Existing conversations keep their launcher.\n", scheduleDefaultKey, s.scheduleDefault(ctx))
 	n := 0
 	for _, t := range tasks {
 		if (t.done() && len(history[t.ID]) == 0) || s.crossSpaceDenied(ctx, callerSpace, t.Space) || !listScopeIncludes(scope, t.Space) {
@@ -1677,7 +1677,7 @@ func (s *Service) describeScheduleScope(ctx context.Context, callerSpace string,
 			b.WriteString(", next " + next.In(loc).Format("01-02 15:04 Mon"))
 		}
 		switch {
-		case t.SessionID != "":
+		case t.continuesSource():
 			b.WriteString(", into conversation " + short(t.SessionID))
 		case t.RunSessionID != "":
 			b.WriteString(", in its own conversation " + short(t.RunSessionID))
@@ -1687,12 +1687,17 @@ func (s *Service) describeScheduleScope(ctx context.Context, callerSpace string,
 		if t.pushesOnlyAsked() {
 			b.WriteString(", " + pushText(t))
 		}
-		if t.Tier == "" && !t.continuesSource() {
+		if t.Tier != "" {
+			b.WriteString(", tier=" + t.Tier)
+		} else if !t.continuesSource() {
 			record, err := s.modelRecord(ctx, "task."+t.ID)
 			if err != nil {
 				b.WriteString(", model settings unavailable")
 			} else {
 				pin := record.Binding
+				if t.usesScheduleDefault(pin) {
+					b.WriteString(", uses schedule default")
+				}
 				if launcher, ok := strings.CutPrefix(pin.Provider, "launcher."); ok {
 					b.WriteString(", launcher=" + launcher)
 				}
@@ -3026,7 +3031,7 @@ var errTaskBusy = i18n.Err("assistant-schedule.busy_skipped")
 
 // runTask sends the task's message into the conversation it came from (on that conversation's launcher, as the phone's
 // messages are), else into its own conversation, else (none yet, or that one is gone, busy elsewhere, or on another
-// launcher / machine) a new one that becomes its own; those two on Model configuration › Main chat (#1544), with the task's
+// launcher / machine) a new one that becomes its own. Both use the task's model choice or the schedule default with its
 // permission mode. due: when it was meant to run; now: when the scheduler noticed (a run that
 // waited for the hub to come back is told how late it is); manual is "Run now" in the app.
 //
@@ -3263,11 +3268,13 @@ func (s *Service) runReservedTask(t Task, due, now time.Time, manual, retried bo
 			return s.failTaskRun(ctx, t, run, err, false)
 		}
 		if resolved.Provider != binding.Provider {
+			model.speed = "" // a replacement launcher has its own speed
 			// A substitute is temporary and must not use the grant or legacy compatibility of the usual route.
 			clean, legacyExecution, t.runGrantBasis = false, false, ""
 		}
 		binding = resolved
 	}
+	t.Speed = cmp.Or(t.Speed, model.speed)
 	ex, err := s.taskExecutionOn(ctx, t, machine, true, binding)
 	run.Execution = &ex
 	if err != nil {

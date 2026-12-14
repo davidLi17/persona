@@ -124,6 +124,7 @@ func TestTaskExecutionInheritsOnItsComputer(t *testing.T) {
 				"remote": {WaitSeconds: 1, Fallbacks: map[string][]string{"shared": {name}}},
 			}
 			s := newTestService(t, f)
+			followMainForSchedules(t, s)
 			setModel(t, s, "assistant", ModelBinding{Provider: "launcher.shared", Model: "main-only", Effort: "high"})
 			setTasks(s, Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true, ExecutionMachineID: "remote"})
 			b, err := s.resolveModel(context.Background(), "task.job")
@@ -167,6 +168,7 @@ func TestTaskExecutionRuntimeReusesScheduledAndManualRuns(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.launcherList = []proto.Launcher{{Name: "dsh", Agent: "dsh", Source: "dsh", Assistant: true}}
 	s := newTestService(t, f)
+	followMainForSchedules(t, s)
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.dsh"})
 	setTasks(s, Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
 	starts, sends := 0, 0
@@ -189,10 +191,12 @@ func TestTaskExecutionRuntimeReusesScheduledAndManualRuns(t *testing.T) {
 		if _, err := runNow(t, s, "job"); err != nil {
 			t.Fatal(err)
 		}
+		s.updateRun(lastRunOf(t, s, "job"), runOK, "")
 	}
 	if r := request(s, "POST", "/api/v1/assistant/tasks/job/run", `{}`); r.Code != 200 {
 		t.Fatalf("manual runtime resume: %d %s", r.Code, r.Body.String())
 	}
+	s.updateRun(lastRunOf(t, s, "job"), runOK, "")
 	unknown = true
 	if _, err := runNow(t, s, "job"); err == nil || starts != 1 || sends != 4 {
 		t.Fatalf("unknown runtime delivery replaced or retried: %v starts=%d sends=%d", err, starts, sends)
@@ -213,6 +217,7 @@ func TestTaskExecutionMovingComputersKeepsInheritanceSparse(t *testing.T) {
 		"second": {WaitSeconds: 1, Fallbacks: map[string][]string{"main-agent": {"second-agent"}}},
 	}
 	s := newTestService(t, f)
+	followMainForSchedules(t, s)
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.main-agent", Model: "main-only"})
 	setTasks(s, Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
 	for _, machine := range []string{"first", "second"} {

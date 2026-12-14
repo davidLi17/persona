@@ -34,6 +34,7 @@ func TestScheduledTaskRecoversInheritedDefaultLauncher(t *testing.T) {
 			f := readyHub()
 			f.zshrc = map[string][]proto.Launcher{"server": {{Name: "primary-shell", Agent: "claude", Source: "zshrc"}}}
 			s := newTestService(t, f)
+			followMainForSchedules(t, s)
 			task := Task{ID: "job", Prompt: "Check files", Repeat: repeatDaily, Time: "09:00", Enabled: true}
 			if tc.wantLauncher == "standby" && tc.override == (ModelBinding{}) {
 				task.StartGrant = &StartGrant{Basis: task.grantBasis(), Kinds: []string{"server|example|edit"}}

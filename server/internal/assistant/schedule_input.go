@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -154,6 +155,8 @@ func (s *Service) taskInputExecution(ctx context.Context, t Task, record *modelR
 	if t.Tier != "" {
 		b, err = s.taskTierBinding(ctx, t.Tier, s.taskMachine(ctx, t))
 		override = b // as its run treats it (taskRunSnapshot)
+	} else if m, ok := s.scheduleModelFor(ctx, t, override); ok {
+		b, t.Speed = m.binding(), cmp.Or(t.Speed, m.Speed)
 	} else {
 		var base ModelBinding
 		if base, err = s.taskModelBaseline(ctx, s.taskMachine(ctx, t)); err == nil {

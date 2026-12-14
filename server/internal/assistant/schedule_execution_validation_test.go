@@ -19,6 +19,7 @@ func TestTaskExecutionManagedEligibilityBeforeSend(t *testing.T) {
 				f.hello.Assistant.WorkMachines = []string{"remote"}
 			}
 			s := newTestService(t, f)
+			followMainForSchedules(t, s)
 			agent := "claude"
 			switch target {
 			case "managed-codex":

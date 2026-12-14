@@ -20,7 +20,7 @@ func hasTaskModel(launcher, model, effort *string) bool {
 
 // taskModel is a scheduled task's own launcher / model / effort from the schedule tools (schedule_routine,
 // schedule_followup). A nil field is left as it is; an empty launcher (or model, or effort) clears that part, and
-// clearing the launcher returns the task to Main chat. Validation is the one PATCH /model-config applies: the launcher
+// clearing the whole choice restores the schedule default. Validation is the one PATCH /model-config applies: the launcher
 // has to be one the task's machine starts, and a model is checked on that machine. With save false it only validates
 // (an existing task, before its schedule is changed).
 func (s *Service) taskModel(ctx context.Context, taskID string, launcher, model, effort *string, save bool) (ModelBinding, error) {

@@ -151,11 +151,11 @@ func (s *Service) taskExecutionOn(ctx context.Context, t Task, machine string, v
 	if len(binding) > 0 {
 		b = binding[0]
 	} else {
-		var err error
-		b, err = s.taskBinding(ctx, t, machine)
+		model, err := s.taskBinding(ctx, t, machine)
 		if err != nil {
 			return ex, err
 		}
+		b, ex.Speed = model.effective, cmp.Or(t.Speed, model.speed)
 	}
 	ex.Launcher, ex.Model, ex.Effort = strings.TrimPrefix(b.Provider, "launcher."), b.Model, b.Effort
 	ex.PermissionMode = cmp.Or(t.PermissionMode, b.PermissionMode, s.settings(ctx).DefaultPermissionMode, "bypassPermissions")
@@ -331,6 +331,9 @@ func (s *Service) patchTaskExecution(ctx context.Context, t *Task, raw map[strin
 		b.Provider = base.Provider
 	}
 	effective := mergeModel(base, b)
+	if m, ok := s.scheduleModelFor(ctx, *t, b); ok {
+		effective = m.binding()
+	}
 	if t.Tier != "" {
 		// Checked as its next run would resolve it: on this computer, in the profile in use now.
 		if effective, err = s.resolveTaskTier(ctx, t.Tier, p.MachineID, true); err != nil {
@@ -628,6 +631,15 @@ func compatibleTaskExecution(old, next TaskExecution) bool {
 type taskRunModel struct {
 	effective ModelBinding
 	override  ModelBinding
+	speed     string
+}
+
+func (s *Service) taskRecordModel(ctx context.Context, t Task, r modelRecord) (taskRunModel, error) {
+	if m, ok := s.scheduleModelFor(ctx, t, r.Binding); ok {
+		return taskRunModel{effective: m.binding(), speed: m.Speed}, nil
+	}
+	b, err := s.resolveModelRecord(ctx, "task."+t.ID, &r)
+	return taskRunModel{effective: b, override: r.Binding}, err
 }
 
 // taskRunSnapshot pairs the task's directory/computer with its model record under the writers' lock order. A task
@@ -649,9 +661,12 @@ func (s *Service) taskRecordSnapshot(ctx context.Context, t Task) (Task, taskRun
 	if err != nil {
 		return t, taskRunModel{}, err
 	}
-	if i := sc.indexLocked(t.ID); i >= 0 {
-		t = sc.tasks[i]
+	i := sc.indexLocked(t.ID)
+	if i < 0 {
+		sc.mu.Unlock()
+		return t, taskRunModel{}, errTaskNotFound
 	}
+	t = sc.tasks[i]
 	sc.mu.Unlock()
 	if err := checkTaskExecutionSpace(t); err != nil {
 		return t, taskRunModel{}, err
@@ -667,12 +682,12 @@ func (s *Service) taskRecordSnapshot(ctx context.Context, t Task) (Task, taskRun
 		t.runGrantBasis = t.grantBasis() // a grant given under the tier, which grantBasis names
 		return t, taskRunModel{}, nil
 	}
-	b, err := s.resolveModelRecord(ctx, "task."+t.ID, &r)
+	model, err := s.taskRecordModel(ctx, t, r)
 	t.runGrantBasis = t.grantBasis()
 	if r.Binding != (ModelBinding{}) {
-		t.runGrantBasis = t.grantBasis(b)
+		t.runGrantBasis = t.grantBasis(model.effective)
 	}
-	return t, taskRunModel{effective: b, override: r.Binding}, err
+	return t, model, err
 }
 
 // Only explicit pre-delivery refusals permit starting a replacement conversation.

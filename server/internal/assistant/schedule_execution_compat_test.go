@@ -63,6 +63,7 @@ func TestTaskExecutionStrictContextsRefuseAnOlderNode(t *testing.T) {
 			case "health":
 				task.Space = SpaceHealth
 			case "strict snapshot":
+				followMainForSchedules(t, s)
 				f.known["own"] = true
 				task.RunSessionID, task.RunMachineID, task.RunLauncher = "own", "server", "claude"
 				// A previous run's snapshot has no opt-in to the old-node protocol.
@@ -298,6 +299,7 @@ func TestTaskExecutionLegacyCreationKeepsComputerInherited(t *testing.T) {
 			f.hello.Assistant.Machines = []string{"server", "remote"}
 			f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude"}}
 			s := newTestService(t, f)
+			followMainForSchedules(t, s)
 			setModel(t, s, "assistant", ModelBinding{Provider: "launcher.claude", Effort: "high"})
 			r := request(s, "POST", "/api/v1/assistant/tasks", `{"title":"Check","prompt":"Check files","repeat":"interval","every_minutes":30,"enabled":true,`+fields+`}`)
 			if r.Code != http.StatusOK {
