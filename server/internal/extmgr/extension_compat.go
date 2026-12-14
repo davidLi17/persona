@@ -180,6 +180,7 @@ type legacyUIPlace struct {
 	NavIconURL string                  `json:"nav_icon_url,omitempty"`
 	WebBundle  *extwire.WebBundlePlace `json:"-"`
 	FallbackUI string                  `json:"-"`
+	Upload *extension.UIUpload `json:"-"`
 }
 
 func legacyUIPlaces(us []UIPlace) []legacyUIPlace {

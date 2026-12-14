@@ -20,6 +20,7 @@ import (
 
 // ExtensionDetail is one plugin with its form, settings and permissions (GET /api/v1/plugins/{id}/-/).
 type ExtensionDetail struct {
+	LocalWebUI *extensionWebUI `json:"local_web_ui,omitempty"`
 	ExtensionView
 	Publisher       string `json:"publisher,omitempty"`
 	Homepage        string `json:"homepage,omitempty"`
@@ -151,6 +152,10 @@ func (ps *extensions) detail(ctx context.Context, p *extension.Extension) Extens
 		Contributions: ps.contributionViews(p), Depends: ps.reg.DependenciesContext(ctx, m), ExtensionPack: m.ExtensionPack}
 	// The Automatic runs rows are server-decided values in the request language; nil when the manifest has no jobs,
 	// so the field is omitted from the answer.
+	if len(m.UIs()) > 0 {
+		access := ps.h.extensionWebUI(ctx, p.Record.ID)
+		d.LocalWebUI = &access
+	}
 	d.Schedules = ps.scheduleViews(ctx, p, l)
 	if version, builtin, ok := ps.reg.RollbackTargetFor(p); ok {
 		d.Rollback = extwire.RollbackView{Available: true, Version: version}
@@ -181,7 +186,7 @@ func (ps *extensions) detail(ctx context.Context, p *extension.Extension) Extens
 		d.NodeMachines = m.Node.Machines
 		d.Form = nodeConfirmForm(l, form, m, d.Name)
 	}
-	for _, u := range ps.localizeUI(l, ps.uiPlaces("", "", extwire.UIPlatform(principalOf(ctx).Client))) {
+	for _, u := range ps.localizeUI(l, ps.uiPlaces(ctx, "", "", extwire.UIPlatform(principalOf(ctx).Client))) {
 		if u.Extension == p.Record.ID && extension.FullPage(u.Placement) {
 			d.UI = append(d.UI, u)
 		}
@@ -313,6 +318,8 @@ func (ps *extensions) writeConfigConflict(w http.ResponseWriter, r *http.Request
 func (h *Manager) extensionRoutes(api *http.ServeMux) {
 	h.extensionUIRoutes(api)
 	h.extensionImageRoutes(api)
+	h.extensionUploadRoutes(api)
+	h.extensionWebUIRoutes(api)
 	h.extensionLogoRoutes(api)
 	h.extensionSystemRoutes(api)
 	h.marketRoutes(api)

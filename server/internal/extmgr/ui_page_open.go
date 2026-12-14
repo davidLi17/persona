@@ -67,7 +67,7 @@ func (h *Manager) pageOpen(ctx context.Context, who extwire.UIPrincipal, req wir
 	in.lang = i18n.Resolve(who.Lang)
 	var frame json.RawMessage
 	_, err := h.withUI(ctx, req.Extension, req.Contribution, in, func(p *extension.Extension, hp *hubExtension, item extension.UIItem, slot extension.UISlot, params extension.UIParams) (extension.ActionResult, error) {
-		if !extension.FullPage(item.Placement) {
+		if !extension.StackPage(item.Placement) {
 			return extension.ActionResult{}, pageError("negotiation")
 		}
 		if params.ViewerDeviceID == "" {

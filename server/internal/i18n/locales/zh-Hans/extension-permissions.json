@@ -177,5 +177,9 @@
   "schedules_title": "按计划自动运行",
   "schedules_more_title": "新增按计划自动运行",
   "schedule_item": "{title}（{rule}）",
-  "notification_categories_title": "会发送这几类提醒"
+  "notification_categories_title": "会发送这几类提醒",
+  "slot_side_panel": "网页版任意页面旁的右侧栏，切换页面时保持打开",
+  "uploads_title": "接收你选择的文件",
+  "uploads_more_title": "接收更多你选择的文件",
+  "uploads_item": "{page}：{types}，每个不超过 {size}"
 }

@@ -67,6 +67,7 @@ type UIPlace struct {
 	NavIconURL string                  `json:"nav_icon_url,omitempty"`
 	WebBundle  *extwire.WebBundlePlace `json:"web_bundle,omitempty"`
 	FallbackUI string                  `json:"fallback_ui,omitempty"`
+	Upload     *extension.UIUpload     `json:"upload,omitempty"`
 }
 
 // uiPlaces are the plugins' UI of placement (every slot's but launcher sections' when it is empty); for launcher
@@ -87,7 +88,7 @@ func (ps *extensions) localizeUI(l i18n.Lang, places []UIPlace) []UIPlace {
 	return places
 }
 
-func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
+func (ps *extensions) uiPlaces(ctx context.Context, placement, base, platform string) []UIPlace {
 	out := []UIPlace{}
 	if ps == nil {
 		return out
@@ -105,6 +106,10 @@ func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 		hp := ps.get(p.Record.ID)
 		hasProcess := hp != nil && hp.proc != nil
 		items := p.Manifest.UIs()
+		var access extensionWebUI
+		if slices.ContainsFunc(items, func(u extension.UIItem) bool { return extension.SidePanel(u.Placement) || u.Upload != nil }) {
+			access = ps.h.extensionWebUI(ctx, p.Record.ID)
+		}
 		var navIconURL string
 		if (placement == "" || placement == "nav_page") &&
 			slices.ContainsFunc(items, func(u extension.UIItem) bool { return u.Placement == "nav_page" }) &&
@@ -112,6 +117,9 @@ func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 			navIconURL = installedNavIconURL(p.Record.ID, p.Record.Version)
 		}
 		for _, u := range items {
+			if extension.SidePanel(u.Placement) && (platform != "web" || !access.SidePanel) {
+				continue
+			}
 			if !hasProcess && u.WebBundle.Tier == "" {
 				continue
 			}
@@ -142,7 +150,10 @@ func (ps *extensions) uiPlaces(placement, base, platform string) []UIPlace {
 			}
 			// The saved navigation entry and route keep the primary page's ID.
 			place := UIPlace{Extension: p.Record.ID, ExtensionName: p.Manifest.Name, ID: u.ID, Title: u.Title, Placement: u.Placement,
-				Size: slot.Size, Icon: u.Icon, Opens: u.Opens, Connector: u.Connector, Group: u.Group, IconColor: u.IconColor}
+				Size: slot.Size, Icon: u.Icon, Opens: u.Opens, Connector: u.Connector, Group: u.Group, IconColor: u.IconColor, Upload: u.Upload}
+			if platform != "web" || !access.takesFiles() {
+				place.Upload = nil
+			}
 			if custom {
 				place.WebBundle = &extwire.WebBundlePlace{Tier: extwire.WebBundleTier(selected.WebBundle.Tier), Entry: selected.WebBundle.Entry}
 				if fallback, ok := p.Manifest.DeclarativeUIFor(items, u, platform); ok && hasProcess {
@@ -255,6 +266,8 @@ type uiRequest struct {
 	State  string            `json:"state,omitempty"`
 	Action string            `json:"action,omitempty"`
 	Values map[string]string `json:"values,omitempty"`
+	// Uploads are the finished uploads an action with upload sends (extension_uploads.go).
+	Uploads []string `json:"uploads,omitempty"`
 }
 
 func requestUIPlatform(r *http.Request, uiContext string) string {
@@ -348,6 +361,9 @@ func (h *Manager) withUI(ctx context.Context, id, uiID string, in uiRequest, cal
 	if !available {
 		return res, errUnsupportedClient
 	}
+	if extension.SidePanel(item.Placement) && (platform != "web" || !h.extensionWebUI(ctx, p.Record.ID).SidePanel) {
+		return res, uploadRefused(http.StatusForbidden, "disabled", "side panel is disabled for this extension")
+	}
 	slot, known := extension.Slot(item.Placement)
 	if !known {
 		return res, i18n.Err("hub-extension_ui.no_placement", i18n.Args{"placement": item.Placement})
@@ -438,6 +454,20 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 	unsupported := sanitizeUnsupported(in.Context.Unsupported)
 	return h.withUI(ctx, id, uiID, in, func(p *extension.Extension, hp *hubExtension, item extension.UIItem, slot extension.UISlot, params extension.UIParams) (extension.ActionResult, error) {
 		var res extension.ActionResult
+		if len(in.Uploads) > 0 {
+			if !h.extensionWebUI(ctx, p.Record.ID).takesFiles() {
+				return res, uploadRefused(http.StatusForbidden, "disabled", "file uploads are disabled for this extension")
+			}
+			if in.Action == "" {
+				return res, uploadRefused(http.StatusBadRequest, "bad_request", "only an action takes files")
+			}
+			files, done, err := h.claimUploads(p.Record.ID, item, in.Uploads)
+			if err != nil {
+				return res, err
+			}
+			defer done()
+			params.Files = files
+		}
 		if result, handled, err := h.pageLegacy(ctx, p, hp, item, slot, params, in); handled {
 			return result, err
 		}
@@ -520,7 +550,7 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 
 // checkPushes holds the pages a view's actions (and an action's answer) push to the extension's own whole pages: a
 // push names one of its ui contributions that is an extension_page or a nav_page, or none for the one drawing (which
-// must then be a whole page itself: a card or a machine's section opens a page by name).
+// must then be a whole page or a side panel itself: a card or a machine's section opens a page by name).
 func checkPushes(m *extension.Manifest, from extension.UIItem, v *extension.View, also *extension.Push) error {
 	pushes := []*extension.Push{also}
 	for _, a := range extension.Actions(v) {
@@ -541,7 +571,8 @@ func checkPushes(m *extension.Manifest, from extension.UIItem, v *extension.View
 			}
 			target = m.UIs()[i]
 		}
-		if !extension.FullPage(target.Placement) {
+		// a side panel pushes pages of its own (no ui, or its own id); a named push opens a whole page
+		if !extension.FullPage(target.Placement) && !(target.ID == from.ID && extension.SidePanel(from.Placement)) {
 			return i18n.Err("hub-extension_ui.push_not_page", i18n.Args{"ui": target.ID})
 		}
 	}
@@ -676,7 +707,7 @@ func (h *Manager) extensionUIRoutes(api *http.ServeMux) {
 				base = gw.base
 			}
 		}
-		places := h.extensions.localizeUI(h.requestLang(r), h.extensions.uiPlaces(placement, base, discoveryUIPlatform(r)))
+		places := h.extensions.localizeUI(h.requestLang(r), h.extensions.uiPlaces(r.Context(), placement, base, discoveryUIPlatform(r)))
 		pagesOverview := r.URL.Query().Get("pages_overview") == "1"
 		places = append(places, h.pagesPlaces(r, placement, pagesOverview)...) // the assistant's pages, after the extensions' own (pages_hook.go)
 		writeJSON(w, map[string]any{"ui": uiPlacesOut(r, places)})
@@ -699,7 +730,10 @@ func (h *Manager) extensionUIRoutes(api *http.ServeMux) {
 		var nativeResult json.RawMessage
 		in.nativeResult = &nativeResult
 		res, err := h.uiCall(r.Context(), r.PathValue("id"), r.PathValue("ui"), in)
+		var refused *uploadError
 		switch {
+		case errors.As(err, &refused):
+			writeExtensionResponseError(w, r, refused.status, refused.code, refused)
 		case errors.Is(err, errNoExtension), errors.Is(err, errNoMachine), errors.Is(err, errNoItem):
 			writeExtensionResponseError(w, r, http.StatusNotFound, "not_found", err)
 		case errors.Is(err, errUnsupportedClient):

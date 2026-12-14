@@ -202,9 +202,20 @@
         "viewer_device_id": {"$ref": "#/$defs/ViewerDeviceID"},
         "machine": {"$ref": "#/$defs/UIMachine"},
         "launcher": {"$ref": "#/$defs/UILauncher"},
-        "item": {"$ref": "#/$defs/UIInboxItem"}
+        "item": {"$ref": "#/$defs/UIInboxItem"},
+        "files": {"type": "array", "items": {"$ref": "#/$defs/UIFile"}, "description": "ui.action only, for an action with upload: the files the user picked, in the order picked."}
       },
       "required": ["contribution", "state", "placement", "size", "ui_version"]
+    },
+    "UIFile": {
+      "description": "A file the user uploaded for an action (docs \"Files from the user\"): its name as the user's file was called (no directories), its size in bytes, and where it is now, inside the extension's own data directory. The hub deletes it when ui.action returns: move or copy it to keep it.",
+      "type": "object",
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 255},
+        "size": {"type": "integer", "minimum": 0},
+        "path": {"type": "string", "minLength": 1}
+      },
+      "required": ["name", "size", "path"]
     },
     "UIImageParams": {
       "description": "ui.image's parameters (UI version 6): the hub asks the extension for a picture it drew as a ref, for the ui contribution that drew it. width is the pixel width the app wants (320, 640, 1280 or 2048; 0 when it says nothing); the extension may ignore it.",

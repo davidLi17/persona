@@ -177,5 +177,9 @@
   "schedules_title": "スケジュールに沿って自動実行",
   "schedules_more_title": "新しいスケジュールで自動実行",
   "schedule_item": "{title}（{rule}）",
-  "notification_categories_title": "次の種類の通知を送信"
+  "notification_categories_title": "次の種類の通知を送信",
+  "slot_side_panel": "Web 版のどのページの横にも開ける右側パネル（ページを移動しても開いたまま）",
+  "uploads_title": "選択したファイルを受け取る",
+  "uploads_more_title": "選択したファイルをさらに受け取る",
+  "uploads_item": "{page}：{types}、1 ファイル {size} まで"
 }

@@ -14,5 +14,12 @@
   "updating": "正在更新…",
   "setup_title": "设置 {name}",
   "missing_settings": "必填设置",
-  "open_settings": "打开扩展设置"
+  "open_settings": "打开扩展设置",
+  "upload_unavailable": "这里不能给这个页面上传文件",
+  "upload_wrong_type": "{name} 不是这个页面接收的类型（{types}）",
+  "upload_too_large": "{name} 超过了 {size}",
+  "upload_failed": "上传失败：{error}",
+  "uploading": "正在上传 {name}… {percent}%",
+  "upload_too_many_one": "一次最多选 {count} 个文件",
+  "upload_too_many_other": "一次最多选 {count} 个文件"
 }

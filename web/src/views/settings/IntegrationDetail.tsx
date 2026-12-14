@@ -33,6 +33,7 @@ import { Icon } from "../../ui/icons";
 import { countsOf, useSubscriptionSummary } from "../../lib/subscriptions";
 import { ChannelBindingBlock, ChannelLink, ChannelStateInline } from "./integrations/ChannelControls";
 import { AuthGroup, SignInDialog } from "./ExtensionAuth";
+import { ExtensionWebUISettings } from "./ExtensionWebUISettings";
 import { ExtensionInfoAccess } from "./ExtensionInfoAccess";
 import { PackMemberRow, UninstallDialog, useInstalledNames } from "./integrations/ExtensionPack";
 import { Permissions, SandboxGroup, StopImpliedEventsDialog } from "./integrations/ExtensionAccess";
@@ -1716,6 +1717,8 @@ function ExtensionCapabilityResource({
             />
           </DisclosureRow>
         )}
+
+        {p.local_web_ui && <ExtensionWebUISettings key={binding.client.key + id} id={id} value={p.local_web_ui} client={binding.client} disabled={!editableLifecycle || offline} onChanged={reload} />}
 
         {!!p.contributions?.length && (
           <DisclosureRow

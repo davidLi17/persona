@@ -38,6 +38,7 @@ const BackgroundPanel = lazy(() => import("./chat/BackgroundPanel").then((m) => 
 // a subagent's full conversation (#14323): shares SessionOverview's lazy chunk so overview -> detail needs no extra load
 const SubagentPanel = lazy(() => import("./chat/SessionOverview").then((m) => ({ default: m.SubagentPanel })));
 // subscription usage limits and unconnected providers (#19348): stays outside FIRST_SCREEN_BUDGET in the lazy UsagePopover chunk
+const ExtensionSidePanel = lazy(() => import("./extensions/ExtensionSidePanel").then((m) => ({ default: m.ExtensionSidePanel })));
 const UsagePanel = lazy(() => import("./UsagePopover").then((m) => ({ default: m.UsagePanel })));
 // an Inbox chat item's conversation, beside the item (views/inbox/chat-panel.ts)
 const InboxChatPanel = lazy(() => import("./inbox/InboxChatPanel").then((m) => ({ default: m.InboxChatPanel })));
@@ -741,6 +742,7 @@ function panelLabel(p: Panel) {
   if (p.kind === "conversation-tasks") return t("sidepanel.conversation_tasks");
   if (p.kind === "subagent") return t("sidepanel.subagent");
   if (p.kind === "usage") return t("sidepanel.usage");
+  if (p.kind === "extension") return t("extensions-extensionslots.extensions");
   if (p.kind === "inbox-chat") return t("sidepanel.inbox_chat");
   if (p.kind === "message") return t("chat-messagepins.panel_title");
   if (p.kind === "screen") return t("sidepanel.screen");
@@ -789,5 +791,8 @@ function body(p: Panel, onClose: () => void) {
       return <UsagePanel key="usage" onClose={onClose} />;
     case "screen":
       return <ScreenPanel key={p.mid} mid={p.mid} onClose={onClose} />;
+    case "extension":
+      // keyed by the page: moving between the app's pages keeps it mounted, with its state
+      return <ExtensionSidePanel key={`${p.manager ?? ""}:${p.extension}/${p.ui}`} panel={p} onClose={onClose} />;
   }
 }

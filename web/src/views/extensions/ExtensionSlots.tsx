@@ -5,9 +5,10 @@
 import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PAGES_INDEX, PAGES_UI, uiIcon, type UIIcon, type UITone } from "../../lib/extension-ui-slots";
 import type { UIPush } from "../../lib/extension-ui";
-import { useExtensionPlaceLookup } from "../../lib/extension-slots";
+import { useExtensionPlaceLookup, useExtensionSlot } from "../../lib/extension-slots";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { navigate, stripExtensionState, type Route } from "../../lib/router";
+import { isExtensionPanel, toggleExtensionPanel, usePanel } from "../../lib/panel";
 import { useChosenManager, useKnownDefault } from "../../lib/manager-choice";
 import { t } from "../../i18n";
 import { Button, cx, IconButton, Loading } from "../../ui/atoms";
@@ -48,6 +49,10 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
   const knownDefault = useKnownDefault();
   const slotManager = picked ?? undefined;
   const findPlace = useExtensionPlaceLookup(slotManager);
+  // the extension's side panel page (side_panel): this page offers to open it beside whatever page comes next
+  const sidePanel = useExtensionSlot("side_panel", slotManager).find((p) => p.extension === extension && p.id !== ui);
+  const panel = usePanel();
+  const panelOpen = !!sidePanel && isExtensionPanel(panel, extension, sidePanel.id, picked ?? knownDefault ?? undefined);
   const place = findPlace(extension, ui);
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "offline");
   const [n, setN] = useState(0);
@@ -134,6 +139,14 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
         )}
         {name && <span className="hidden min-w-0 truncate text-[12px] text-ink-3 sm:inline">{name}</span>}
         <span className="flex-1" />
+        {sidePanel && (
+          <IconButton
+            icon="sidebar"
+            label={t(panelOpen ? "extensions-extensionslots.side_panel_close" : "extensions-extensionslots.side_panel_open")}
+            pressed={panelOpen}
+            onClick={() => toggleExtensionPanel(extension, sidePanel.id, picked ?? knownDefault ?? undefined)}
+          />
+        )}
         <IconButton icon="retry" label={t("extensions-extensionslots.redraw")} onClick={() => setN((x) => x + 1)} />
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">

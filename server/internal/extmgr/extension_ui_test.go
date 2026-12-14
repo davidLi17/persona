@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -46,6 +47,17 @@ func serveUIExtensionForTest() {
 		switch {
 		case method == "action" && p.Action == "where":
 			return map[string]any{"toast": fmt.Sprintf("%s/%s %s", c.Contribution, c.Platform, c.State)}, nil
+		case method == "action" && p.Action == "import":
+			var got []string
+			for _, f := range c.Files {
+				b, err := os.ReadFile(f.Path)
+				if c.Contribution == "library" {
+					got = append(got, fmt.Sprintf("%s(%d):sha256=%x:%v", f.Name, f.Size, sha256.Sum256(b), err))
+				} else {
+					got = append(got, fmt.Sprintf("%s(%d):%s:%v", f.Name, f.Size, b, err))
+				}
+			}
+			return map[string]any{"toast": strings.Join(got, " ")}, nil
 		case method == "action" && p.Action == "save":
 			return map[string]any{"toast": "存好了：" + p.Values["note"]}, nil
 		case method == "action" && p.Action == "invalidate":
@@ -57,6 +69,8 @@ func serveUIExtensionForTest() {
 			return map[string]any{"toast": "存好了", "pop": true}, nil
 		case method == "action" && p.Action == "push-card":
 			return map[string]any{"push": map[string]any{"ui": "card"}}, nil
+		case p.Contribution == "library":
+			return map[string]any{"title": "Library", "sections": []any{map[string]any{"items": []any{map[string]any{"type": "button", "title": "Import file", "action": map[string]any{"id": "import", "upload": true}}}}}}, nil
 		case p.Contribution == "list":
 			return map[string]any{"title": "笔记 " + c.State,
 				"search": map[string]any{"placeholder": "搜索", "action": map[string]any{"id": "search"}},
