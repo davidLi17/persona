@@ -46,6 +46,8 @@ type nodeOnlineRecord struct {
 	bootTime    int64
 	sweptConnAt time.Time
 	sweptBootAt int64
+	sweeping    bool
+	pending     *nodeRecoveryEvent // retained when loading tasks fails; online updates must not consume recovery
 }
 
 type nodeRecoveryBook struct {
@@ -77,6 +79,7 @@ type nodeRecoveryResult struct {
 	Released   int
 	Conflicts  int
 	Woken      int
+	WakeQueued int // send outcome unknown: verify at the supervisor, never resend on a duplicate reconnect
 	Signalled  int
 	WokenTodos []string
 }
@@ -99,11 +102,12 @@ func (s *Service) noteNodeOnline(machine string, now time.Time) {
 	}
 	b := &s.nodeRecovery
 	b.mu.Lock()
-	if i := b.indexLocked(id); i >= 0 {
+	if i := b.indexLocked(id); i >= 0 && b.records[i].offlineAt.IsZero() {
+		// A session list may arrive before NodeConnected. Keep the outage evidence
+		// until that callback has decided whether recovery is needed.
 		if now.After(b.records[i].lastOnline) {
 			b.records[i].lastOnline = now
 		}
-		b.records[i].offlineAt = time.Time{}
 	}
 	b.mu.Unlock()
 }
@@ -238,6 +242,12 @@ func (s *Service) nodeConnectedAt(ctx context.Context, machine string, now time.
 	}
 	alreadySwept := !rec.sweptConnAt.IsZero() && rec.sweptConnAt.Equal(connectedAt) && rec.sweptBootAt == bootTime
 	shouldSweep := had && !alreadySwept && (rebooted || outage >= nodeRecoveryOfflineAfter)
+	if rec.pending != nil {
+		outage, prevOnline = rec.pending.outage, rec.pending.outageStart
+		rebooted = rebooted || rec.pending.rebooted
+		shouldSweep = true
+	}
+	shouldSweep = shouldSweep && !rec.sweeping
 
 	rec.lastOnline = now
 	rec.offlineAt = time.Time{}
@@ -245,8 +255,11 @@ func (s *Service) nodeConnectedAt(ctx context.Context, machine string, now time.
 		rec.bootTime = bootTime
 	}
 	if shouldSweep {
-		rec.sweptConnAt = connectedAt
-		rec.sweptBootAt = bootTime
+		rec.sweeping = true
+		rec.pending = &nodeRecoveryEvent{
+			machine: id, machineName: machineName, hostname: hostname, outageStart: prevOnline,
+			outage: outage, rebooted: rebooted, connectedAt: connectedAt, bootTime: bootTime,
+		}
 	}
 	if had {
 		b.records[idx] = rec
@@ -272,7 +285,17 @@ func (s *Service) nodeConnectedAt(ctx context.Context, machine string, now time.
 		connectedAt: connectedAt,
 		bootTime:    bootTime,
 	}
-	return s.runNodeRecoverySweep(ctx, ev, now)
+	res, completed := s.runNodeRecoverySweep(ctx, ev, now)
+	b.mu.Lock()
+	i := b.indexLocked(id)
+	b.records[i].sweeping = false
+	if completed {
+		b.records[i].pending = nil
+		b.records[i].sweptConnAt = connectedAt
+		b.records[i].sweptBootAt = bootTime
+	}
+	b.mu.Unlock()
+	return res
 }
 
 type recoveryTarget struct {
@@ -306,14 +329,15 @@ type recoveryCoverage struct {
 	detail string
 }
 
-func (s *Service) runNodeRecoverySweep(ctx context.Context, ev nodeRecoveryEvent, now time.Time) nodeRecoveryResult {
+func (s *Service) runNodeRecoverySweep(ctx context.Context, ev nodeRecoveryEvent, now time.Time) (nodeRecoveryResult, bool) {
 	res := nodeRecoveryResult{
 		Triggered: true,
 		Rebooted:  ev.rebooted,
 		Outage:    ev.outage,
 	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
-		return res
+		s.logf("node recovery sweep %s: loading tasks failed, retry on reconnect: %v", ev.machine, err)
+		return res, false
 	}
 	// Include both open supervised tasks and tasks closed during the outage that
 	// still have an unreleased Agent on the returning node.
@@ -336,7 +360,7 @@ func (s *Service) runNodeRecoverySweep(ctx context.Context, ev nodeRecoveryEvent
 		return true
 	})
 	if len(tasks) == 0 {
-		return res
+		return res, true
 	}
 
 	lists := machineSessions{}
@@ -393,22 +417,35 @@ func (s *Service) runNodeRecoverySweep(ctx context.Context, ev nodeRecoveryEvent
 		plans = append(plans, plan)
 	}
 	if len(plans) == 0 {
-		return res
+		return res, true
 	}
 
 	// Step 0: Freeze first — pause running old Agents and background commands on
 	// the returning node before deciding whether work was covered elsewhere.
 	frozen := map[[2]string]bool{}
+	freezeTried := map[[2]string]bool{}
+	freezeErrs := map[[2]string]error{}
 	for _, plan := range plans {
 		for _, item := range plan.onNode {
-			k := [2]string{item.agent.MachineID, item.agent.SessionID}
-			if frozen[k] || !item.listed || !sessionNeedsFreeze(item.session) {
+			k := [2]string{s.canonical(item.agent.MachineID), item.agent.SessionID}
+			if freezeTried[k] || !item.listed || !sessionNeedsFreeze(item.session) {
 				continue
 			}
+			freezeTried[k] = true
+			var reply struct {
+				OK      *bool `json:"ok"`
+				Settled bool  `json:"settled"`
+			}
 			fctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			err := s.call(fctx, item.agent.MachineID, "session.interrupt", map[string]any{"session_id": item.agent.SessionID}, nil)
+			err := s.call(fctx, item.agent.MachineID, "session.interrupt", map[string]any{"session_id": item.agent.SessionID}, &reply)
 			cancel()
-			if err == nil {
+			if err == nil && reply.OK != nil && !*reply.OK {
+				err = fmt.Errorf("node did not accept pause")
+			}
+			if err != nil {
+				freezeErrs[k] = err
+				s.logf("node recovery sweep %s: freeze %s/%s failed: %v", ev.machine, item.agent.MachineID, item.agent.SessionID, err)
+			} else if reply.Settled {
 				frozen[k] = true
 				res.Frozen++
 			}
@@ -420,6 +457,7 @@ func (s *Service) runNodeRecoverySweep(ctx context.Context, ev nodeRecoveryEvent
 		baseKey += fmt.Sprintf("#%d", ev.bootTime)
 	}
 
+	wakeTried := map[[2]string]bool{}
 	for _, plan := range plans {
 		res.Checked++
 		t := plan.todo
@@ -489,7 +527,36 @@ func (s *Service) runNodeRecoverySweep(ctx context.Context, ev nodeRecoveryEvent
 			}
 		}
 		for _, item := range affected {
-			if item.listed && sessionResumableAfterOutage(item.session) {
+			k := [2]string{s.canonical(item.agent.MachineID), item.agent.SessionID}
+			// Re-read after the pause: the planning snapshot is no proof that a turn stopped,
+			// or that another turn has not started meanwhile. Unknown is never treated as gone.
+			checkCtx, checkCancel := context.WithTimeout(ctx, physicalSessionProbeBudget)
+			current, presence, checkErr := s.sessionState(checkCtx, item.agent.MachineID, item.agent.SessionID)
+			checkCancel()
+			item.session, item.listed = current, presence == sessionPresencePresent
+			why := ""
+			if presence == sessionPresenceUnknown || checkErr != nil && presence != sessionPresenceMissing {
+				allGone = false
+				why = "current agent state unknown; verify before resume"
+			} else if item.listed && !sessionClosed(current) && current.Status != proto.StatusOffline && current.Status != proto.StatusInterrupted {
+				allGone = false
+			}
+			if err := freezeErrs[k]; err != nil {
+				why = fmt.Sprintf("freeze failed before resume: %v; verify pause and current state", err)
+			} else if item.listed && (current.Starting || current.Status == "" || current.Status == proto.StatusUnknown) {
+				why = "current agent state unknown or starting; verify before resume"
+			} else if item.listed && (current.Status == proto.StatusWorking || current.BackgroundWorking || current.State == proto.StateWorking && !current.BackgroundWaiting) {
+				why = "agent still running; verify pause and current state before resume"
+			}
+			if why == "" && item.listed && current.Status == proto.StatusIdle && sessionResumableAfterOutage(item.session) {
+				if freezeTried[k] && !frozen[k] {
+					frozen[k] = true // current idle state confirms a pause whose RPC did not report settled
+					res.Frozen++
+				}
+				if wakeTried[k] {
+					continue
+				}
+				wakeTried[k] = true
 				wakeText := formatRecoveryWakeMessage(ev, outageMin, item.step, item.isWaiter)
 				sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 				err := s.call(sctx, item.agent.MachineID, DeviceSessionSend, sendParams(item.agent.SessionID, wakeText, false), nil)
@@ -499,12 +566,21 @@ func (s *Service) runNodeRecoverySweep(ctx context.Context, ev nodeRecoveryEvent
 					res.Woken++
 					continue
 				}
+				if sendUnknown(err) {
+					res.WakeQueued++
+					allGone = false
+					unresumableRef = item.agent
+					unresumable = append(unresumable, item.step+" (wake delivery unknown; verify current state before retry, do not resend blindly)")
+					continue
+				}
 				unresumableRef = item.agent
 				unresumable = append(unresumable, fmt.Sprintf("%s (auto-wake failed: %v)", item.step, err))
 				continue
 			}
 			unresumableRef = item.agent
-			why := unresumableReason(item.listed, item.session, ev.rebooted)
+			if why == "" {
+				why = unresumableReason(item.listed, item.session, ev.rebooted)
+			}
 			if item.listed && item.session.TurnError != "" && !proto.SilentTurnKind(item.session.TurnErrorKind) {
 				orphanReason = orphanError
 			}
@@ -536,9 +612,9 @@ func (s *Service) runNodeRecoverySweep(ctx context.Context, ev nodeRecoveryEvent
 		s.signal(sig)
 		res.Signalled++
 	}
-	s.logf("node recovery sweep %s (rebooted=%v, outage=%s): checked=%d frozen=%d released=%d conflicts=%d woken=%d signalled=%d",
-		ev.machine, ev.rebooted, ev.outage.Round(time.Second), res.Checked, res.Frozen, res.Released, res.Conflicts, res.Woken, res.Signalled)
-	return res
+	s.logf("node recovery sweep %s (rebooted=%v, outage=%s): checked=%d frozen=%d released=%d conflicts=%d woken=%d wake_queued=%d signalled=%d",
+		ev.machine, ev.rebooted, ev.outage.Round(time.Second), res.Checked, res.Frozen, res.Released, res.Conflicts, res.Woken, res.WakeQueued, res.Signalled)
+	return res, true
 }
 
 func sessionNeedsFreeze(c proto.Session) bool {
@@ -706,7 +782,7 @@ func sessionResumableAfterOutage(c proto.Session) bool {
 	if c.Status == proto.StatusOffline || c.Status == proto.StatusInterrupted {
 		return false
 	}
-	if c.State == proto.StateNeedsYou || c.PendingInteractions > 0 {
+	if c.Status == proto.StatusBlocked || c.State == proto.StateNeedsYou || c.PendingInteractions > 0 {
 		return false
 	}
 	if c.TurnError != "" && c.TurnErrorKind != proto.TurnErrorTransient && !proto.SilentTurnKind(c.TurnErrorKind) {

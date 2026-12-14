@@ -422,6 +422,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		OnResumed: func(machine string) {
 			if svc != nil {
 				svc.startNodeReachable(ctx, machine)
+				svc.nodeConnectedAt(ctx, machine, time.Now())
 			}
 		},
 		OnEvent: func(machine, event string, params json.RawMessage) bool { return ext.NodeEvent(machine, event, params) },

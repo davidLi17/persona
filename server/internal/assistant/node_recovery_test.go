@@ -560,3 +560,185 @@ func TestNodeRecoveryBothSidesPushedConflict(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeRecoveryFreezeVerification(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		interrupt error
+		rejected  bool
+		settled   bool
+		status    string
+		lookupErr bool
+		wantWake  int
+	}{
+		{name: "pause_failed", interrupt: errors.New("interrupt timeout"), status: proto.StatusIdle},
+		{name: "pause_rejected", rejected: true, status: proto.StatusIdle},
+		{name: "pause_unsettled_still_running", status: proto.StatusWorking},
+		{name: "settled_but_running_again", settled: true, status: proto.StatusWorking},
+		{name: "current_state_unknown", settled: true, lookupErr: true},
+		{name: "current_status_unknown", settled: true, status: proto.StatusUnknown},
+		{name: "pause_confirmed_idle", settled: true, status: proto.StatusIdle, wantWake: 1},
+		{name: "unsettled_but_now_idle", status: proto.StatusIdle, wantWake: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s, f := newQuietServiceTimed(t, nil, superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
+			nodes := attachRecoveryNodes(s)
+			base := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+			s.noteNodeOffline("worker", base)
+			todo := createSupervisedRecoveryTodo(t, s, "Recover paused work", "worker", "recover-me")
+			row := proto.Session{SessionID: "recover-me", MachineID: "worker", Status: proto.StatusWorking,
+				State: proto.StateWorking, PaneID: "w:p", StartedByPersona: true, UpdatedAt: base}
+			f.setSessions("worker", row)
+			f.answerNode("session.interrupt", func(string, json.RawMessage) (any, error) {
+				return map[string]any{"ok": tc.interrupt == nil && !tc.rejected, "settled": tc.settled}, tc.interrupt
+			})
+			f.answerNode(DeviceSessionGet, func(string, json.RawMessage) (any, error) {
+				if tc.lookupErr {
+					return nil, errors.New("node state unavailable")
+				}
+				current := row
+				current.Status = tc.status
+				if tc.status == proto.StatusIdle {
+					current.State = proto.StateIdle
+				}
+				return map[string]any{"ok": true, "session": current}, nil
+			})
+			recon := base.Add(20 * time.Minute)
+			nodes.set("worker", "Worker", "worker-host", base.Add(-time.Hour).Unix(), recon)
+			res := s.nodeConnectedAt(ctx, "worker", recon)
+			if res.Woken != tc.wantWake {
+				t.Fatalf("wake count = %d, want %d: %+v", res.Woken, tc.wantWake, res)
+			}
+			if tc.wantWake == 0 {
+				s.supervise.mu.Lock()
+				sig, ok := s.supervise.pending[todo.ID+"|"+sigRecovered]
+				s.supervise.mu.Unlock()
+				if !ok || sig.Detail == "" {
+					t.Fatalf("unsafe or unknown recovery must reach existing supervisor digest: %+v", sig)
+				}
+			}
+			if again := s.nodeConnectedAt(ctx, "worker", recon.Add(time.Second)); again.Triggered || again.Woken != 0 {
+				t.Fatalf("duplicate reconnect repeated recovery: %+v", again)
+			}
+		})
+	}
+}
+
+func TestNodeRecoveryConcurrentReconnectOnlyWakesOnce(t *testing.T) {
+	ctx := context.Background()
+	s, f := newQuietServiceTimed(t, nil, superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
+	nodes := attachRecoveryNodes(s)
+	base := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	s.noteNodeOffline("worker", base)
+	createSupervisedRecoveryTodo(t, s, "Recover once", "worker", "recover-once")
+	f.setSessions("worker", proto.Session{SessionID: "recover-once", MachineID: "worker", Status: proto.StatusIdle,
+		State: proto.StateIdle, PaneID: "w:p", StartedByPersona: true, UpdatedAt: base})
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	f.answerNode(DeviceSessionSend, func(string, json.RawMessage) (any, error) {
+		once.Do(func() { close(entered) })
+		<-release
+		return map[string]any{"ok": true}, nil
+	})
+	recon := base.Add(20 * time.Minute)
+	nodes.set("worker", "Worker", "worker-host", base.Add(-time.Hour).Unix(), recon)
+	first := make(chan nodeRecoveryResult, 1)
+	// The initial session event can precede the recovery callback.
+	s.noteNodeOnline("worker", recon)
+	go func() { first <- s.nodeConnectedAt(ctx, "worker", recon) }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("first recovery did not send")
+	}
+	second := make(chan nodeRecoveryResult, 1)
+	go func() { second <- s.nodeConnectedAt(ctx, "worker", recon.Add(time.Second)) }()
+	var b nodeRecoveryResult
+	select {
+	case b = <-second:
+	case <-time.After(5 * time.Second):
+		close(release)
+		<-first
+		<-second
+		t.Fatal("duplicate reconnect must return while the first recovery is still sending")
+	}
+	close(release)
+	a := <-first
+	if b.Triggered || a.Woken+b.Woken != 1 {
+		t.Fatalf("concurrent reconnects must wake exactly once: %+v / %+v", a, b)
+	}
+}
+
+type recoveryUnavailableStore struct {
+	Store
+	todoStore
+}
+
+func (recoveryUnavailableStore) ListTodos(context.Context) ([]db.TodoRow, error) {
+	return nil, errors.New("temporary task load failure")
+}
+
+func TestNodeRecoveryLoadFailureRetriesSameConnection(t *testing.T) {
+	ctx := context.Background()
+	s, f := newQuietServiceTimed(t, nil, superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
+	nodes := attachRecoveryNodes(s)
+	base := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	s.noteNodeOffline("worker", base)
+	createSupervisedRecoveryTodo(t, s, "Retry recovery", "worker", "retry-me")
+	f.setSessions("worker", proto.Session{SessionID: "retry-me", MachineID: "worker", Status: proto.StatusIdle,
+		State: proto.StateIdle, PaneID: "w:p", StartedByPersona: true, UpdatedAt: base})
+	recon := base.Add(20 * time.Minute)
+	nodes.set("worker", "Worker", "worker-host", base.Add(-time.Hour).Unix(), recon)
+	st := recoveryUnavailableStore{Store: newInboxMemStore()}
+	s.setStore(func() Store { return st })
+	s.todos.mu.Lock()
+	s.todos.loaded = false
+	s.todos.mu.Unlock()
+	failed := s.nodeConnectedAt(ctx, "worker", recon)
+	s.setStore(nil)
+	if !failed.Triggered || failed.Woken != 0 {
+		t.Fatalf("load failure should defer recovery: %+v", failed)
+	}
+	// Session events on the recovered connection must not erase the pending outage.
+	s.noteNodeOnline("worker", recon.Add(time.Second))
+	if retried := s.nodeConnectedAt(ctx, "worker", recon.Add(2*time.Second)); !retried.Triggered || retried.Woken != 1 {
+		t.Fatalf("same connection must retry after loading recovers: %+v", retried)
+	}
+	if duplicate := s.nodeConnectedAt(ctx, "worker", recon.Add(3*time.Second)); duplicate.Triggered {
+		t.Fatalf("successful retry must consume the recovery: %+v", duplicate)
+	}
+}
+
+func TestNodeRecoveryUnknownWakeIsNotSentAgain(t *testing.T) {
+	ctx := context.Background()
+	s, f := newQuietServiceTimed(t, nil, superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
+	nodes := attachRecoveryNodes(s)
+	base := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	s.noteNodeOffline("worker", base)
+	todo := createSupervisedRecoveryTodo(t, s, "Check uncertain wake", "worker", "uncertain-wake")
+	f.setSessions("worker", proto.Session{SessionID: "uncertain-wake", MachineID: "worker", Status: proto.StatusIdle,
+		State: proto.StateIdle, PaneID: "w:p", StartedByPersona: true, UpdatedAt: base})
+	var sends int
+	f.answerNode(DeviceSessionSend, func(string, json.RawMessage) (any, error) {
+		sends++
+		return nil, context.DeadlineExceeded
+	})
+	recon := base.Add(20 * time.Minute)
+	nodes.set("worker", "Worker", "worker-host", base.Add(-time.Hour).Unix(), recon)
+	res := s.nodeConnectedAt(ctx, "worker", recon)
+	if res.Woken != 0 || res.WakeQueued != 1 || res.Signalled != 1 {
+		t.Fatalf("unknown delivery must be reported for verification: %+v", res)
+	}
+	s.supervise.mu.Lock()
+	sig, ok := s.supervise.pending[todo.ID+"|"+sigRecovered]
+	s.supervise.mu.Unlock()
+	if !ok || !strings.Contains(sig.Detail, "wake delivery unknown") {
+		t.Fatalf("unknown wake must reach the existing supervisor digest: %+v", sig)
+	}
+	s.nodeConnectedAt(ctx, "worker", recon.Add(time.Second))
+	if sends != 1 {
+		t.Fatalf("duplicate reconnect resent an uncertain wake: %d sends", sends)
+	}
+}
