@@ -38,6 +38,11 @@ data class PillSetup(
 /** What the pill says: what runs ([setup]), and while the list is read the first time ([loading]) or that failed ([failed]). */
 data class PillView(val setup: PillSetup, val loading: Boolean = false, val failed: Boolean = false)
 
+/** Only the matching catalog row knows the default. "auto" follows it, just like an omitted choice. */
+internal fun pillEffort(chosen: String?, row: AgentModel?): String? =
+    chosen?.trim()?.takeUnless { it.isEmpty() || it == "auto" }
+        ?: row?.defaultEffort?.trim()?.takeUnless { it.isEmpty() || it == "auto" }
+
 /** A panel's providers and state. */
 data class PanelData(val providers: List<PanelProvider>, val state: PanelState)
 
@@ -182,6 +187,15 @@ object AgentModelPanel {
     /** A model id said briefly where no list names it: Claude's as "Opus 5.5", GPT's as their list would, a gateway's path without its vendor. */
     fun modelLabel(id: String): String = persona.core.domain.lines.ModelChanges.replyModelName(id)
 
+    /** The catalog's "Default (recommended)" entry can point at a concrete model. */
+    internal fun pillModel(row: AgentModel?, id: String?): String? {
+        if (row?.id == "default") {
+            row.resolved?.takeIf(String::isNotBlank)?.let { return modelLabel(it) }
+            id?.takeIf { it.isNotBlank() && it != "default" }?.let { return modelLabel(it) }
+        }
+        return row?.label ?: id?.takeIf(String::isNotBlank)?.let(::modelLabel)
+    }
+
     /** A model of a list as a panel row ([listed] false: the model that runs, which its list doesn't name). */
     private fun panelModel(m: AgentModel, engine: String, current: Boolean, s: Session, listed: Boolean = true): PanelModel = PanelModel(
         id = m.id, name = m.label, description = m.description?.takeIf(String::isNotBlank), resolved = m.resolved?.takeIf(String::isNotBlank),
@@ -310,8 +324,8 @@ object AgentModelPanel {
     /** What the pill says: the engine, the launcher and the model the session runs (its list's name once read), the effort. */
     fun pill(s: Session, own: ModelList, launchers: List<AgentLauncher>?): PillView {
         val row = currentModelRow(own.list?.models.orEmpty(), s.model)
-        val model = row?.label ?: s.model?.takeIf(String::isNotEmpty)?.let(::modelLabel)
-        return PillView(PillSetup(engine(s), providerName(launcher(s), launchers.orEmpty()), model, s.effort?.takeIf(String::isNotEmpty), SessionSpeed.badge(s)),
+        val model = pillModel(row, s.model)
+        return PillView(PillSetup(engine(s), providerName(launcher(s), launchers.orEmpty()), model, pillEffort(s.effort, row), SessionSpeed.badge(s)),
             loading = !own.read && own.loading && model == null, failed = !own.read && own.error != null && model == null)
     }
 
@@ -324,9 +338,9 @@ object AgentModelPanel {
         val models = listFor(ps.launcher).list?.models.orEmpty()
         val row = currentModelRow(models, ps.model)
         val engine = ps.agent?.takeIf(String::isNotEmpty)?.let(::engineId) ?: engine(s)
-        val model = row?.label ?: ps.model?.takeIf(String::isNotEmpty)?.let(::modelLabel) ?: defaultModelName
-        val effort = ps.effort?.takeIf(String::isNotEmpty) ?: if (engine != engine(s)) row?.defaultEffort else s.effort
-        return PillSetup(engine, providerName(ps.launcher, launchers.orEmpty()), model, effort?.takeIf(String::isNotEmpty))
+        val model = pillModel(row, ps.model) ?: defaultModelName
+        val chosen = ps.effort?.takeIf(String::isNotBlank) ?: s.effort?.takeIf { engine == engine(s) }
+        return PillSetup(engine, providerName(ps.launcher, launchers.orEmpty()), model, pillEffort(chosen, row))
     }
 
     /** A message refused because the switch it was to carry out first could not be (409 with a `switch_*` code): the switch is dropped. */

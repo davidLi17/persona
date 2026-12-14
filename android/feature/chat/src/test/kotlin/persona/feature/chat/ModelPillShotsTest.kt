@@ -46,7 +46,7 @@ import java.io.File
  * ModelPanel; DESIGN_SYSTEM.md 3.8), drawn by the real chat page with its composer open: the page (the header without
  * its mode button on Glass, Q11; the model change divider; the mode button and the pill in the composer), then the
  * panel. Glass has the new look; Brief and Board keep theirs (decision 8): their pages are drawn too, to set beside main.
- * On a phone the pill is the provider's tile and the chevron (the web's under-420 rule); the wide scenes show it whole.
+ * Phone scenes exercise the same model and effort label at different available widths.
  * PNGs `model-*` in `build/model-pill-shots/` (or `-Dpersona.shots=<dir>`). The wire fields come as JSON, so the same
  * scenes draw on main.
  */
@@ -88,7 +88,7 @@ class ModelPillShotsTest {
             model("opus", "Opus 5.5", "claude-opus-5-5", efforts = claudeEfforts, description = "Most capable for complex work"),
             model("sonnet", "Sonnet 4.5", "claude-sonnet-4-5", efforts = claudeEfforts, description = "Fast and capable for everyday work"))),
         "work" to LauncherModels("claude", listOf(model("default", "Default", default = true), model("glm-5.3", "GLM 5.3", efforts = claudeEfforts))),
-        "cx" to LauncherModels("codex", listOf(model("gpt-5.5", "GPT-5.5"))),
+        "cx" to LauncherModels("codex", listOf(AgentModel("gpt-6.3-astra", "GPT-6.3 Astra", defaultEffort = "medium"))),
         "claude" to LauncherModels("claude", listOf(model("default", "Default", resolved = "claude-opus-5-5", default = true),
             model("opus", "Opus 5.5", "claude-opus-5-5", efforts = claudeEfforts), model("sonnet", "Sonnet 4.5", efforts = claudeEfforts))),
         "team" to LauncherModels("claude", listOf(model("sonnet", "Sonnet 4.5", efforts = claudeEfforts), model("haiku", "Haiku 4.5"))),
@@ -200,6 +200,29 @@ class ModelPillShotsTest {
         rule.onNodeWithTag("model-pill").performClick()
         settle("the panel") { "Search models…" in it }
         save("$name-panel", style, dark, rule.onNode(isDialog()).captureToImage().asAndroidBitmap())
+    }
+
+    private val codex = agent.copy(agent = "codex", launcher = "cx", model = "gpt-6.3-astra", effort = null,
+        permissionMode = null, efforts = listOf("medium", "high", "xhigh"))
+
+    @Test fun phoneClaude() {
+        page("claude", persona.copy(modelPick = null, effort = "xhigh", serviceTier = "fast"), AppStyle.Glass, false)
+        assertTrue(texts().toString(), "Opus 5.5 · XHigh" in texts())
+        rule.onNodeWithTag("pill-speed-fast", useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun phoneCodex() {
+        page("codex", codex, AppStyle.Glass, false)
+        assertTrue(texts().toString(), "GPT-6.3 Astra · Medium" in texts())
+        rule.onNodeWithTag("pill-speed-fast", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Config(qualifiers = "en-w360dp-h760dp-xhdpi")
+    @Test fun phoneCodexFast() {
+        page("codex-fast", codex.copy(serviceTier = "priority"), AppStyle.Glass, false)
+        assertTrue(texts().toString(), "GPT-6.3 Astra · Medium" in texts())
+        rule.onNodeWithTag("pill-engine", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag("pill-speed-fast", useUnmergedTree = true).assertExists()
     }
 
     @Test fun agentGlass() = page("agent", agent, AppStyle.Glass, false, panel = true)

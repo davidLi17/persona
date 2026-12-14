@@ -385,12 +385,12 @@ class ChatKeyboardDismissTest {
                 assertEquals(Tokens.MinTouch.android, bounds.right - bounds.left)
                 assertTrue(bounds.left >= viewport.left && bounds.right <= viewport.right)
             }
-        model.assertDoesNotExist()
+        assertTrue(model.assertIsDisplayed().getBoundsInRoot().top >= send.getBoundsInRoot().bottom)
         send.performTouchInput { click() }
         rule.runOnIdle { assertEquals(1, sends) }
 
-        // The model action comes back as soon as the toolbar can give it the full touch target.
-        rule.runOnIdle { composerWidth = 324.dp }
+        // The model action remains tappable when moving back into the same row.
+        rule.runOnIdle { composerWidth = 400.dp }
         model.assertIsDisplayed().performTouchInput { click() }
         rule.runOnIdle {
             assertEquals(1, modelOpens)
@@ -398,7 +398,7 @@ class ChatKeyboardDismissTest {
             composerWidth = 320.dp
         }
 
-        model.assertDoesNotExist()
+        model.assertIsDisplayed()
         dictate.performTouchInput { click() }
         rule.runOnIdle {
             assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, shadowOf(activity).nextStartedActivityForResult?.intent?.action)

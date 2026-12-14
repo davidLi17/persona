@@ -222,9 +222,30 @@ internal fun engineMark(engine: String, name: String? = null): AgentMarkSpec {
     return AgentMarkSpec(kind, title, null)
 }
 
-/** An effort as the pill says it: Very high is "Extra" there (the web's pill-only word), the rest their names. */
-internal fun pillEffort(id: String, res: Resources): String =
-    if (id == "xhigh") res.getString(R.string.chat_modelpill_effort_xhigh_short) else SessionModes.effortLabel(id, res) ?: id
+/** The visual label stays English in every locale. Speech and the panel keep the localized names. */
+internal fun pillEffort(id: String): String =
+    if (id.equals("xhigh", ignoreCase = true)) "XHigh" else id.replaceFirstChar { it.uppercaseChar() }
+
+private val effortQualifier = Regex(
+    """\s*[(（](?:minimal|low|medium|high|xhigh|max|ultra)[)）](?=(?:\s*[(（\[][^()（）\[\]]*[)）\]])*\s*$)""",
+    RegexOption.IGNORE_CASE,
+)
+private val claudePrefix = Regex("""^Claude\s+(?=Opus\b|Sonnet\b|Haiku\b)""", RegexOption.IGNORE_CASE)
+private val geminiId = Regex("""^gemini-(\d+(?:\.\d+)?)-([a-z]+)$""", RegexOption.IGNORE_CASE)
+
+/** As in web pillDisplayName, keep context qualifiers but avoid repeating the displayed effort. */
+internal fun pillDisplayName(setup: PillSetup): String? {
+    var name = setup.model?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    if (!setup.effort.isNullOrBlank()) {
+        if (setup.engine == "agy") name = name.removeSuffix("-${setup.effort}").ifEmpty { name }
+        name = name.replace(effortQualifier, "").trimEnd().ifEmpty { name }
+    }
+    name = name.replace(claudePrefix, "")
+    geminiId.matchEntire(name)?.let {
+        return "Gemini ${it.groupValues[1]} ${it.groupValues[2].replaceFirstChar(Char::uppercaseChar)}"
+    }
+    return if (name.startsWith("claude-", true) || name.startsWith("gpt-", true)) AgentModelPanel.modelLabel(name) else name
+}
 
 /** Localized label for a speed tier (`standard`, `fast`, `ultrafast`, or custom native tier, #14495). */
 internal fun speedLabel(option: SpeedOption, res: Resources): String = when (option.id) {
@@ -279,21 +300,21 @@ internal fun panelWords(res: Resources, names: Map<String, String> = emptyMap())
 /**
  * The pill's content and spoken words for a setup ([pending]: the next message's, while a switch waits); [names] as in
  * [panelWords]. [runtime]: name the launcher the setup runs on (a Persona chat, where one model runs on several
- * runtimes) in the pill and in its spoken words.
+ * runtimes) in the spoken words only.
  */
 internal fun pillContent(view: PillView, pending: PillSetup?, ultracode: Boolean, res: Resources,
     names: Map<String, String> = emptyMap(), runtime: Boolean = false): Pair<ModelPillContent, String> {
     val shown = pending ?: view.setup
     val runtimeName = shown.provider.takeIf { runtime && it.isNotBlank() }
-    val model = shown.model
+    val model = pillDisplayName(shown)
     val mark = engineMark(shown.engine, names[shown.engine])
     val handoff = pending != null && pending.engine != view.setup.engine
     val provider = if (handoff) mark.name else shown.provider
-    val activeSpeed = shown.speed?.takeIf { pending == null }
-    val content = ModelPillContent(provider, model, mark, shown.effort?.let { pillEffort(it, res) },
-        ultracode = ultracode && pending == null, pending = pending != null, pendingEngine = handoff,
+    val activeSpeed = shown.speed ?: view.setup.speed
+    val content = ModelPillContent(provider, model, mark, shown.effort?.takeIf(String::isNotBlank)?.let(::pillEffort),
+        ultracode = ultracode && pending == null, pending = pending != null,
         loading = res.getString(R.string.chat_modelpill_loading).takeIf { view.loading && pending == null },
-        failed = view.failed && pending == null, speed = activeSpeed, runtime = runtimeName)
+        failed = view.failed && pending == null, speed = activeSpeed)
     val effort = shown.effort?.let { SessionModes.effortLabel(it, res) ?: it }
     val spokenModel = if (runtimeName != null && model != null) "$runtimeName · $model" else model
     val loading = content.loading
