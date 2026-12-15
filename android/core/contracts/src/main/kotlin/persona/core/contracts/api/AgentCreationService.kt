@@ -189,6 +189,7 @@ data class LocalCLIDefault(
 /** What a launcher's agent lists in its /model menu (`GET …/launchers/{name}/models`). No [models]: it has no list. */
 @Serializable
 data class LauncherModels(
+    @SerialName("effort_rule") val effortRule: String? = null,
     /** What the launcher runs: claude, codex, traex, a runtime's. */
     val agent: String = "",
     val models: List<AgentModel> = emptyList(),

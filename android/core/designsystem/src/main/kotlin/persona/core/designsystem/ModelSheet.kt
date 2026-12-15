@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import persona.core.contracts.api.AgentModel
 import persona.core.contracts.api.modelName
 import persona.core.designsystem.icons.PhIcons
+import persona.core.domain.models.ModelVariantGroups
 
 /**
  * A launcher's /model list to pick from (#794, #943): "Default" first, then every model the agent offers, searchable by name,
@@ -36,11 +37,20 @@ fun JModelSheet(
     customDetail: String? = null,
     acceptsCustomId: (String) -> Boolean = { true },
     suggestCustomId: ((String) -> String?)? = null,
+    /** Context-specific label for the follow-default row (`""` selection). */
+    defaultLabel: String = stringResource(R.string.designsystem_modelpanel_default_row),
+    /** Fold sibling thinking-effort variants into a single base model row when paired with an effort selector. */
+    foldVariants: Boolean = false,
 ) {
     var query by remember { mutableStateOf(initialQuery) }
-    val shown = remember(models, query) { models.filter { !it.isDefault && it.matches(query) } }
-    val unlisted = selected.takeIf { custom && it.isNotEmpty() && models.none { m -> m.id == it } }
-    val typed = if (custom) customModelId(models, query)?.takeIf(acceptsCustomId) else null
+    val catalog = remember(models, foldVariants) {
+        if (foldVariants) ModelVariantGroups.foldLauncherModels(models) else models
+    }
+    val shown = remember(catalog, query) {
+        catalog.filter { it.id != "default" && it.matches(query) }.distinctBy { it.id }
+    }
+    val unlisted = selected.takeIf { custom && it.isNotEmpty() && ModelVariantGroups.exactModelMatch(catalog, it) == null }
+    val typed = if (custom) customModelId(catalog, query)?.takeIf(acceptsCustomId) else null
     val trimmedQuery = query.trim()
     val invalidCustomId = custom && trimmedQuery.isNotEmpty() && !acceptsCustomId(trimmedQuery)
     val suggestion = if (invalidCustomId) suggestCustomId?.invoke(query) else null
@@ -98,8 +108,9 @@ fun JModelSheet(
                 }
             }
             itemsIndexed(shown, key = { _, model -> model.id }) { index, model ->
+                val isSelected = model.id == selected || model.aliases.any { it.equals(selected, true) } || model.resolved == selected
                 JGroupItem(GroupPosition.of(index, shown.size)) {
-                    ModelChoice(model.label, model.detailLine(), model.description, model.id == selected, owner) { onPick(model.id); onDismiss() }
+                    ModelChoice(model.label, model.detailLine(), model.description, isSelected, owner) { onPick(model.id); onDismiss() }
                 }
             }
             typed?.let { id ->
@@ -144,5 +155,5 @@ fun AgentModel.matches(query: String): Boolean {
 /** What is typed in the search, as an id to use when no model has exactly that id; null when it is no id (blank, words). */
 fun customModelId(models: List<AgentModel>, query: String): String? {
     val id = query.trim()
-    return id.takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) && models.none { m -> m.id == it } }
+    return id.takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) && ModelVariantGroups.exactModelMatch(models, it) == null }
 }

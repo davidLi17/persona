@@ -238,23 +238,45 @@ object AgentModelPanel {
             id?.takeIf { it.isNotBlank() && it != "default" }?.let { return modelLabel(it) }
         }
         return row?.label ?: id?.takeIf(String::isNotBlank)?.let(::modelLabel)
+
     }
 
     /** A model of a list as a panel row ([listed] false: the model that runs, which its list doesn't name). */
-    private fun panelModel(m: AgentModel, engine: String, current: Boolean, s: Session, listed: Boolean = true, list: LauncherModels? = null, fixed: String? = null): PanelModel = PanelModel(
-        id = m.id, name = m.label, description = m.description?.takeIf(String::isNotBlank), resolved = m.resolved?.takeIf(String::isNotBlank),
-        aliases = m.aliases,
-        efforts = when {
-            current && s.efforts.isNotEmpty() -> s.efforts
-            listed && !m.custom -> m.efforts
-            engine == "claude" -> CLAUDE_EFFORTS
-            else -> emptyList()
-        },
-        sessionEffortOnly = current && s.sourceKind == "claude_desktop",
-        defaultEffort = m.defaultEffort?.takeIf(String::isNotBlank), custom = m.custom, providerDefault = m.isDefault,
-        speeds = if (current && SessionSpeed.canSwitch(s)) SessionSpeed.options(s) else emptyList(),
-    )
+    private fun panelModel(
+        m: AgentModel,
+        engine: String,
+        current: Boolean,
+        s: Session,
+        listed: Boolean = true,
+        list: LauncherModels? = null,
+        fixed: String? = null,
+    ): PanelModel {
+        val defaultEntry = m.id == LAUNCHER_DEFAULT_MODEL_ID && !m.custom
+        val runs = if (defaultEntry) defaultRunsName(list, fixed = fixed).takeIf(String::isNotEmpty) else null
+        return PanelModel(
+            id = m.id,
+            name = m.label,
+            description = m.description?.takeIf(String::isNotBlank),
+            resolved = m.resolved?.takeIf(String::isNotBlank),
+            aliases = m.aliases,
+            efforts = when {
+                engine == "agy" && ModelVariantGroups.effortVariantBase(m.id, m.defaultEffort) != null -> emptyList()
+                current && s.efforts.isNotEmpty() -> s.efforts
+                listed && !m.custom -> m.efforts
+                engine == "claude" -> CLAUDE_EFFORTS
+                else -> emptyList()
+            },
+            sessionEffortOnly = current && s.sourceKind == "claude_desktop",
+            defaultEffort = m.defaultEffort?.takeIf(String::isNotBlank),
+            custom = m.custom,
+            providerDefault = m.isDefault || defaultEntry,
+            speeds = if (current && SessionSpeed.canSwitch(s)) SessionSpeed.options(s) else emptyList(),
+            contextSize = ModelNames.contextSize(m.id).ifEmpty { ModelNames.withoutContextQualifier(m.name).second },
+            runs = runs,
+        )
+    }
 
+    /** A model of a list as a panel row ([listed] false: the model that runs, which its list doesn't name). */
     /** A typed id reaches the agent: Claude Code or Codex, and a launcher that doesn't pass its own `--model`. */
     fun typedModelOffered(engine: String, list: LauncherModels?): Boolean = (engine == "claude" || engine == "codex") && list?.locked == null
 
@@ -310,10 +332,15 @@ object AgentModelPanel {
                 typable = (other || (mine && modelSwitch)) && typedModelOffered(kind, e.list))
         }
         val model = row?.id ?: fallbackModel
+        val currentEffort = if (engine == "agy" && ModelVariantGroups.splitAgyEffortVariant(model) != null) {
+            null
+        } else {
+            ModelVariantGroups.effortOfModel(row, active) ?: ModelPanel.normalizeEffort(s.effort)
+        }
         val ps = s.pendingSwitch?.takeIf { it.launcher.isNotEmpty() && it.launcher != own }
         val state = PanelState(
             current = model?.takeIf(String::isNotEmpty)?.let {
-                PanelConfig(own, it, ModelPanel.normalizeEffort(s.effort), speed = SessionSpeed.current(s)).clean()
+                PanelConfig(own, it, currentEffort, speed = SessionSpeed.current(s)).clean()
             },
             pending = ps?.let { PanelConfig(it.launcher, it.model?.takeIf(String::isNotEmpty) ?: defaultModel(listFor(it.launcher).list?.models.orEmpty())?.id.orEmpty(), it.effort).clean() },
             // the models that switch at once: the session's own launcher's
@@ -344,20 +371,32 @@ object AgentModelPanel {
             return switchPlan(s, config, listFor(config.provider), entry, features)
         }
         val models = listFor(own)?.models.orEmpty()
-        val row = models.firstOrNull { it.id == config.model }
+        val requestedEffort = ModelPanel.normalizeEffort(config.effort)
+        val isAgy = engine(s) == "agy"
+        val resolvedVariant = if (isAgy && requestedEffort != null) {
+            ModelVariantGroups.resolveAgyEffortVariant(config.model, requestedEffort)
+        } else null
+        val effectiveModel = if (resolvedVariant != null && (models.isEmpty() || models.any { it.id.equals(resolvedVariant, ignoreCase = true) })) {
+            resolvedVariant
+        } else {
+            config.model
+        }
+        val effectiveEffort = if (resolvedVariant != null && effectiveModel == resolvedVariant) null else requestedEffort
+        val row = models.firstOrNull { it.id.equals(effectiveModel, ignoreCase = true) }
         val active = sessionDisplayModel(s)
         val current = if (active == null) null else currentModelRow(models, active)
         val same = if (row != null) {
             row == current || (!active.isNullOrEmpty() && ModelPanel.isCurrentModel(row.id, row.resolved, active, row.aliases))
         } else {
-            config.model == active
+            effectiveModel == active
         }
-        if (!same && (!canSwitchModel(s) || (row == null && ModelPanel.typedModelId(config.model) == null))) return null
+        if (!same && (!canSwitchModel(s) || (row == null && ModelPanel.typedModelId(effectiveModel) == null))) return null
         val currentEffort = ModelPanel.normalizeEffort(s.effort)
+        val effortAfterModel = (if (!same && isAgy) row?.defaultEffort else null) ?: currentEffort
         return buildList {
             if (s.pendingSwitch?.launcher?.let { it.isNotEmpty() && it != own } == true) add(ModeStep.Launcher(own, own))
-            if (!same) add(ModeStep.Model(config.model))
-            ModelPanel.normalizeEffort(config.effort)?.takeIf { it != currentEffort }?.let { add(ModeStep.Effort(it)) }
+            if (!same) add(ModeStep.Model(row?.id ?: effectiveModel))
+            effectiveEffort?.takeIf { it != effortAfterModel }?.let { add(ModeStep.Effort(it)) }
             if (same) SessionSpeed.step(s, config.effectiveSpeed)?.let { add(it) }
         }
     }
@@ -381,10 +420,42 @@ object AgentModelPanel {
 
     /** What the pill says: the engine, the launcher and the requested/running model (never a gateway echo), the effort. */
     fun pill(s: Session, own: ModelList, launchers: List<AgentLauncher>?): PillView {
-        val row = currentModelRow(own.list?.models.orEmpty(), s.model)
-        val model = pillModel(row, s.model)
-        return PillView(PillSetup(engine(s), providerName(launcher(s), launchers.orEmpty()), model, pillEffort(s.effort, row), SessionSpeed.badge(s)),
-            loading = !own.read && own.loading && model == null, failed = !own.read && own.error != null && model == null)
+        val active = sessionDisplayModel(s)
+        val row = if (active == null) null else currentModelRow(own.list?.models.orEmpty(), active)
+        val fixed = launchers.orEmpty().firstOrNull { it.name == launcher(s) }?.let(::launcherExplicitModel)
+        val runs = if (active == "" && row?.id == LAUNCHER_DEFAULT_MODEL_ID) {
+            defaultRunsName(own.list, fixed = fixed).takeIf(String::isNotEmpty)
+        } else null
+        val eng = engine(s)
+        val (rawModel, variantEffort) = when {
+            runs != null -> runs to null
+            active == "" && row == null && !s.model.isNullOrEmpty() -> modelLabel(s.model!!) to null
+            row != null -> ModelVariantGroups.pillModel(row, active)
+            !active.isNullOrEmpty() -> {
+                val agyParts = if (eng == "agy") ModelVariantGroups.splitAgyEffortVariant(active) else null
+                if (agyParts != null) {
+                    modelLabel(agyParts.base + agyParts.window) to agyParts.effort
+                } else {
+                    modelLabel(active) to null
+                }
+            }
+            else -> null to null
+        }
+        val sessionEffort = ModelPanel.normalizeEffort(pillEffort(s.effort, row))
+            ?.takeUnless { ModelVariantGroups.effortOfModel(row, active) != null }
+        val effort = if (variantEffort != null && (eng == "agy" || sessionEffort == null)) variantEffort else sessionEffort
+        val model = ModelVariantGroups.pillDisplayName(rawModel, effort, eng)
+        return PillView(
+            PillSetup(
+                eng,
+                providerName(launcher(s), launchers.orEmpty()),
+                model,
+                effort,
+                SessionSpeed.badge(s),
+            ),
+            loading = !own.read && own.loading && model == null,
+            failed = !own.read && own.error != null && model == null,
+        )
     }
 
     /**
@@ -397,9 +468,27 @@ object AgentModelPanel {
         val models = list?.models.orEmpty()
         val row = currentModelRow(models, ps.model)
         val engine = ps.agent?.takeIf(String::isNotEmpty)?.let(::engineId) ?: engine(s)
-        val model = pillModel(row, ps.model) ?: defaultModelName
-        val chosen = ps.effort?.takeIf(String::isNotBlank) ?: s.effort?.takeIf { engine == engine(s) }
-        return PillSetup(engine, providerName(ps.launcher, launchers.orEmpty()), model, pillEffort(chosen, row))
+        val fixed = launchers.orEmpty().firstOrNull { it.name == ps.launcher }?.let(::launcherExplicitModel)
+        val defaultRuns = if (ps.model.isNullOrEmpty()) defaultRunsName(list, fixed = fixed).takeIf(String::isNotEmpty) else null
+        val psModel = ps.model
+        val (rawModel, variantEffort) = when {
+            defaultRuns != null -> defaultRuns to null
+            row != null -> ModelVariantGroups.pillModel(row, psModel)
+            !psModel.isNullOrEmpty() -> {
+                val agyParts = if (engine == "agy") ModelVariantGroups.splitAgyEffortVariant(psModel) else null
+                if (agyParts != null) {
+                    modelLabel(agyParts.base + agyParts.window) to agyParts.effort
+                } else {
+                    modelLabel(psModel) to null
+                }
+            }
+            else -> defaultModelName to null
+        }
+        val effort = ModelPanel.normalizeEffort(ps.effort)
+            ?: variantEffort
+            ?: ModelPanel.normalizeEffort(if (engine != engine(s)) row?.defaultEffort else s.effort)
+        val model = ModelVariantGroups.pillDisplayName(rawModel, effort, engine)
+        return PillSetup(engine, providerName(ps.launcher, launchers.orEmpty()), model, effort)
     }
 
     /** A message refused because the switch it was to carry out first could not be (409 with a `switch_*` code): the switch is dropped. */
