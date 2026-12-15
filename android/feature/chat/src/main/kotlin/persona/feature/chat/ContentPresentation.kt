@@ -613,3 +613,27 @@ internal fun workNow(res: Resources, steps: List<WorkItem>, names: ToolNames = T
     }
     return null
 }
+
+private val legacyCompactionRecoveryTitles = setOf(
+    "Compaction recovery",
+    "压缩恢复块", // i18n-ignore: canonical persisted prompt title
+    "圧縮後の復元", // i18n-ignore: canonical persisted prompt title
+)
+
+/**
+ * Whether [this] is a hub compaction-recovery block rather than user-picked context (#27061, #27124).
+ * Drops both the explicit `compaction-recovery` kind and the legacy `context` header with a nonblank
+ * `checkpoint`, absent `url`, and either an absent or canonical recovery title.
+ */
+internal fun MessageContext.isCompactionRecoveryContext(): Boolean {
+    val normalizedKind = kind.ifBlank { "context" }
+    if (normalizedKind == "compaction-recovery") return true
+    if (normalizedKind != "context" || url != null) return false
+    val checkpoint = attributes["checkpoint"]?.trim()
+    if (checkpoint.isNullOrEmpty()) return false
+    return title.isEmpty() || title in legacyCompactionRecoveryTitles
+}
+
+    // The hub's interject note and compaction recovery blocks are model instructions, never quote chips or
+    // forwarded/exported user quotes (#6595, #27124).
+            it.isCompactionRecoveryContext() ||

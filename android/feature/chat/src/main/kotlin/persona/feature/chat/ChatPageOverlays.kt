@@ -80,6 +80,10 @@ internal fun ChatPageOverlays(
     eligibilityOf: ((MessageTarget) -> persona.core.domain.rewind.RewindEligibility?)? = null,
     onEditTarget: ((MessageTarget) -> Unit)? = null,
     viewingHistory: Boolean = false,
+    timeline: List<Item> = emptyList(),
+    turns: List<persona.core.domain.lines.ChatTurn> = emptyList(),
+    textUpdates: Map<String, ChatTextUpdate> = emptyMap(),
+    canonicalIds: Map<String, String> = emptyMap(),
 ) {
     pushedDetail?.let { open ->
         val host = taskHost ?: return@let
@@ -113,7 +117,7 @@ internal fun ChatPageOverlays(
     ChatMessageActions(key, session, machine, renderStyle, repository, readOnly, composer, messageMenu,
         quoteTarget = quoteTarget, onContext = onContext, onNotice = onNotice, onFork = onFork, rewindMenu = rewindMenu,
         onDelete = onDelete, imageLimits = imageLimits, eligibilityOf = eligibilityOf, onEditTarget = onEditTarget,
-        viewingHistory = viewingHistory)
+        viewingHistory = viewingHistory, timeline = timeline, turns = turns, textUpdates = textUpdates, canonicalIds = canonicalIds)
     val context = LocalContext.current
     val resources = LocalResources.current
     viewer.value?.let { request ->

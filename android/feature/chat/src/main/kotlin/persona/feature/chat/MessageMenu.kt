@@ -219,6 +219,8 @@ internal fun MessageMenuSheet(
     eligibilityOf: ((MessageTarget) -> RewindEligibility?)? = null,
     /** True while viewing a read-only historical branch (#18238). */
     viewingHistory: Boolean = false,
+    /** "Select messages" (#9470): bottom row under a divider that starts multi-select with the pressed message picked. */
+    onSelectMessages: ((MessageTarget) -> Unit)? = null,
 ) {
     var sharing by remember { mutableStateOf<MessagePicture?>(null) }
     val pictures = share?.takeIf { PersonaTheme.style == AppStyle.Glass }
@@ -262,7 +264,10 @@ internal fun MessageMenuSheet(
                 MessageAction.Rewind -> rewinding = target
                 MessageAction.Delete -> onDelete?.invoke(target)
             }
-        } + moduleActions.asMenuActions(menu::close)
+        } + moduleActions.asMenuActions(menu::close) + if (onSelectMessages != null && canPickTarget(target)) listOf(
+            JAction(label = resources.getString(R.string.chat_export_select_messages), icon = PersonaIcons.success,
+                separatorBefore = true) { onSelectMessages(target) }
+        ) else emptyList()
     } else emptyList()
     if (target != null && resolvedActions.isNotEmpty()) MessageMenuOverlay(menu.pointerAnchor, resolvedActions, onDismiss = menu::close)
     // Rewind confirmation: Agents supporting code rewind show the 2-option sheet; Assistant and conversation-only
