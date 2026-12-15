@@ -70,6 +70,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import persona.module.knowledge.recording.MeetingRecordingCallbacks
+import persona.module.knowledge.recording.MeetingRecordingUiState
+import persona.module.knowledge.recording.meetingRecorderSection
 import java.net.URI
 import java.time.OffsetDateTime
 import androidx.annotation.StringRes
@@ -81,7 +84,13 @@ private const val LOG_SHOWN = 6
 private const val LINKS_SHOWN = 4
 
 @Composable
-internal fun KnowledgeScreen(model: KnowledgeViewModel, navigator: Navigator) {
+internal fun KnowledgeScreen(
+    model: KnowledgeViewModel,
+    navigator: Navigator,
+    recordingOn: Boolean = true,
+    recordingState: MeetingRecordingUiState? = null,
+    recordingCallbacks: MeetingRecordingCallbacks? = null,
+) {
     val page by model.page.collectAsStateWithLifecycle()
     val topicsCuration by model.topicsCuration.collectAsStateWithLifecycle()
     // The list is the current assistant's (a model per assistant): an entry opens as its.
@@ -116,6 +125,19 @@ internal fun KnowledgeScreen(model: KnowledgeViewModel, navigator: Navigator) {
             }
             search -> searchResults(page, navigator, owner)
             else -> {
+                val effectiveRecordingState = recordingState
+                if (effectiveRecordingState != null) {
+                    val isMeetingsTab = page.filter.kind == KnowledgeKind.Meetings || page.filter.kind == KnowledgeKind.Recordings
+                    val callbacks = recordingCallbacks ?: MeetingRecordingCallbacks(
+                        onOpenMinutes = { id -> navigator.navigate(KnowledgeDetailRoute(KnowledgeKind.Recordings, id, owner)) },
+                    )
+                    meetingRecorderSection(
+                        state = effectiveRecordingState,
+                        showIdleEntry = isMeetingsTab,
+                        recordingOn = recordingOn,
+                        callbacks = callbacks,
+                    )
+                }
                 if (page.filter.kind == KnowledgeKind.Topics) {
                     topicsCurationCard(topicsCuration, model::setTopicsCuration) {
                         navigator.navigate(KnowledgeMapRoute(owner))
