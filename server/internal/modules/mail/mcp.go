@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Tools returns the MCP tool definitions for mail (descriptions and schemas in prompts/mcp/mail).
@@ -115,10 +116,7 @@ func (s *Service) Call(ctx context.Context, name string, args json.RawMessage, a
 		if strings.TrimSpace(body) == "" {
 			body = stripHTML(msg.HTML)
 		}
-		b.WriteString(strings.TrimSpace(body))
-		if msg.HTML != "" && msg.Text != "" {
-			b.WriteString("\n\n[An HTML version of this message also exists.]")
-		}
+		b.WriteString(textfmt.WithHTMLLinks(strings.TrimSpace(body), msg.HTML))
 		return proto.TextResult(b.String(), false)
 
 	case ToolSaveAttachment:

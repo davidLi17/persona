@@ -249,6 +249,17 @@ func (m *inboxMail) Send(_ context.Context, r mailwire.SendRequest) error {
 	return nil
 }
 
+func TestInboxMailBodyHTMLLinks(t *testing.T) {
+	h := newTestManager(t)
+	h.mail = &inboxMail{full: map[uint32]*mailwire.MailMessage{
+		1: {Text: "立即回复", HTML: `<a href="https://jobs.example.com/reply">立即回复</a>`},
+	}}
+	msg, err := h.inboxMailBody(context.Background(), assistantwire.InboxMailRef{AccountID: "acc1", UID: 1})
+	if err != nil || !strings.Contains(msg.Text, "立即回复 (https://jobs.example.com/reply)") {
+		t.Fatalf("inboxMailBody = %q, %v", msg.Text, err)
+	}
+}
+
 // A round reads every connector with an inbox the way the manager needs it: its things (vetted: an unknown tier
 // dropped, rules trimmed and cut), what it can do (group, meta, settle) and how a plugin describes its kinds; one
 // switched off for the inbox or not signed in is read with nothing; one that failed is left out; mail only on a full

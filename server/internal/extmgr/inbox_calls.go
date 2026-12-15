@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/mailwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -445,8 +446,7 @@ func (h *Manager) inboxMailFlags(ctx context.Context, ask assistantwire.InboxMai
 	return out, nil
 }
 
-// inboxMailBody is one mail read in full, peeking (it stays unread): its text part, else its HTML as plain text
-// (readable text, paragraphs and links kept, when the ref asks: translation).
+// inboxMailBody reads without marking the mail seen. Keep links from the HTML even when a text part exists.
 func (h *Manager) inboxMailBody(ctx context.Context, ref assistantwire.InboxMailRef) (assistantwire.InboxMailMessage, error) {
 	if h.mail == nil {
 		return assistantwire.InboxMailMessage{}, i18n.ErrEnglish("inbox-errors.mail_unconfigured")
@@ -470,5 +470,5 @@ func (h *Manager) inboxMailBody(ctx context.Context, ref assistantwire.InboxMail
 		text = strings.TrimSpace(h.mail.PlainText(m.HTML))
 	}
 	return assistantwire.InboxMailMessage{From: mailAddress(m.From), To: mailAddresses(m.To), Cc: mailAddresses(m.Cc), Date: m.Date,
-		Subject: m.Subject, Text: text}, nil
+		Subject: m.Subject, Text: textfmt.WithHTMLLinks(text, m.HTML)}, nil
 }

@@ -123,6 +123,32 @@ func TestMCPRead(t *testing.T) {
 	}
 }
 
+func TestMCPReadHTMLLinks(t *testing.T) {
+	const url = "https://jobs.example.com/reply?a=1&next=https%3A%2F%2Fexample.com%2F%3Fx%3D1#reply"
+	const rich = "Content-Type: text/html; charset=utf-8\r\n\r\n" +
+		`<a href="https://jobs.example.com/reply?a=1&amp;next=https%3A%2F%2Fexample.com%2F%3Fx%3D1#reply"><b>立即</b>回复</a>`
+	const plain = "Content-Type: text/plain; charset=utf-8\r\n\r\n立即回复"
+	srv := newTestIMAP(t)
+	s := newServiceWithAccount(t, srv)
+	for _, tc := range []struct{ name, raw string }{
+		{"alternative", bodyMessage("Jobs", "multipart/alternative", "invite", plain, rich)},
+		{"html_only", "From: jobs@example.com\r\nSubject: Invitation\r\nMIME-Version: 1.0\r\n" + rich},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			uid := srv.appendMessage(t, "INBOX", tc.raw)
+			args, _ := json.Marshal(map[string]any{"account_id": "acc_test", "uid": uid})
+			res := s.Call(context.Background(), ToolRead, args, nil)
+			if res.IsError || len(res.Content) == 0 {
+				t.Fatalf("mail_read: %+v", res)
+			}
+			out := res.Content[0].Text
+			if !strings.Contains(out, "立即回复\n\n") || !strings.Contains(out, "立即回复 ("+url+")") || strings.Count(out, url) != 1 {
+				t.Fatalf("mail_read lost the reply link:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestMCPSendNeedsApproval(t *testing.T) {
 	s := newServiceWithAccount(t, newTestIMAP(t))
 	ctx := context.Background()

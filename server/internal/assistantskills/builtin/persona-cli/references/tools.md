@@ -173,7 +173,7 @@
 |---|---|---|
 | `mail_accounts` | List the mail accounts the user has configured (name, address, provider). | `personad tool mail_accounts --help` |
 | `mail_move` | Move mail after one approval. | `personad tool mail_move --help` |
-| `mail_read` | Read a full message: headers, plain text, HTML and attachments (id for mail_save_attachment). | `personad tool mail_read --help` |
+| `mail_read` | Read a full message: headers, text body, up to 30 distinct links from HTML and attachments (id for mail_save_attachment). | `personad tool mail_read --help` |
 | `mail_save_attachment` | Save one attachment (up to 25 MB) under attachments/mail on your computer and return its path. | `personad tool mail_save_attachment --help` |
 | `mail_search` | Search mail summaries (account_id from mail_accounts; single-account includes uid_validity for mail_move). | `personad tool mail_search --help` |
 | `mail_send` | Send email after approval on the phone. | `personad tool mail_send --help` |
