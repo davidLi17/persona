@@ -75,7 +75,7 @@ internal fun messageModel(raw: String, from: String? = null, user: Boolean = fal
     // already strips the block from the written text, so only drop it from the rendered contexts.
     val (parsedContexts, written) = parseContexts(raw)
     val contexts = parsedContexts.filterNot {
-        it.isInterjectContext() || (user && EngineChanges.fromContext(it) != null)
+        it.isInterjectContext() || it.isCompactionRecoveryContext() || (user && EngineChanges.fromContext(it) != null)
     }
     // Only the exact tag the hub ends a card's answer with, only on the user's own message.
     val card = if (user) persona.core.domain.views.PersonaActionTag.split(written) else null
@@ -633,7 +633,3 @@ internal fun MessageContext.isCompactionRecoveryContext(): Boolean {
     if (checkpoint.isNullOrEmpty()) return false
     return title.isEmpty() || title in legacyCompactionRecoveryTitles
 }
-
-    // The hub's interject note and compaction recovery blocks are model instructions, never quote chips or
-    // forwarded/exported user quotes (#6595, #27124).
-            it.isCompactionRecoveryContext() ||
