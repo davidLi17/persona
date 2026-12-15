@@ -24,9 +24,15 @@ type workspaceRead struct {
 
 func (port briefTodoPort) readWorkspaceRows(ctx context.Context) (workspaceRead, error) {
 	s := port.s
-	cfg, _ := s.settingsLastGood(ctx)
+	cfg, ok := s.settingsLastGood(ctx)
+	if !ok {
+		return workspaceRead{}, errAssistantSettingsUnread
+	}
+	// The module can still be mounted after tasks are turned off at runtime.
+	if !cfg.tasksKernelOn() {
+		return workspaceRead{}, modapi.ErrWorkspaceDisabled
+	}
 	cfg.TodosV2 = nil // The module always uses the v2 buckets.
-	cfg.TasksKernel = tasksKernelSetting{state: tasksKernelEnabled}
 	rows, err := s.collectTodoReadRows(ctx, true, false, nil, zoneOf(cfg.Timezone))
 	if err != nil {
 		return workspaceRead{}, err

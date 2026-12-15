@@ -522,6 +522,48 @@ export async function fetchWorkspaceBoard(opts: WorkspaceBoardQuery = {}): Promi
   return board;
 }
 
+export type WorkspaceHistoryStatus = "done" | "cancelled";
+
+export interface WorkspaceHistoryItem {
+  id: string;
+  title: string;
+  phase: WorkspaceHistoryStatus;
+  updated_at: string;
+  direction_id: string;
+  direction_label: string;
+  part_of: string;
+  parent_title: string;
+}
+
+export interface WorkspaceHistoryPage {
+  items: WorkspaceHistoryItem[];
+  total_count: number;
+  next_cursor?: string;
+}
+
+export async function fetchWorkspaceHistory(opts: {
+  manager?: string;
+  owner: string;
+  status: WorkspaceHistoryStatus;
+  direction?: string;
+  repositories: readonly string[];
+  q: string;
+  cursor?: string;
+  signal: AbortSignal;
+}): Promise<WorkspaceHistoryPage> {
+  const params = new URLSearchParams({ status: opts.status });
+  if (opts.direction) params.set("direction", opts.direction);
+  for (const repo of opts.repositories) params.append("repository", repo);
+  if (opts.q) params.set("q", opts.q);
+  if (opts.cursor) params.set("cursor", opts.cursor);
+  return api<WorkspaceHistoryPage>(`${PREFIX}/history?${params}`, {
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    dedupe: false,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+}
+
 export async function fetchWorkspaceDirections(
   opts: { manager?: string; signal?: AbortSignal; owner?: string } = {},
 ): Promise<WorkspaceDirectionItem[]> {

@@ -105,7 +105,8 @@ func TestTaskWorkspaceBoardPostgres(t *testing.T) {
 	database := todoTestDB(t)
 	st := repositorystore.New(database)
 	mustDo(t, st.PutSetting(ctx, settingsKey, map[string]bool{"tasks_kernel": true}))
-	mustDo(t, st.PutSetting(ctx, modulesKey, ModuleSwitch{Enabled: []string{taskWorkspaceID}}))
+	// Only a separate personal checklist excludes standalone errands from the task list.
+	mustDo(t, st.PutSetting(ctx, modulesKey, ModuleSwitch{Enabled: []string{taskWorkspaceID, modapi.PersonalTodosModule}}))
 	const webRepo, apiRepo = "repo_web", "repo_api"
 	catalog := repository.Catalog{Revision: 1}
 	for id, raw := range map[string]string{webRepo: "https://github.com/example/web", apiRepo: "https://github.com/example/api"} {
@@ -532,5 +533,40 @@ func TestTaskWorkspaceOffPreservesLegacyTodos(t *testing.T) {
 	restarted.must(http.MethodDelete, path, "")
 	if w := restarted.do(http.MethodGet, path, ""); w.Code != http.StatusNotFound {
 		t.Fatalf("legacy to-do after deletion = %d %s, want 404", w.Code, w.Body)
+	}
+}
+
+func TestTaskWorkspaceDisableWhileLoaded(t *testing.T) {
+	if !taskWorkspaceCompiled() {
+		t.Skip("Task Workspace is not compiled into this build")
+	}
+	st := &memStore{}
+	mustDo(t, st.PutSetting(t.Context(), modulesKey, ModuleSwitch{Enabled: []string{taskWorkspaceID}}))
+	e := taskWorkspaceEnv(t, st)
+	e.s.id = "example-manager"
+	mustDo(t, e.s.ensureTodosLoaded(t.Context()))
+	check := func(want int) {
+		t.Helper()
+		for _, route := range []string{"/board?include_open_children=true", "/history?status=done"} {
+			if w := e.do(http.MethodGet, taskWorkspacePrefix+route, ""); w.Code != want {
+				t.Errorf("GET %s = %d, want %d", route, w.Code, want)
+			}
+		}
+	}
+	check(http.StatusOK)
+	for _, enabled := range []bool{false, true} {
+		body, _ := json.Marshal(map[string]bool{"tasks_kernel": enabled})
+		res, _ := permissionSettingsRequest(t, e.s, http.MethodPut, "/api/v1/assistant", e.s.id, "full", string(body))
+		if res.Code != http.StatusOK || e.s.settings(t.Context()).tasksKernelOn() != enabled {
+			t.Fatalf("saving tasks_kernel=%v failed: %d %s", enabled, res.Code, res.Body)
+		}
+		if enabled {
+			check(http.StatusOK)
+		} else {
+			check(http.StatusNotFound)
+			if taskWorkspaceEnv(t, st).s.modules.Loaded(taskWorkspaceID) {
+				t.Fatal("workspace reloaded with tasks disabled")
+			}
+		}
 	}
 }

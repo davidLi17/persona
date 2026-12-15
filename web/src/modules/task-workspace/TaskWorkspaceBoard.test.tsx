@@ -7,7 +7,7 @@ import { clearTaskCache, taskID, taskManagerID, type TaskDetailsResponse, type T
 import { t } from "../../i18n";
 import { credentialOwner } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
-import { reset } from "../../lib/store";
+import { getState, reset } from "../../lib/store";
 import { RESIZE_STEP } from "../../ui/ResizeHandle";
 import {
   TASKS_SPLIT_DEFAULT,
@@ -172,6 +172,86 @@ afterEach(() => {
 });
 
 describe("TaskWorkspaceBoard", () => {
+  it("pins active directions, folds past directions and pages full history without reopening selected groups", async () => {
+    getState().assistant = { manager: "team-mgr", machine_id: "hub", main: "main", leaders: ["pinned"], conversations: [] };
+    const group = (id: string, done: number) => ({
+      direction_id: id, label: id, todo_ids: [id],
+      counts: { needs_you: 0, in_progress: 1, pending_review: 0, waiting: 0, done, total: done + 1 },
+    });
+    const board = {
+      ...FULL_BOARD,
+      status_groups: [
+        ...FULL_BOARD.status_groups,
+        { key: "todo", total_count: 2, visible_count: 2, entries: [{ todo_id: "archived" }, { todo_id: "pinned" }] },
+      ],
+      direction_groups: [
+        group("archived", 0),
+        { ...FULL_BOARD.direction_groups[0], counts: { ...FULL_BOARD.direction_groups[0]!.counts, done: 21, total: 23 } },
+        group("pinned", 0),
+      ],
+      counts: { ...FULL_BOARD.counts, open_total: 4, done: 21 },
+    };
+    const requests: string[] = [];
+    let disabled = false;
+    vi.stubGlobal("fetch", vi.fn((input: string) => {
+      const url = new URL(input, "http://hub.example.com");
+      if (url.pathname.endsWith("/board")) return disabled ? json({}, 404) : json(board);
+      if (url.pathname.endsWith("/directions")) return json({ directions: [{ id: "archived", ended_at: "2026-01-01" }] });
+      if (url.pathname.endsWith("/history")) {
+        requests.push(url.search);
+        if (requests.length === 2) return json({ error: "temporary" }, 503);
+        if (url.searchParams.has("cursor")) return json({ total_count: 21, items: [{ id: "last", title: "Last child" }] });
+        return json({ total_count: 21, next_cursor: "more", items: Array.from({ length: 20 }, (_, i) => ({ id: "closed" + i, title: "Done " + i })) });
+      }
+      return json({});
+    }));
+    const render = (refreshTick: number) => act(() => root.render(
+      <TaskWorkspaceBoard manager="team-mgr" detailManager="team-mgr" tasks={SAMPLE_TASKS}
+        selectedId={taskID("todo_verify")} canWrite narrow={false} refreshTick={refreshTick}
+        onSelectTask={vi.fn()} onSwitchToBasic={vi.fn()} onRefresh={vi.fn()} detailPane={<div />} />,
+    ));
+    render(0);
+    await flush();
+    const get = (selector: string) => host.querySelector<HTMLButtonElement>(selector)!;
+    const release = '[data-direction-id="dir_release"]';
+    const toggle = '[data-testid="tw-direction-toggle"]' + release;
+    expect([...host.querySelectorAll('[data-testid="tw-direction-section"]')].map((el) => el.getAttribute("data-direction-id")))
+      .toEqual(["pinned", "dir_release"]);
+    expect(get('[data-direction-id="pinned"] [data-testid="tw-direction-pin"]')).not.toBeNull();
+    expect(get('[data-direction-id="pinned"] [data-testid="tw-direction-done-count"]')).toBeNull();
+    act(() => get('[data-testid="tw-history-directions"]').click());
+    expect(get('[data-tw-task="archived"]')).not.toBeNull();
+    act(() => get('[data-testid="tw-history-directions"]').click());
+    expect(get('[data-tw-task="archived"]')).toBeNull();
+    act(() => get('[data-testid="tw-parent-toggle"]').click());
+    expect(get('[data-tw-task="todo_verify"]')).toBeNull();
+    act(() => get(toggle).click());
+    render(1);
+    await flush();
+    expect(get(toggle).getAttribute("aria-expanded")).toBe("false");
+    act(() => get(toggle).click());
+    expect(get('[data-testid="tw-parent-toggle"]').getAttribute("aria-expanded")).toBe("false");
+    expect(requests).toHaveLength(0);
+    act(() => get('[data-testid="tw-direction-done-count"]' + release).click());
+    await flush();
+    expect(requests[0]).toContain("direction=dir_release");
+    expect(get('[data-testid="tw-done-fold"]').textContent).toContain("21");
+    expect(get('[data-testid="tw-direction-done-count"]' + release).textContent).toContain("21");
+    act(() => get('[data-testid="tw-done-fold-list"] > button').click());
+    await flush();
+    act(() => get('[data-testid="tw-done-fold-list"] [role="alert"] button').click());
+    await flush();
+    expect(requests[2]).toContain("cursor=more");
+    expect(host.querySelectorAll('[data-testid="tw-done-fold-list"] [data-tw-task]')).toHaveLength(21);
+    expect(get('[data-tw-task="last"]').textContent).toContain("Last child");
+    disabled = true;
+    render(2);
+    await flush();
+    expect(get('[data-testid="tw-unavailable"]')).not.toBeNull();
+    expect(get('[data-tw-task="last"]')).toBeNull();
+    expect(get(toggle)).toBeNull();
+  });
+
   it("requests include_open_children=true by default, renders v2 direction tree with indented parent/child expansion, bottom folded history, and filter popover", async () => {
     const boardRequests: { search: string; manager: string | null }[] = [];
     vi.stubGlobal(
@@ -196,6 +276,9 @@ describe("TaskWorkspaceBoard", () => {
             });
           }
           return json(FULL_BOARD);
+        }
+        if (url.pathname.endsWith("/history")) {
+          return json({ total_count: 1, items: [{ id: "todo_closed", title: "Shipped", phase: "done" }] });
         }
         if (url.pathname === "/api/v1/modules/task-workspace/directions") {
           return json({ manager: "team-mgr", directions: [{ id: "dir_release", name: "Release" }] });
@@ -379,6 +462,9 @@ describe("TaskWorkspaceBoard", () => {
       vi.fn((input: string) => {
         const url = new URL(input, "http://hub.example.com");
         if (url.pathname === "/api/v1/modules/task-workspace/board") return json(ZERO_NOISE_BOARD);
+        if (url.pathname.endsWith("/history")) {
+          return json({ total_count: 1, items: [{ id: "t_cancel", title: "Legacy prototype", phase: "cancelled" }] });
+        }
         if (url.pathname === "/api/v1/modules/task-workspace/directions") {
           return json({ directions: [{ id: "dir_ui", name: "Design System" }] });
         }
@@ -410,9 +496,10 @@ describe("TaskWorkspaceBoard", () => {
     expect(host.querySelector('[data-testid="tw-all-decisions-badge"]')).toBeNull();
     expect(host.querySelector('[data-testid="tw-all-conflicts-badge"]')).toBeNull();
 
-    // 2. Uncategorized direction is ALWAYS placed first (before named directions) to match Direction Kanban
+    // 2. Uncategorized follows active directions and starts collapsed.
     const dirSections = [...host.querySelectorAll('[data-testid="tw-direction-section"]')];
-    expect(dirSections.map((el) => el.getAttribute("data-uncategorized"))).toEqual(["true", "false"]);
+    expect(dirSections.map((el) => el.getAttribute("data-uncategorized"))).toEqual(["false", "true"]);
+    expect(host.querySelector('[data-tw-task="t_uncat"]')).toBeNull();
 
     // 3. Cancelled fold sits at the bottom and starts collapsed; expanding reveals cancelled task
     expect(host.querySelector('[data-tw-task="t_cancel"]')).toBeNull();

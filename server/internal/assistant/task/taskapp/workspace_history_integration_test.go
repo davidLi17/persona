@@ -46,7 +46,7 @@ func TestTaskWorkspaceHistoryPostgres(t *testing.T) {
 	const release = "dir_release"
 	const directionLabel = "Release Readiness"
 	must(store.PutSetting(ctx, "assistant", map[string]any{"tasks_kernel": true, "todos_v2": false, "leaders": []string{release}}))
-	must(store.PutSetting(ctx, "modules", assistant.ModuleSwitch{Enabled: []string{module}}))
+	must(store.PutSetting(ctx, "modules", assistant.ModuleSwitch{Enabled: []string{module, modapi.PersonalTodosModule}}))
 	must(store.PutSetting(ctx, "assistant.directions", map[string]map[string]string{release: {"name": directionLabel}}))
 	const web, api, docs = "repo_web", "repo_api", "repo_docs"
 	catalog := repository.Catalog{Revision: 1}

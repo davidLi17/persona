@@ -22,12 +22,12 @@ var taskWorkspaceTools = []string{
 	"workspace_decision_groups", "workspace_decisions_batch", "workspace_reorganize", "workspace_retitle", "workspace_task_trace",
 }
 
-func TestTaskWorkspaceToolsStayDeferred(t *testing.T) {
+func TestTaskWorkspaceToolsStayInCLICatalog(t *testing.T) {
 	st := &memStore{}
 	if err := st.PutSetting(t.Context(), settingsKey, map[string]bool{"tasks_kernel": true}); err != nil {
 		t.Fatal(err)
 	}
-	check := func(e *todoEnv, enabled, deferred bool) []string {
+	check := func(e *todoEnv, enabled bool) []string {
 		t.Helper()
 		devices := newFleetDevs()
 		devices.add("macbook", "Mac")
@@ -35,14 +35,19 @@ func TestTaskWorkspaceToolsStayDeferred(t *testing.T) {
 		e.f.mu.Lock()
 		e.f.hello.Assistant.MachineID = "macbook"
 		e.f.mu.Unlock()
-		out, handled, err := e.s.NodeRequest(t.Context(), "macbook", "mcp.tools", json.RawMessage(`{"assistant":true,"session_id":"owner"}`))
-		if err != nil || !handled {
-			t.Fatalf("mcp.tools: handled %v, error %v", handled, err)
+		list := func(method string) []proto.Tool {
+			t.Helper()
+			out, handled, err := e.s.NodeRequest(t.Context(), "macbook", method, json.RawMessage(`{"assistant":true,"session_id":"owner"}`))
+			if err != nil || !handled {
+				t.Fatalf("%s: handled %v, error %v", method, handled, err)
+			}
+			tools, ok := out.(map[string]any)["tools"].([]proto.Tool)
+			if !ok || len(tools) == 0 {
+				t.Fatalf("%s discovery list is empty", method)
+			}
+			return tools
 		}
-		tools, ok := out.(map[string]any)["tools"].([]proto.Tool)
-		if !ok || len(tools) == 0 {
-			t.Fatal("assistant discovery list is empty")
-		}
+		tools := list("cli.tools")
 		for _, name := range []string{"todo_split", "todo_merge"} {
 			if !slices.ContainsFunc(tools, func(tool proto.Tool) bool { return tool.Name == name }) {
 				t.Errorf("legacy tool %s missing from discovery", name)
@@ -52,13 +57,16 @@ func TestTaskWorkspaceToolsStayDeferred(t *testing.T) {
 		for _, tool := range tools {
 			if slices.Contains(taskWorkspaceTools, tool.Name) {
 				found = append(found, tool.Name)
-				if tool.DeferLoading != deferred {
-					t.Errorf("%s deferred = %v, want %v", tool.Name, tool.DeferLoading, deferred)
-				}
 			}
-			if !tool.DeferLoading {
-				resident = append(resident, tool.Name)
+		}
+		for _, tool := range list("mcp.tools") {
+			if tool.DeferLoading || !slices.Contains(cliResidentTools, tool.Name) {
+				t.Errorf("unexpected mount: %s", tool.Name)
 			}
+			resident = append(resident, tool.Name)
+		}
+		if len(resident) != 11 {
+			t.Errorf("resident tools = %v, want 11", resident)
 		}
 		want := taskWorkspaceTools
 		if !enabled {
@@ -70,7 +78,7 @@ func TestTaskWorkspaceToolsStayDeferred(t *testing.T) {
 		return resident
 	}
 	off := taskWorkspaceEnv(t, st)
-	baseline := check(off, false, true)
+	baseline := check(off, false)
 	for _, name := range taskWorkspaceTools {
 		if _, err := off.s.runTool(t.Context(), "macbook", "owner", name, nil); err == nil || !strings.Contains(err.Error(), "unknown tool") {
 			t.Errorf("module-off %s: %v", name, err)
@@ -80,13 +88,13 @@ func TestTaskWorkspaceToolsStayDeferred(t *testing.T) {
 		return
 	}
 	enableTaskWorkspaceConfig(t, st)
-	if resident := check(taskWorkspaceEnv(t, st), true, true); !slices.Equal(resident, baseline) {
+	if resident := check(taskWorkspaceEnv(t, st), true); !slices.Equal(resident, baseline) {
 		t.Fatalf("enabling the module changed the resident inventory: %v -> %v", baseline, resident)
 	}
 	if err := st.PutSetting(t.Context(), settingsKey, map[string]bool{"tasks_kernel": true, "load_all_tools": true}); err != nil {
 		t.Fatal(err)
 	}
-	check(taskWorkspaceEnv(t, st), true, false)
+	check(taskWorkspaceEnv(t, st), true)
 }
 
 func TestTaskWorkspaceOrchestrationToolsPostgres(t *testing.T) {

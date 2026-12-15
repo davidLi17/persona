@@ -1,5 +1,5 @@
 // Pure tree & grouping projections for the Task Workspace left sidebar (#19908 P4-14c / P4-16b).
-// Aligns with the Direction Kanban: Uncategorized pinned first as the triage inbox,
+// Active directions first, then uncategorized tasks and history, with
 // active parent/child nesting via `part_of`, and unified Completed/Cancelled history folds.
 import type { TodoBoardEntry, TodoBoardProjection, TodoBoardSectionKey } from "../../lib/todo-board-wire";
 
@@ -62,14 +62,6 @@ export interface WorkspaceProjectSectionModel {
 export interface WorkspaceStatusSectionModel {
   key: TodoBoardSectionKey;
   totalCount: number;
-  tasks: WorkspaceSidebarTask[];
-}
-
-export interface WorkspaceDoneDirectionBucket {
-  id: string;
-  label: string;
-  uncategorized: boolean;
-  count: number;
   tasks: WorkspaceSidebarTask[];
 }
 
@@ -251,7 +243,7 @@ export function findAncestorTaskIds(
 
 /**
  * Builds the default Direction-grouped sidebar sections:
- * - Uncategorized direction (`direction_id === ""`) pinned first as the triage inbox (matching Direction Kanban).
+ * - Keep uncategorized tasks together, including open tasks missing from the direction index.
  * - Named directions follow in server order, each with an in-place indented active parent/child tree.
  */
 export function buildDirectionSections({
@@ -261,6 +253,7 @@ export function buildDirectionSections({
   uncategorizedLabel,
   normalizedQuery,
   activeDirectionId,
+  endedIds,
 }: {
   board: TodoBoardProjection | null;
   openTaskById: ReadonlyMap<string, WorkspaceSidebarTask>;
@@ -268,6 +261,7 @@ export function buildDirectionSections({
   uncategorizedLabel: string;
   normalizedQuery: string;
   activeDirectionId: string;
+  endedIds: ReadonlySet<string>;
 }): WorkspaceDirectionSectionModel[] {
   if (!board) return [];
 
@@ -305,13 +299,13 @@ export function buildDirectionSections({
     const fullTree = buildSectionTaskTree(openTasks);
     const roots = filterTreeBySearch(fullTree, normalizedQuery);
     const visibleOpenIds = collectTreeTaskIds(roots);
-    const openCount = visibleOpenIds.size;
-    const doneCount = normalizedQuery ? 0 : dg.counts.done;
+    const openCount = openTasks.length;
+    const doneCount = dg.counts.done;
 
-    if (openCount === 0 && doneCount === 0 && rawId !== activeDirectionId) {
+    if (openCount === 0 && doneCount === 0 && rawId !== activeDirectionId && !endedIds.has(rawId)) {
       continue;
     }
-    if (normalizedQuery && openCount === 0) {
+    if (normalizedQuery && visibleOpenIds.size === 0) {
       continue;
     }
 
@@ -348,11 +342,11 @@ export function buildDirectionSections({
   const uncatFullTree = buildSectionTaskTree(uncategorizedOpenTasks);
   const uncatRoots = filterTreeBySearch(uncatFullTree, normalizedQuery);
   const uncatOpenIds = collectTreeTaskIds(uncatRoots);
-  const uncatOpenCount = uncatOpenIds.size;
-  const uncatDone = normalizedQuery ? 0 : uncategorizedDoneCount;
+  const uncatOpenCount = uncategorizedOpenTasks.length;
+  const uncatDone = uncategorizedDoneCount;
 
   let uncatSection: WorkspaceDirectionSectionModel | null = null;
-  if (uncatOpenCount > 0 || (!normalizedQuery && uncatDone > 0)) {
+  if (uncatOpenIds.size > 0 || (!normalizedQuery && uncatDone > 0)) {
     let needsYouCount = 0;
     let hasRunning = false;
     for (const tid of uncatOpenIds) {
@@ -374,7 +368,43 @@ export function buildDirectionSections({
     };
   }
 
-  return uncatSection ? [uncatSection, ...namedSections] : namedSections;
+  return uncatSection ? [...namedSections, uncatSection] : namedSections;
+}
+
+/** Only the rail changes order. The canvas and its filters keep the server order. */
+export function focusDirectionSections(
+  sections: readonly WorkspaceDirectionSectionModel[],
+  openTasks: ReadonlyMap<string, WorkspaceSidebarTask>,
+  ended: ReadonlySet<string>,
+  leaders: readonly string[],
+) {
+  const pins = new Map(leaders.map((id, index) => [id, index]));
+  const history: WorkspaceDirectionSectionModel[] = [];
+  const active: WorkspaceDirectionSectionModel[] = [];
+  const latest = new Map<string, number>();
+  let loose: WorkspaceDirectionSectionModel | undefined;
+  for (const section of sections) {
+    if (section.uncategorized) {
+      loose = section;
+    } else if (!section.openCount || ended.has(section.id)) {
+      history.push(section);
+    } else {
+      active.push(section);
+      let time = 0;
+      for (const id of section.openTaskIds) {
+        const updated = openTasks.get(id)?.updatedAt;
+        if (updated) time = Math.max(time, Date.parse(updated) || 0);
+      }
+      latest.set(section.id, time);
+    }
+  }
+  active.sort((a, b) =>
+    (pins.get(a.id) ?? pins.size) - (pins.get(b.id) ?? pins.size) ||
+    b.needsYouCount - a.needsYouCount ||
+    latest.get(b.id)! - latest.get(a.id)! ||
+    a.label.localeCompare(b.label),
+  );
+  return { active, loose, history };
 }
 
 /**
@@ -485,71 +515,4 @@ export function buildOpenStatusSections({
     });
   }
   return sections;
-}
-
-/**
- * Groups completed tasks by direction for the bottom Completed fold's optional direction filter chips.
- */
-export function buildDoneDirectionBuckets({
-  board,
-  doneTasks,
-  directionLabelById,
-  uncategorizedLabel,
-  normalizedQuery,
-}: {
-  board: TodoBoardProjection | null;
-  doneTasks: readonly WorkspaceSidebarTask[];
-  directionLabelById: ReadonlyMap<string, string>;
-  uncategorizedLabel: string;
-  normalizedQuery: string;
-}): WorkspaceDoneDirectionBucket[] {
-  const byDir = new Map<string, WorkspaceDoneDirectionBucket>();
-
-  if (!normalizedQuery) {
-    for (const dg of board?.direction_groups ?? []) {
-      if (dg.counts.done <= 0) continue;
-      const rawId = dg.direction_id?.trim() ?? "";
-      const id = rawId || UNCATEGORIZED_DIRECTION_KEY;
-      const existing = byDir.get(id);
-      if (existing) {
-        existing.count += dg.counts.done;
-      } else {
-        byDir.set(id, {
-          id,
-          label: rawId ? (dg.label?.trim() || directionLabelById.get(rawId) || rawId) : uncategorizedLabel,
-          uncategorized: !rawId,
-          count: dg.counts.done,
-          tasks: [],
-        });
-      }
-    }
-  }
-
-  for (const task of doneTasks) {
-    const id = task.direction?.id?.trim() || UNCATEGORIZED_DIRECTION_KEY;
-    const existing = byDir.get(id);
-    if (existing) {
-      existing.tasks.push(task);
-      if (normalizedQuery || existing.tasks.length > existing.count) {
-        existing.count = existing.tasks.length;
-      }
-    } else {
-      byDir.set(id, {
-        id,
-        label: task.direction?.label || uncategorizedLabel,
-        uncategorized: id === UNCATEGORIZED_DIRECTION_KEY,
-        count: 1,
-        tasks: [task],
-      });
-    }
-  }
-
-  const named: WorkspaceDoneDirectionBucket[] = [];
-  let uncat: WorkspaceDoneDirectionBucket | undefined;
-  for (const bucket of byDir.values()) {
-    if (bucket.uncategorized) uncat = bucket;
-    else named.push(bucket);
-  }
-  if (uncat) named.push(uncat);
-  return named;
 }

@@ -2,6 +2,7 @@ package taskworkspace
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/url"
@@ -22,6 +23,10 @@ func boardHandler(todos modapi.TodoPort, logf func(string, ...any)) http.Handler
 			return
 		}
 		board, err := todos.WorkspaceBoard(r.Context(), query)
+		if errors.Is(err, modapi.ErrWorkspaceDisabled) {
+			http.NotFound(w, r)
+			return
+		}
 		if err != nil {
 			logf("read board: %v", err)
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)

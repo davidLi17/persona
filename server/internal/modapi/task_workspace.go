@@ -64,6 +64,7 @@ type WorkspaceTraceEdge = assistantwire.WorkspaceTraceEdge
 const WorkspaceDecisionBatchLimit = 50
 const WorkspaceTaskCauseTask = assistantwire.TaskCauseTask
 
+var ErrWorkspaceDisabled = errors.New("tasks disabled")
 var ErrWorkspaceDecisionBatchSize = errors.New("invalid decision batch size")
 var ErrWorkspaceTraceTaskNotFound = errors.New("task not found")
 

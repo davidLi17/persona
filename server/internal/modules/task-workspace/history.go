@@ -3,6 +3,7 @@ package taskworkspace
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,6 +21,10 @@ func historyHandler(todos modapi.TodoPort, logf func(string, ...any)) http.Handl
 			return
 		}
 		page, more, err := todos.WorkspaceHistory(r.Context(), query)
+		if errors.Is(err, modapi.ErrWorkspaceDisabled) {
+			http.NotFound(w, r)
+			return
+		}
 		if err != nil {
 			logf("read history: %v", err)
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)

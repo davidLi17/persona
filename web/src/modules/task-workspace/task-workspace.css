@@ -928,14 +928,23 @@
   padding-top: 6px;
 }
 
+.tw-history-fold + .tw-history-fold {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.tw-history-fold .tw-dir-section + .tw-dir-section {
+  margin-top: 2px;
+}
+
 .tw-history-toggle {
-  display: flex;
+  display: grid;
+  grid-template-columns: 16px 18px minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  text-align: left;
   width: 100%;
   min-height: 30px;
-  padding: 4px 8px;
+  padding: 4px 8px 4px 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-3);
@@ -944,6 +953,10 @@
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease;
+}
+
+.tw-history-toggle > svg {
+  justify-self: center;
 }
 
 .tw-history-toggle:hover {
