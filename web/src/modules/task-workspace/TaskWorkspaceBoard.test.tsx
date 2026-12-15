@@ -155,6 +155,7 @@ let root: Root;
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   clearTaskCache();
   clearWorkspaceCache();
   host = document.createElement("div");
@@ -172,6 +173,68 @@ afterEach(() => {
 });
 
 describe("TaskWorkspaceBoard", () => {
+  it.each([false, true])("restores the direction and history after reload and opens unassigned separately (narrow=%s)", async (narrow) => {
+    localStorage.setItem("persona.token", "test-workspace-user");
+    const group = (direction_id: string, todo_ids: string[], done: number) => ({
+      direction_id, todo_ids, counts: { needs_you: 0, in_progress: 0, pending_review: 0, waiting: 0, done, total: todo_ids.length },
+    });
+    const board = {
+      ...FULL_BOARD,
+      status_groups: [...FULL_BOARD.status_groups, { key: "todo", total_count: 1, visible_count: 1, entries: [{ todo_id: "loose" }] }],
+      direction_groups: [...FULL_BOARD.direction_groups, group("", ["loose", "closed"], 1), group("past", ["old"], 1)],
+      counts: { ...FULL_BOARD.counts, open_total: 3, done: 3 },
+    };
+    vi.stubGlobal("fetch", vi.fn((input: string) => json(new URL(input, "http://hub.example.com").pathname.endsWith("/board") ? board : {})));
+    const mount = async (manager = "team-mgr") => {
+      act(() => root.render(
+        <TaskWorkspaceBoard manager={manager} detailManager={manager} tasks={SAMPLE_TASKS}
+          canWrite narrow={narrow} refreshTick={0} onSelectTask={vi.fn()} onSwitchToBasic={vi.fn()}
+          onRefresh={vi.fn()} onNewTask={vi.fn()} detailPane={<div />} />,
+      ));
+      await flush();
+    };
+    const reload = async () => {
+      act(() => root.render(null));
+      clearWorkspaceCache();
+      await mount();
+    };
+    const find = (id: string) => host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+    const click = (id: string) => act(() => find(id)!.click());
+
+    await mount();
+    click("tw-scope-dir-dir_release");
+    expect(find("tw-canvas-title")?.textContent).toBe("Release");
+    if (narrow) {
+      expect(host.querySelector('.tw-canvas-title-row[data-narrow-direction="true"]')).not.toBeNull();
+      click("tw-canvas-back");
+    }
+    click("tw-history-directions");
+    await reload();
+    expect(find("tw-scope-dir-dir_release")?.getAttribute("aria-current")).toBe("page");
+    expect(find("tw-history-directions")?.getAttribute("aria-expanded")).toBe("true");
+    if (!narrow) expect(find("tw-canvas-title")?.textContent).toBe("Release");
+
+    const toggle = host.querySelector<HTMLButtonElement>('[data-uncategorized="true"] [data-testid="tw-direction-toggle"]')!;
+    act(() => toggle.click());
+    expect(find("tw-scope-dir-dir_release")?.getAttribute("aria-current")).toBe("page");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    click("tw-direction-uncategorized");
+    expect(find("tw-canvas-title")?.textContent).toBe(t("task-workspace.uncategorized_direction"));
+    expect(find("tw-overview-task-loose")).not.toBeNull();
+    expect(find("tw-overview-task-todo_release")).toBeNull();
+    expect([...host.querySelectorAll(".tw-metric-card")].map((card) => card.lastElementChild?.textContent)).toEqual(["0", "1", "1", "0"]);
+    await reload();
+    expect(find("tw-overview-task-loose")).not.toBeNull();
+    if (narrow) click("tw-canvas-back");
+    expect(find("tw-direction-uncategorized")?.getAttribute("aria-current")).toBe("page");
+    expect(find("tw-scope-dir-dir_release")?.getAttribute("aria-current")).toBeNull();
+    await mount("another-manager");
+    expect(find("tw-scope-all")?.getAttribute("aria-current")).toBe("page");
+    expect(find("tw-history-directions")?.getAttribute("aria-expanded")).toBe("false");
+    await mount();
+    expect(find("tw-direction-uncategorized")?.getAttribute("aria-current")).toBe("page");
+  });
+
   it("pins active directions, folds past directions and pages full history without reopening selected groups", async () => {
     getState().assistant = { manager: "team-mgr", machine_id: "hub", main: "main", leaders: ["pinned"], conversations: [] };
     const group = (id: string, done: number) => ({

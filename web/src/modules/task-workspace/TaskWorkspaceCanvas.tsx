@@ -27,7 +27,7 @@ import {
   type WorkspaceTaskOption,
 } from "./TaskWorkspaceGovernance";
 import type { HydratedTaskMeta } from "./useTaskTitleHydration";
-import type { WorkspaceSidebarTask } from "./workspace-tree";
+import { UNCATEGORIZED_DIRECTION_KEY, type WorkspaceSidebarTask } from "./workspace-tree";
 
 export type WorkspaceCanvasTab = "overview" | "decisions" | "conflicts" | "mergetrain" | "maintenance";
 export type WorkspaceOverviewMode = "summary" | "board";
@@ -173,6 +173,7 @@ export function TaskWorkspaceCanvas({
   onToggleRail,
 }: TaskWorkspaceCanvasProps) {
   const isDirectionScoped = Boolean(directionFilter);
+  const scopeIcon = directionFilter === UNCATEGORIZED_DIRECTION_KEY ? "inbox" : isDirectionScoped ? "target" : "layers";
   const [overviewMode, setOverviewMode] = useState<WorkspaceOverviewMode>(readOverviewModePref);
   const [kanbanNestingMode, setKanbanNestingMode] = useState<DirectionKanbanNestingMode>(readKanbanNestingModePref);
   const [showEmptyDirections, setShowEmptyDirections] = useState(false);
@@ -263,7 +264,7 @@ export function TaskWorkspaceCanvas({
       aria-label={scopeTitle}
     >
       <header className="tw-canvas-header">
-        <div className="tw-canvas-title-row">
+        <div className="tw-canvas-title-row" data-narrow-direction={onBack && isDirectionScoped ? "true" : undefined}>
           <div className="flex min-w-0 items-center gap-2">
             {onBack && (
               <Button tone="quiet" size="sm" icon="arrowLeft" testId="tw-canvas-back" onClick={onBack}>
@@ -284,7 +285,7 @@ export function TaskWorkspaceCanvas({
               </button>
             )}
             {isDirectionScoped && (
-              <nav aria-label={t("task-workspace.scope_breadcrumb_label")} className="flex min-w-0 items-center gap-1.5 text-label text-ink-3">
+              <nav aria-label={t("task-workspace.scope_breadcrumb_label")} className="flex shrink-0 items-center gap-1.5 text-label text-ink-3">
                 <button
                   type="button"
                   data-testid="tw-canvas-breadcrumb-all"
@@ -292,14 +293,14 @@ export function TaskWorkspaceCanvas({
                   className="touch-hit inline-flex shrink-0 items-center gap-1 text-ink-2 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                 >
                   <Icon name="layers" size={12} className="shrink-0" />
-                  <span>{t("task-workspace.scope_all")}</span>
+                  <span className="truncate">{t("task-workspace.scope_all")}</span>
                 </button>
-                <Icon name="chevronRight" size={11} className="shrink-0 text-ink-3" />
+                {!onBack && <Icon name="chevronRight" size={11} className="shrink-0 text-ink-3" />}
               </nav>
             )}
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="tw-canvas-heading flex min-w-0 items-center gap-2">
               <Icon
-                name={isDirectionScoped ? "target" : "layers"}
+                name={scopeIcon}
                 size={16}
                 className="shrink-0 text-ink-2"
               />
@@ -757,7 +758,7 @@ export function TaskWorkspaceCanvas({
                 </section>
               ) : (
                 <div className="tw-panel-card flex flex-col items-center gap-2 py-10 text-center" data-testid="tw-overview-empty">
-                  <Icon name={isDirectionScoped ? "target" : "layers"} size={22} className="text-ink-3" />
+                  <Icon name={scopeIcon} size={22} className="text-ink-3" />
                   <p className="text-meta font-medium text-ink">
                     {isDirectionScoped
                       ? t("task-workspace.overview_direction_empty_title")

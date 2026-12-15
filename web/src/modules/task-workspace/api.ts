@@ -1,6 +1,7 @@
 // HTTP client, scoped snapshot cache, and pure helpers for the Task Workspace module
 // (/api/v1/modules/task-workspace/*, #19908 P4-6). Kept inside src/modules/task-workspace so
 // zero bytes ship on the first screen or while the module is off.
+import { UNCATEGORIZED_DIRECTION_KEY } from "./workspace-tree";
 import type { TaskSummary } from "../../features/tasks";
 import { api, ApiError, credentialOwner, enc, onCredentialChange, pastHub } from "../../lib/api";
 import { currentHeaders, MANAGER_HEADER } from "../../lib/manager-choice";
@@ -1061,6 +1062,11 @@ export function buildRepositoryOptions(
   return [...byId.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
 
+// The empty selection means "all", but an empty wire direction identifies unassigned tasks.
+function directionGroupKey(id?: string): string {
+  return id?.trim() || UNCATEGORIZED_DIRECTION_KEY;
+}
+
 /**
  * Projects a full workspace board down to a single direction scope for the right-hand
  * Direction Workspace Canvas without removing sibling directions from the left rail tree.
@@ -1073,7 +1079,7 @@ export function scopeBoardToDirection(
   const dir = directionId.trim();
   if (!dir) return board;
 
-  const matchedGroup = board.direction_groups.find((g) => g.direction_id?.trim() === dir);
+  const matchedGroup = board.direction_groups.find((g) => directionGroupKey(g.direction_id) === dir);
   const scopedIds = new Set<string>(matchedGroup?.todo_ids ?? []);
 
   const closedKeys = new Set<string>(["done", "cancelled"]);
@@ -1135,7 +1141,7 @@ export function scopeBoardToDirection(
 /**
  * Collects the set of task IDs belonging to a selected direction scope (`null` when viewing the
  * global workspace). Combines `direction_groups` from both the active filtered board and the
- * cached unfiltered board, plus visible status-group entries of the direction-filtered board.
+ * cached unfiltered board, including the unassigned group.
  */
 export function collectDirectionScopedTaskIds(
   directionId: string,
@@ -1148,7 +1154,7 @@ export function collectDirectionScopedTaskIds(
   const addFromBoard = (source: TodoBoardProjection | null | undefined) => {
     if (!source) return;
     for (const dg of source.direction_groups ?? []) {
-      if (dg.direction_id?.trim() === dir) {
+      if (directionGroupKey(dg.direction_id) === dir) {
         for (const tid of dg.todo_ids ?? []) ids.add(tid);
       }
     }

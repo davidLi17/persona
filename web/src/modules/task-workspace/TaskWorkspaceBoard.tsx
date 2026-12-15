@@ -10,6 +10,7 @@ import type { TasksPageSlotProps } from "../../core/module-host";
 import { getCachedTaskDetail, taskCompositeKey, type TaskSummary } from "../../features/tasks";
 import { formatDate, t } from "../../i18n";
 import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
+import { feedCacheScope, scopedKey } from "../../lib/feed-cache";
 import { sameManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
 import { ago } from "../../lib/format";
@@ -86,6 +87,23 @@ function HistoryToggle({ testId, label, icon, open, onToggle }: {
       <span className="truncate">{label}</span>
     </button>
   );
+}
+
+function readWorkspaceView(key: string | null) {
+  try {
+    const saved = key && sessionStorage.getItem(key);
+    if (saved) {
+      const view = JSON.parse(saved);
+      return {
+        direction: typeof view.direction === "string" ? view.direction : "",
+        pastOpen: view.pastOpen === true,
+        narrowCanvasOpen: view.narrowCanvasOpen === true,
+      };
+    }
+  } catch {
+    // A blocked or invalid session cache must not prevent opening the workspace.
+  }
+  return { direction: "", pastOpen: false, narrowCanvasOpen: false };
 }
 
 function readGroupingPref(): WorkspaceGrouping {
@@ -216,6 +234,8 @@ export function TaskWorkspaceBoard({
   const currentScope = `${owner}\u0000${manager?.trim() || ""}`;
   const leaders = useStore(({ assistant }) => sameManager(assistant?.manager, manager) ? assistant?.leaders : undefined);
   const initialSnap = getCachedWorkspaceSnapshot(owner, manager);
+  const viewKey = scopedKey(feedCacheScope(), `task-workspace-view:${manager?.trim() ?? ""}`);
+  const savedView = useMemo(() => readWorkspaceView(viewKey), [viewKey]);
 
   const [boardState, setBoardState] = useState<{ scope: string; data: TodoBoardProjection | null }>(() => ({
     scope: currentScope,
@@ -230,7 +250,7 @@ export function TaskWorkspaceBoard({
   // Left-rail navigation, grouping & lightweight filters
   const [grouping, setGrouping] = useState<WorkspaceGrouping>(readGroupingPref);
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeDirectionId, setActiveDirectionId] = useState("");
+  const [activeDirectionId, setActiveDirectionId] = useState<string>(savedView.direction);
   const [repositoryFilters, setRepositoryFilters] = useState<string[]>([]);
   const [repoSearchQuery, setRepoSearchQuery] = useState("");
   const [staleOnly, setStaleOnly] = useState(false);
@@ -240,7 +260,7 @@ export function TaskWorkspaceBoard({
   const [filterOpen, setFilterOpen] = useState(false);
 
   // Tree fold states (active directions/parents default expanded; bottom history folds default collapsed)
-  const [pastOpen, setPastOpen] = useState(false);
+  const [pastOpen, setPastOpen] = useState(savedView.pastOpen);
   const [foldedDirections, setFoldedDirections] = useState<Record<string, boolean>>({});
   const [foldedProjects, setFoldedProjects] = useState<Record<string, boolean>>({});
   const [foldedStatuses, setFoldedStatuses] = useState<Record<string, boolean>>({});
@@ -251,7 +271,7 @@ export function TaskWorkspaceBoard({
 
   // Right-pane workspace canvas tab, desktop rail collapse & narrow-viewport canvas drawer flag
   const [canvasTab, setCanvasTab] = useState<WorkspaceCanvasTab>("overview");
-  const [narrowCanvasOpen, setNarrowCanvasOpen] = useState(false);
+  const [narrowCanvasOpen, setNarrowCanvasOpen] = useState(savedView.narrowCanvasOpen);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [railAnimating, setRailAnimating] = useState(false);
   const [writeConflicts, setWriteConflicts] = useState<WorkspaceWriteConflict[]>([]);
@@ -285,24 +305,34 @@ export function TaskWorkspaceBoard({
     setBoardError(null);
     setLoading(!snap?.board);
     setSearchQuery("");
-    setActiveDirectionId("");
+    setActiveDirectionId(savedView.direction);
     setRepositoryFilters((prev) => (prev.length ? [] : prev));
     setRepoSearchQuery("");
     setStaleOnly(false);
     setFilterOpen(false);
-    setPastOpen(false);
+    setPastOpen(savedView.pastOpen);
     setDoneOpen(false);
     setCancelledOpen(false);
     setDoneDirectionFilter(null);
     setCanvasTab("overview");
-    setNarrowCanvasOpen(false);
+    setNarrowCanvasOpen(savedView.narrowCanvasOpen);
     setRailCollapsed(false);
     setRailAnimating(false);
     setWriteConflicts([]);
     setConflictsError(null);
     setLiveDecisionCount(null);
     setLiveMergeTrainCount(null);
-  }, [owner, manager, currentScope]);
+  }, [owner, manager, currentScope, savedView]);
+
+  // Only save navigation in this tab. During a manager switch the old state belongs to the previous key.
+  useEffect(() => {
+    if (!scopeMatches || !viewKey) return;
+    try {
+      sessionStorage.setItem(viewKey, JSON.stringify({ direction: activeDirectionId, pastOpen, narrowCanvasOpen }));
+    } catch {
+      // Storage is optional.
+    }
+  }, [viewKey, scopeMatches, activeDirectionId, pastOpen, narrowCanvasOpen]);
 
   // Clear live tab counters whenever scope or server filters change so board counts reflect the active slice immediately.
   useEffect(() => {
@@ -715,12 +745,13 @@ export function TaskWorkspaceBoard({
 
   const activeDirectionLabel = useMemo(() => {
     if (!activeDirectionId) return undefined;
+    if (activeDirectionId === UNCATEGORIZED_DIRECTION_KEY) return uncategorizedLabel;
     return (
       directionOptions.find((opt) => opt.id === activeDirectionId)?.label ??
       directionLabelById.get(activeDirectionId) ??
       activeDirectionId
     );
-  }, [activeDirectionId, directionOptions, directionLabelById]);
+  }, [activeDirectionId, directionOptions, directionLabelById, uncategorizedLabel]);
 
   const resolveBoardTaskTitle = useCallback(
     (id: string) => resolveTaskTitle(id, id),
@@ -1057,8 +1088,7 @@ export function TaskWorkspaceBoard({
     : null;
   const renderDirection = (dir: WorkspaceDirectionSectionModel) => {
     const isFolded = foldedDirections[dir.id] ?? (dir.uncategorized && !normalizedQuery);
-    const isScopeActive =
-      !selectedId && !dir.uncategorized && activeDirectionId === dir.id;
+    const isScopeActive = !selectedId && activeDirectionId === dir.id;
     const toggleDir = () =>
       setFoldedDirections((prev) => ({ ...prev, [dir.id]: !isFolded }));
 
@@ -1105,16 +1135,8 @@ export function TaskWorkspaceBoard({
             }
             data-active={isScopeActive ? "true" : "false"}
             aria-current={isScopeActive ? "page" : undefined}
-            title={
-              dir.uncategorized
-                ? dir.label
-                : t("task-workspace.open_direction_workspace", { direction: dir.label })
-            }
-            onClick={
-              dir.uncategorized
-                ? toggleDir
-                : () => openWorkspaceScope(dir.id)
-            }
+            title={t("task-workspace.open_direction_workspace", { direction: dir.label })}
+            onClick={() => openWorkspaceScope(dir.id)}
             className="tw-dir-title-btn"
           >
             <Icon
