@@ -80,7 +80,11 @@ func (n *Node) startRuntimeIn(ctx context.Context, name string) (*runtimeConn, s
 			return h, ""
 		}
 	}
-	return n.startRuntime(name)
+	h, model := n.startRuntime(name)
+	if n.startKind(ctx) == proto.HostAgy && h != nil && h.id() != agyAgent && !h.agyCompanion() {
+		return nil, ""
+	}
+	return h, model
 }
 
 // usesAgyPane keeps explicitly targeted herdr starts in their pane. With herdr as the default, a

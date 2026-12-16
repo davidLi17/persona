@@ -14,5 +14,6 @@
   "model_quota_unavailable": "{model} has reached its usage limit. Choose another model or try again after its quota resets.",
   "manual_quota_no_launcher": "No reachable Antigravity launcher is available to check.",
   "manual_quota_failed": "The quota and availability check could not complete. Try again shortly.",
-  "manual_quota_unreadable": "Availability was checked, but quota readings could not be retrieved. Update Persona on that computer or try again shortly."
+  "manual_quota_unreadable": "Availability was checked, but quota readings could not be retrieved. Update Persona on that computer or try again shortly.",
+  "compact_if_full_failed": "Its context is nearly full and compacting it failed: {detail}. The message was not sent."
 }

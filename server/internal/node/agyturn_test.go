@@ -70,6 +70,19 @@ func TestAgyPaneListUsesCurrentNativeTurnEvidence(t *testing.T) {
 	// Typing the same prompt again cannot reuse a Stop from the previous turn.
 	agyTestAppend(t, file, `{"step_index":2,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2025-01-01T00:00:02Z","content":"Read the example"}`+"\n")
 	assert(proto.StatusDone, false, "")
+
+	// A cancelled ERROR_MESSAGE clears stale tool activity and drops NativeTurnVerified on Working without a Stop hook.
+	agyTestAppend(t, file, `{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2025-01-01T00:00:03Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"sleep 60"}}]}`+"\n")
+	seed(proto.StatusWorking)
+	report("PreInvocation", map[string]any{"initialNumSteps": 3})
+	assert(proto.StatusWorking, true, "")
+	agyTestAppend(t, file, `{"step_index":4,"type":"ERROR_MESSAGE","source":"MODEL","status":"CANCELLED","created_at":"2025-01-01T00:00:04Z","error":"Cancelled"}`+"\n")
+	assert(proto.StatusWorking, false, "")
+	for _, row := range listSessions(t, n) {
+		if row.SessionID == agyTestRow && row.Activity != "" {
+			t.Fatalf("cancelled turn retained stale Activity %q", row.Activity)
+		}
+	}
 }
 
 func TestAgyPaneListMergesRuntimeRowTurnError(t *testing.T) {
@@ -170,20 +183,18 @@ func TestAgyPaneListReportsTranscriptErrorMessageAndClearsOnNextTurn(t *testing.
 
 	// Working panes suppress the trailing transcript error until the turn settles.
 	seed(proto.StatusWorking)
-	if working := paneRow(); working.TurnError != "" || working.TurnErrorKind != "" {
-		t.Fatalf("working pane row leaked transcript error: (%q, %q)", working.TurnError, working.TurnErrorKind)
+	if w := paneRow(); w.TurnError != "" || w.TurnErrorKind != "" {
+		t.Fatalf("working pane row leaked transcript error: (%q, %q)", w.TurnError, w.TurnErrorKind)
 	}
-
 	// Interrupted-stream and cancelled ERROR_MESSAGE steps are ignored, matching map.js.
 	agyTestAppend(t, file,
 		`{"step_index":3,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2025-01-01T00:00:03Z","content":"Retry"}`+"\n"+
 			`{"step_index":4,"type":"ERROR_MESSAGE","source":"SYSTEM","status":"DONE","created_at":"2025-01-01T00:00:04Z","error":"The stream was interrupted. Please continue the task you were working on."}`+"\n"+
 			`{"step_index":5,"type":"ERROR_MESSAGE","source":"MODEL","status":"CANCELLED","created_at":"2025-01-01T00:00:05Z","error":"Cancelled request"}`+"\n")
 	seed(proto.StatusDone)
-	if ignored := paneRow(); ignored.TurnError != "" || ignored.TurnErrorKind != "" {
-		t.Fatalf("interrupted/cancelled ERROR_MESSAGE set TurnError: (%q, %q)", ignored.TurnError, ignored.TurnErrorKind)
+	if ig := paneRow(); ig.TurnError != "" || ig.TurnErrorKind != "" {
+		t.Fatalf("interrupted/cancelled ERROR_MESSAGE set TurnError: (%q, %q)", ig.TurnError, ig.TurnErrorKind)
 	}
-
 	// Permanent auth errors classify as TurnErrorUser before any planner work (TurnErrorAfterWork=false).
 	agyTestAppend(t, file,
 		`{"step_index":6,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2025-01-01T00:00:06Z","content":"Try again"}`+"\n"+

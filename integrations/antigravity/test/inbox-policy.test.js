@@ -1438,3 +1438,15 @@ test('inbox refusal follow-up stays on the live attested worker without replayin
   assert.equal(f.records().filter((r) => r.event === 'started')[0].started, liveWorker)
   assert.equal(f.n.attestations.length, 1, 'refusal follow-up must not replay origin_token')
 })
+
+test('unified Antigravity credentials have separate read and write deny paths', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-unified-guard-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const agyDir = join(home, '.gemini', 'antigravity-cli')
+  mkdirSync(agyDir, { recursive: true })
+  const { settings } = buildGuestSettings({ agyDir, home, guestPolicy: { kind: 'review', tools: ['kb_get'] } })
+  for (const name of ['antigravity-oauth-token', 'antigravity-oauth-token-unified', 'antigravity-oauth-token-unified-session']) {
+    const path = join(agyDir, name).replaceAll('\\', '/')
+    for (const op of ['read_file', 'write_file']) assert.ok(settings.permissions.deny.includes(`${op}(${path})`), `${op} must guard ${name}`)
+  }
+})

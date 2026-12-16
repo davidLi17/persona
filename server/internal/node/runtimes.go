@@ -84,16 +84,17 @@ type runtimeHello struct {
 		Hash string `json:"hash"`
 	} `json:"package,omitempty"`
 	Caps struct {
-		Start        bool `json:"start"`
-		Send         bool `json:"send"`
-		Interrupt    bool `json:"interrupt"`
-		Rename       bool `json:"rename"`
-		Close        bool `json:"close"`
-		Rewind       bool `json:"rewind"`
-		Fork         bool `json:"fork"`
-		Input        bool `json:"input"` // session.input types one line into a particular waiting command
-		QueueEdit    bool `json:"queue_edit"`
-		QueueSendNow bool `json:"queue_send_now"`
+		Start          bool `json:"start"`
+		Send           bool `json:"send"`
+		Interrupt      bool `json:"interrupt"`
+		InterruptAsync bool `json:"interrupt_async,omitempty"` // optional: interactive Stop may return before the turn ends
+		Rename         bool `json:"rename"`
+		Close          bool `json:"close"`
+		Rewind         bool `json:"rewind"`
+		Fork           bool `json:"fork"`
+		Input          bool `json:"input"` // session.input types one line into a particular waiting command
+		QueueEdit      bool `json:"queue_edit"`
+		QueueSendNow   bool `json:"queue_send_now"`
 		// Assistant: its launcher may run the Persona assistant (assistant_runtime.go; docs/integrations/runtimes.md "Assistant").
 		Assistant bool `json:"assistant"`
 		// RemoteAgent: the assistant runtime runs remotely (e.g. cloud API / extension backend) without local
@@ -303,6 +304,20 @@ func (h *runtimeConn) agent() string {
 		return h.hello.Agent
 	}
 	return h.hello.Runtime
+}
+
+// agyCompanion: h is an Antigravity CLI companion (integrations/antigravity companion.mjs), built-in or external (a
+// second agy account with a runtime id and launcher of its own): it runs agy and its hello says which companion it is
+// (companion_source). A start naming host agy may go to it (startRuntimeIn); Antigravity Desktop and other runtimes
+// running agy declare no companion source.
+func (h *runtimeConn) agyCompanion() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	agent := h.hello.Agent
+	if agent == "" {
+		agent = h.hello.Runtime
+	}
+	return h.ready && agent == agyAgent && strings.TrimSpace(h.hello.CompanionSource) != ""
 }
 
 // listedSessions reports whether this runtime connection has pushed at least one runtime.sessions snapshot.

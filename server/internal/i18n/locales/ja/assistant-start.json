@@ -14,5 +14,6 @@
   "model_quota_unavailable": "{model} の利用上限に達しました。別のモデルを選ぶか、上限のリセット後に再試行してください。",
   "manual_quota_no_launcher": "確認できる接続済みの Antigravity ランチャーがありません。",
   "manual_quota_failed": "利用枠と利用可否の確認を完了できませんでした。しばらくしてから再試行してください。",
-  "manual_quota_unreadable": "利用可否を確認しましたが、利用枠を取得できませんでした。このコンピュータの Persona を更新するか、しばらくしてから再試行してください。"
+  "manual_quota_unreadable": "利用可否を確認しましたが、利用枠を取得できませんでした。このコンピュータの Persona を更新するか、しばらくしてから再試行してください。",
+  "compact_if_full_failed": "コンテキストが上限に近く、圧縮に失敗しました：{detail}。メッセージは送信されていません。"
 }

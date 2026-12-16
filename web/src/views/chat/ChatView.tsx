@@ -353,7 +353,7 @@ function queuesWhileWorking(row?: Session): boolean {
 /** How many times a message held back for an ultracode change goes again before it is taken as not sent. */
 const ULTRACODE_SEND_TRIES = 4;
 /** How long after the hub took a stop the button stays blocked if the agent keeps working: it may have ignored it. */
-const STOP_SETTLE_MS = 15_000;
+const STOP_SETTLE_MS = 5_000;
 /** Brief settle window after a working turn goes idle so a final assistant reply arriving shortly after the status push does not flash "No response returned". */
 const EMPTY_TURN_SETTLE_MS = 1000;
 
@@ -2270,11 +2270,13 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const cancelledQueuedIds = pendingRef.current.filter((p) => p.queueAccepted).map((p) => p.id);
     for (const qid of cancelledQueuedIds) queuedRemoving(qid, true);
     try {
-      await interruptAgent(mid, sid);
+      const ack = await interruptAgent(mid, sid);
       if (cancelledQueuedIds.length) queuedRemoved(cancelledQueuedIds);
       toast(t("chat-chatview.interrupted"));
       if (waited) setStoppedInput({ chat: `${mid}/${sid}`, id: waited });
-      stopTimer.current = window.setTimeout(stopDone, STOP_SETTLE_MS);
+      // The hub confirmed the turn ended: unlock now, even before its status push draws the idle row.
+      if (ack?.settled === true) stopDone();
+      else stopTimer.current = window.setTimeout(stopDone, STOP_SETTLE_MS);
     } catch (e) {
       for (const qid of cancelledQueuedIds) queuedRemoving(qid, false);
       toast(t("chat-chatview.interrupt_failed", { error: errorText(e) }), "error");
@@ -2318,6 +2320,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const foregroundWorking = (state === "working" && !backgroundEnded) || awaiting;
   const canStopForeground = !backgroundEnded && sessionCan(session, "interrupt");
 
+  // A settled status releases Stop while the foreground projection catches up.
+  useEffect(() => {
+    if (stopping && (state === "idle" || state === "unread")) stopDone();
+  }, [state, stopping, stopDone]);
   // the turn ended, and not necessarily by this stop
   useEffect(() => {
     if (!foregroundWorking) stopDone();

@@ -292,6 +292,7 @@ type agyCompanionTurn struct {
 	inFlight    int
 	active      bool
 	sawWorking  bool
+	cancelled   bool // an async stop was acknowledged and the companion is still unwinding
 	ownerSerial int
 	seq         uint64
 	endedAt     time.Time
@@ -362,23 +363,33 @@ func (b *runtimeRegistry) agyWorkBegin(h *runtimeConn, method, id string) func(e
 			switch method {
 			case "session.send", proto.MethodSessionSendUnseen, "session.queue.send_now":
 				// Preserve sawWorking if the turn was already confirmed working on this connection, or if the
-				// companion already pushed StatusWorking/StatusBlocked while session.send was in flight.
+				// companion already pushed StatusWorking/StatusBlocked while session.send was in flight. A new turn
+				// also ends any asynchronous cancel the previous one left unwinding.
 				wasWorking := e.active && e.sawWorking && e.ownerSerial == h.serial
 				e.active = true
 				e.ownerSerial = h.serial
 				e.sawWorking = wasWorking || runtimeSessionWorkingLocked(h, id)
+				e.cancelled = false
 				e.endedAt = now
 			case "session.interrupt":
 				e.endedAt = now
-				// Only clear active when the companion confirmed the turn settled and no newer call superseded it.
-				if settled && callSeq == e.seq {
-					e.active = false
-					e.sawWorking = false
+				if callSeq == e.seq {
+					if settled {
+						// The companion already ended the turn: nothing is left to attribute to it.
+						e.active = false
+						e.sawWorking = false
+						e.cancelled = false
+					} else {
+						// A stop was acknowledged while the turn unwinds. The next non-working status push ends
+						// it at once, even when StatusWorking was never seen (agyWorkObserveSessionsLocked).
+						e.cancelled = true
+					}
 				}
 			case "session.close":
 				if callSeq == e.seq {
 					e.active = false
 					e.sawWorking = false
+					e.cancelled = false
 				}
 			default: // session.fork, session.rewind
 				e.endedAt = now
@@ -427,21 +438,20 @@ func (b *runtimeRegistry) agyWorkObserveSessionsLocked(h *runtimeConn, agent str
 		if !e.active || e.ownerSerial != h.serial {
 			continue
 		}
-		// Expire an unconfirmed fast turn before inspecting StatusWorking so it can never later latch onto an external
-		// terminal agy's working status.
-		if !e.sawWorking && e.inFlight == 0 && now.Sub(e.endedAt) > agyExportSettleWindow {
-			e.active = false
+		status, listed := statusByConv[conv]
+		if !e.sawWorking && e.inFlight == 0 && now.Sub(e.endedAt) > agyExportSettleWindow && !(e.cancelled && listed && (status == proto.StatusWorking || status == proto.StatusBlocked)) {
+			e.active, e.cancelled = false, false
 			continue
 		}
-		status, listed := statusByConv[conv]
 		if listed && (status == proto.StatusWorking || status == proto.StatusBlocked) {
 			e.sawWorking = true
 			e.endedAt = now
 			continue
 		}
-		if e.sawWorking || !listed {
+		if e.sawWorking || e.cancelled || !listed {
 			e.active = false
 			e.sawWorking = false
+			e.cancelled = false
 			e.endedAt = now
 		}
 	}
@@ -454,6 +464,7 @@ func (b *runtimeRegistry) agyWorkRemoveConnLocked(h *runtimeConn, now time.Time)
 		if e.active && e.ownerSerial == h.serial {
 			e.active = false
 			e.sawWorking = false
+			e.cancelled = false
 			e.endedAt = now
 		}
 	}
@@ -467,6 +478,7 @@ func (b *runtimeRegistry) pruneAgyWorkLocked(now time.Time) {
 	for conv, e := range b.agyWork {
 		if e.active && !e.sawWorking && e.inFlight == 0 && now.Sub(e.endedAt) > agyExportSettleWindow {
 			e.active = false
+			e.cancelled = false
 		}
 		if e.inFlight == 0 && !e.active && (e.endedAt.IsZero() || now.Sub(e.endedAt) > cutoff) {
 			delete(b.agyWork, conv)
@@ -494,6 +506,7 @@ func (b *runtimeRegistry) agyCompanionOwnsWrite(conversation string, writtenAt, 
 			return true
 		}
 		e.active = false
+		e.cancelled = false
 	}
 	return !e.endedAt.IsZero() && !writtenAt.After(e.endedAt.Add(agyExportSettleWindow))
 }
@@ -527,6 +540,7 @@ func (b *runtimeRegistry) agyTurnActive(h *runtimeConn, id string) bool {
 		return true
 	}
 	e.active = false
+	e.cancelled = false
 	return false
 }
 
