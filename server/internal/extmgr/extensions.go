@@ -1367,7 +1367,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			role = "member"
 		}
 		if ps.h != nil {
-			tz, locale = ps.h.userTZName(), string(ps.h.userLang())
+			tz, locale = ps.h.userWireTZName(), string(ps.h.userLang())
 		}
 		var inboxVisibility json.RawMessage
 		if ps.h != nil && ps.h.cfg != nil {
