@@ -82,6 +82,8 @@ type Host interface {
 
 	// UI is the knowledge-history module's layer; nil without the module.
 	UI() knowledgeuihost.Layer
+	// OutageNotice sends and records a P1 notice about a sustained model failure.
+	OutageNotice(ctx context.Context, id, title, body string) error
 }
 
 // EventPublisher publishes the typed kb events (assistantwire.EventKBChanged, EventKBForgotten) to the hub; they never
@@ -115,6 +117,7 @@ type Component struct {
 	kernel *seam.Kernel
 	kb     kbState
 	kbDisk kbDiskUse
+	outage kbOutage
 }
 
 // New is the knowledge base kept as o says (Dir "": none) on h; it opens when it is first needed (Get).

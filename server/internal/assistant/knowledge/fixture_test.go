@@ -363,3 +363,8 @@ func serveHTTP(c *Component, w http.ResponseWriter, r *http.Request) {
 		ServeHTTP(http.ResponseWriter, *http.Request)
 	}).ServeHTTP(w, r)
 }
+
+func (f *fakeHub) OutageNotice(ctx context.Context, id, title, body string) error {
+	f.Push(ctx, assistantwire.Notification{ID: id, Title: title, Body: body})
+	return nil
+}

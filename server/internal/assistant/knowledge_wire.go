@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
@@ -124,3 +125,18 @@ func (h knowledgeHost) TaskLessonRoutes(engine func(http.ResponseWriter, *http.R
 }
 
 func (h knowledgeHost) UI() knowledgeuihost.Layer { return h.ui }
+
+func (h knowledgeHost) OutageNotice(ctx context.Context, id, title, body string) error {
+	cfg := h.settings(ctx)
+	res, err := h.pushResult(withCard(ctx, cardKBOutage), Notification{
+		ID: id, Kind: "notify", Subtitle: "Persona", DeviceID: cfg.MachineID, SessionID: cfg.Main,
+		Title: title, Body: body, Asked: true, Level: "P1", RelatedKey: "kb-outage:" + id,
+		Link: deeplink.Knowledge(""),
+	})
+	if err == nil {
+		h.recordNotification(ctx, notificationEntry{id: id, pushLevel: "P1", kind: assistantwire.NotificationKindNotifyUser,
+			source: cardKBOutage, title: title, body: body, machineID: cfg.MachineID, sessionID: cfg.Main,
+			held: res.Held, heldReason: res.Reason})
+	}
+	return err
+}

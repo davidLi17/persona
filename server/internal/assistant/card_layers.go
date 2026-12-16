@@ -106,6 +106,7 @@ const (
 	cardMemoryMerge        = "memory_merge"         // memory_merge.go
 	cardCaptureSorted      = "capture_sorted"       // capture_sort.go
 	cardKBHistory          = "kb_history"           // kbhistory_service.go
+	cardKBOutage           = "kb_outage"            // knowledge_wire.go: sustained model failures
 	cardUntagged           = "untagged"             // a push no source was named for
 
 	// Per-why_owner decision and ask_escalate sources.
@@ -191,6 +192,7 @@ var cardCategories = map[string]int{
 	cardAgentCardsToOwner: cardCatSubscribed, // the owner's own "Agents' cards come straight to me" setting (#20354)
 	cardNotifyScheduled:   cardCatSubscribed, // an owner-subscribed scheduled or watch task's notify_user
 	cardNotifyOwnerAsked:  cardCatSubscribed, // a one-time notify_user verified against the owner's own request in chat
+	cardKBOutage:          cardCatSubscribed, // sustained knowledge base model outage
 
 	// 0, none of the six: a bug each time it reaches the owner.
 	cardConfirmOutbound:    cardCatNone, // work handed to another Agent: nobody outside sees it, the owner's identity is not used
