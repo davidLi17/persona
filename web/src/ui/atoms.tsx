@@ -672,6 +672,7 @@ export function Menu({
   const panelProps = (depth: number) => ({
     id,
     depth,
+    takeFocus: depth === subs.length && !keepsTypingFocus(opener),
     inSidePanel,
     items: levels[depth],
     active: actives[depth] ?? -1,
@@ -727,13 +728,38 @@ type Place =
   | { anchor: HTMLElement | null; point?: { x: number; y: number }; align: "left" | "right"; side: "top" | "bottom"; width: number; rect?: undefined }
   | { rect: { left: number; right: number; top: number; bottom: number }; width: number };
 
+
+function keepsTypingFocus(el: HTMLElement | null): boolean {
+  if (!el || typeof el.getAttribute !== "function") return false;
+  if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable) return true;
+  const role = el.getAttribute("role");
+  return role === "combobox" || role === "textbox" || role === "searchbox";
+}
+
+function focusKeepingSelection(panel: HTMLElement | null) {
+  if (!panel) return;
+  const sel = document.getSelection();
+  const kept: Range[] = [];
+  for (let i = 0; sel && !sel.isCollapsed && i < sel.rangeCount; i++) kept.push(sel.getRangeAt(i).cloneRange());
+  const inField = (r: Range) => {
+    const node = r.commonAncestorContainer;
+    const el = node instanceof Element ? node : node.parentElement;
+    return Boolean(el && ((el as HTMLElement).isContentEditable || el.closest("input, textarea")));
+  };
+  panel.focus({ preventScroll: true });
+  if (!sel || !kept.length || kept.some(inField) || (!sel.isCollapsed && sel.rangeCount)) return;
+  sel.removeAllRanges();
+  for (const r of kept) sel.addRange(r);
+}
+
 /** One level of a menu: the rows, the highlight gliding under them, a rename input or a failure where they call for it. */
 function MenuPanel({
-  id, depth, inSidePanel, items, active, confirming, renaming, busy, failure, rows: report, keyed, place, header, headerAsWritten, loading, loadError,
+  id, depth, takeFocus, inSidePanel, items, active, confirming, renaming, busy, failure, rows: report, keyed, place, header, headerAsWritten, loading, loadError,
   onHover, onEnter, onLeave, onChoose, onRename, onCancelRename,
 }: {
   id: string;
   depth: number;
+  takeFocus: boolean;
   inSidePanel?: boolean;
   items: MenuItem[];
   active: number;
@@ -765,6 +791,12 @@ function MenuPanel({
   const [more, setMore] = useState({ up: false, down: false });
   const narrow = useMedia(NARROW_QUERY);
   report(els.current);
+  // The focus enters only once placement has made the panel visible: Chromium ignores focus on visibility:hidden.
+  // It moves to a submenu as that opens and back to its parent as that closes; a re-render keeps the focus where a
+  // pointer or a key put it. No delayed focus can land after the menu has closed.
+  useLayoutEffect(() => {
+    if (takeFocus && pos.visibility !== "hidden") focusKeepingSelection(ref.current);
+  }, [takeFocus, pos.visibility]);
   // only lines to read (#4054): a popover that explains something, not a menu to choose from
   const reading = items.length > 0 && items.every((it) => it.note);
   const root = place.rect === undefined;
@@ -836,6 +868,7 @@ function MenuPanel({
   return (
     <div
       ref={ref}
+      tabIndex={-1}
       role={reading ? "dialog" : "menu"}
       aria-label={reading ? (header ?? items[0].label) : undefined}
       data-menu={id}

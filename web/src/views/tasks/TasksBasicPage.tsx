@@ -39,6 +39,7 @@ import {
   taskPhaseTone,
   taskWaitWords,
   type TaskListFilter,
+  type TaskCreateRetry,
   type TaskSummary,
 } from "../../features/tasks";
 import { TaskDetailView } from "./TaskDetailView";
@@ -160,6 +161,8 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
   const [creating, setCreating] = useState(false);
   const [viewMode, setViewMode] = useState<TasksViewMode>(readTasksViewPref);
   const quickInputRef = useRef<HTMLInputElement>(null);
+  const quickCreateRetry = useRef<TaskCreateRetry>({});
+  const fullCreateRetry = useRef<TaskCreateRetry>({});
   const titleInputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const detailHostRef = useRef<HTMLDivElement>(null);
@@ -329,7 +332,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
     if (!title || quickCreating || !canWriteList) return;
     setQuickCreating(true);
     try {
-      const reply = await createTask({ title }, listManager);
+      const reply = await createTask({ title }, listManager, undefined, quickCreateRetry.current);
       setQuickTitle("");
       refreshList();
       const createdId = reply.task.id;
@@ -355,6 +358,8 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
       const reply = await createTask(
         { title, ...(newNotes.trim() ? { notes: newNotes.trim() } : {}) },
         listManager,
+        undefined,
+        fullCreateRetry.current,
       );
       setNewTitle("");
       setNewNotes("");

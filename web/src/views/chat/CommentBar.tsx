@@ -14,6 +14,7 @@ import { Button, copyText, cx, EASE, IconButton } from "../../ui/atoms";
 import { AttachmentTray } from "../../ui/AttachmentTray";
 import { Icon } from "../../ui/icons";
 import { NumberDot } from "./CommentNumber";
+import { SelectionMenu, type SelectionMenuRow } from "./SelectionMenu";
 import { t } from "../../i18n";
 
 export interface CommentBarAnchor {
@@ -91,9 +92,28 @@ export interface CommentBarProps {
   onTranslateSelection?: (active: () => boolean) => Promise<string | undefined>;
   /** Optional portal target; defaults to `document.body`. */
   portal?: Element | null;
+  /** Where a right click on the selected words asked for the menu over them (#31799); the bar steps aside while it is
+   *  open and comes back as it was, or in the state a row asked for (the note focused, the translation open). */
+  menuAt?: { x: number; y: number } | null;
+  /** The menu over the words closed: a row was chosen, Esc, or a click elsewhere. */
+  onMenuClose?: () => void;
 }
 
 const BAR_MAX_W = 340;
+// The menu's first line holds the words on one line of its 200 px: a wide (CJK) character counts two.
+const MENU_HEADER_WIDTH = 28;
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]/u;
+
+function oneLine(words: string): string {
+  let width = 0;
+  let out = "";
+  for (const ch of words.replace(/\s+/g, " ").trim()) {
+    width += WIDE.test(ch) ? 2 : 1;
+    if (width > MENU_HEADER_WIDTH) return `${out.trimEnd()}…`;
+    out += ch;
+  }
+  return out;
+}
 const SELECTION_BAR_MAX_W = 392;
 const DOCK_MAX_W = 680;
 const FALLBACK_DOCK_MAX_W = 520;
@@ -218,6 +238,8 @@ export function CommentBar({
   onSideQuestion,
   onTranslateSelection,
   portal,
+  menuAt,
+  onMenuClose,
 }: CommentBarProps) {
   const [body, setBody] = useState(initialValue);
   const bodyRef = useRef(body);
@@ -384,17 +406,23 @@ export function CommentBar({
     setPos(placeCommentBar(anchor, w, h, viewportWidth, viewportHeight, nextBounds));
   }, [anchor, docked, floatingWidth, floatingMaxW, boundsLeft, boundsTop, boundsRight, boundsBottom, showContextOnDesktop, context, viewportWidth, viewportHeight, body, preparing, previews.length, preview]);
 
+  const menuOpen = Boolean(menuAt && selectionText?.trim());
+  const menuOpenRef = useRef(menuOpen);
+  menuOpenRef.current = menuOpen;
   // Dismiss on outside click only when the note is unchanged from initialValue (raw comparison so whitespace edits are kept).
+  // A right click (or a Mac's Control-click) is not a click away: it asks for a menu, maybe the one over these words, and
+  // while that menu is open it owns the clicks outside it.
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
       if (!(e.target instanceof Node)) return;
+      if (menuOpenRef.current || e.button === 2 || (e.button === 0 && e.ctrlKey && navigator.platform.includes("Mac"))) return;
       if (barRef.current?.contains(e.target)) return;
       if (e.target instanceof Element && ignoreOutside?.(e.target)) return;
       if (bodyRef.current !== initialRef.current || preparing > 0) return;
       (onDismissRef.current ?? onCancelRef.current)();
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || ime.busy(e)) return;
+      if (e.key !== "Escape" || ime.busy(e) || menuOpenRef.current) return;
       const inside = Boolean(barRef.current && document.activeElement && barRef.current.contains(document.activeElement));
       if (!inside && !captureEscape) return;
       e.preventDefault();
@@ -411,6 +439,17 @@ export function CommentBar({
 
   const submit = () => onSave(body.trim());
   const cleanContext = context ? context.replace(/\s+/g, " ").trim() : "";
+  const menuRows: SelectionMenuRow[] = [];
+  if (menuOpen && body === "" && selectionText) {
+    const mod = navigator.platform.includes("Mac") ? "⌘" : "Ctrl+";
+    menuRows.push({ id: "copy", label: t("chat-messageactions.copy"), icon: "copy", hint: mod + "C", divider: false, onSelect: () => void copyText(selectionText) });
+    if (onQuoteSelection) menuRows.push({ id: "quote", label: t("chat-messageactions.quote"), icon: "chat", divider: false, onSelect: onQuoteSelection });
+    if (onTranslateSelection) menuRows.push({ id: "translate", label: t("chat-comments.translate_selection"), icon: "translate", divider: true, onSelect: () => void startTranslation() });
+    if (onSideQuestion) menuRows.push({ id: "side-question", label: t("side-question.action"), icon: "sideSessions", divider: true, onSelect: onSideQuestion });
+  }
+  menuRows.push({ id: "comment", label: t("chat-comments.add_comment"), icon: "chat", accel: "c", divider: true, onSelect: () => requestAnimationFrame(() => field.current?.focus({ preventScroll: true })) });
+  if (onAddImages) menuRows.push({ id: "images", label: t("chat-comments.add_images"), icon: "image", divider: false, onSelect: () => fileInput.current?.click() });
+  const menu = menuOpen && menuAt && <SelectionMenu point={menuAt} header={oneLine(selectionText ?? "")} rows={menuRows} onClose={() => onMenuClose?.()} />;
   const showContext = (Boolean(cleanContext) && (docked || showContextOnDesktop)) || Boolean(onJumpToSource);
 
   const node = (
@@ -423,6 +462,8 @@ export function CommentBar({
       data-focused={focused ? "true" : "false"}
       data-docked={docked ? "true" : undefined}
       data-dock-mode={mobileDocked ? "mobile" : paneDocked ? "pane" : undefined}
+      data-menu-open={menuOpen || undefined}
+      aria-hidden={menuOpen || undefined}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         if (e.target instanceof Element && e.target.closest("button, textarea, input, [data-comment-translation]")) return;
@@ -437,6 +478,7 @@ export function CommentBar({
             : "border-line bg-surface/95 shadow-raised hover:border-line-strong",
         mobileDocked && "inset-x-2 max-w-[calc(100vw-16px)]",
         (paneDocked || preview) && "overflow-y-auto",
+        menuOpen && "invisible", // the menu over the words stands in for it (not opacity: its pop-in animation holds that)
       )}
       style={
         mobileDocked
@@ -659,5 +701,11 @@ export function CommentBar({
   );
 
   const target = portal ?? (typeof document !== "undefined" ? document.body : null);
-  return target ? createPortal(node, target) : node;
+  const shown = (
+    <>
+      {node}
+      {menu}
+    </>
+  );
+  return target ? createPortal(shown, target) : shown;
 }

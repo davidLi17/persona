@@ -197,11 +197,11 @@ describe("a list drawn while the socket tries again after giving up (audit item 
       if (i < 2) act(() => reconnectNow());
     }
     expect(getState().conn).toBe("offline");
-    // a socket that opens and closes before the hub says hello: connecting again, and the page stays Offline; a list
-    // drawn now (the phone's drawer opened) reads the page's flag
+    // a socket that opens and closes before the hub says hello keeps the backoff, so the page stays Offline (#32670);
+    // a list drawn now (the phone's drawer opened) reads the page's flag
     act(() => reconnectNow());
     await act(async () => { last().open(); last().drop(); });
-    expect(getState().conn).toBe("connecting");
+    expect(getState().conn).toBe("offline");
     await render();
     expect(agentsBlock().textContent).toContain(t("sidebar.agents_offline"));
     expect(agentsBlock().textContent).not.toContain(t("sidebar.loading"));
@@ -242,7 +242,7 @@ describe("the chat list needs no to-dos (the Filter menu's chat rows)", () => {
     online();
     await render();
     expect(getState().todosLoaded).toBe(false);
-    expect(chatRows()?.textContent).toContain("改发布脚本");
+    await vi.waitFor(() => expect(chatRows()?.textContent).toContain("改发布脚本"));
     expect(agentsBlock().textContent).not.toContain(t("sidebar.loading"));
   });
 
