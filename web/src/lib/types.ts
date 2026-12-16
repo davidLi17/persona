@@ -33,6 +33,8 @@ export interface Machine {
   claude_version?: string;
   herdr_version?: string;
   node_version?: string;
+  /** Explicit support for git.stage patch/discard; absent on older nodes and hubs. */
+  git_hunks?: boolean;
   node_mismatch?: boolean;
   deploying?: boolean;
   can_deploy?: boolean;

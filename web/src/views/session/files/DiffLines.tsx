@@ -1,7 +1,7 @@
 // A unified diff with old / new line numbers, green / red rows, no wrapping (scroll sideways); only the rows on
 // screen are rendered (a diff can be 512 KB). With `comment`, the numbers take comments on lines (LineComment.tsx, #2437):
 // a + under the pointer, the box under the diff, and `at` opens it on a line (a comment card's click).
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { addCodeComment, commentKey, markedLines } from "../../../lib/comment-target";
 import { codeQuote, diffPick, rangeLabel, type DiffScope } from "../../../lib/comments";
 import { useQuotes } from "../../../lib/drafts";
@@ -37,8 +37,9 @@ export interface DiffComment {
   at?: { line: number; to?: number; old?: boolean };
 }
 
-export function DiffLines({ diff, truncated, comment }: { diff: string; truncated?: boolean; comment?: DiffComment }) {
+export function DiffLines({ diff, truncated, comment, hunkActions }: { diff: string; truncated?: boolean; comment?: DiffComment; hunkActions?: (hunk: number) => ReactNode }) {
   const lines = useMemo(() => parseDiff(diff), [diff]);
+  const hunkRows = useMemo(() => new Map(lines.flatMap((l, i) => l.kind === "hunk" ? [i] : []).map((row, i) => [row, i])), [lines]);
   const width = useMemo(() => lines.reduce((m, l) => Math.max(m, columns(l.text)), 0), [lines]);
   const digits = useMemo(() => String(lines.reduce((m, l) => Math.max(m, l.old ?? 0, l.new ?? 0), 99)).length, [lines]);
   const scroller = useRef<HTMLDivElement>(null);
@@ -103,7 +104,7 @@ export function DiffLines({ diff, truncated, comment }: { diff: string; truncate
             return (
               <div key={idx} className={cx("group/row flex", ROW[l.kind], lit && "outline outline-1 -outline-offset-1 outline-accent")} style={{ height: LH }} data-row={idx} data-line={idx + 1}>
                 {l.kind === "hunk" || l.kind === "info" ? (
-                  <span className="pl-3 whitespace-pre">{l.text}</span>
+                  <><span className="pl-3 whitespace-pre">{l.text}</span>{l.kind === "hunk" && hunkActions?.(hunkRows.get(idx)!)}</>
                 ) : (
                   <>
                     {gutter(l, idx, "old")}
