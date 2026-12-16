@@ -62,9 +62,8 @@ func processStart(pid uint32) time.Time {
 	return time.Unix(0, created.Nanoseconds())
 }
 
-// winListeners are the listening TCP sockets, IPv4 and IPv6, of the processes owners has and of those whose
-// environment names one of roots' panes (paneListeners, which adds those to owners).
-func winListeners(owners map[int]string, roots map[string][]int, panesOf func(pid int) []string) ([]listener, error) {
+// winListeners reads both address families before any process attribution.
+func winListeners() ([]listener, error) {
 	var all []listener
 	for _, t := range []struct {
 		af    uint32
@@ -76,7 +75,7 @@ func winListeners(owners map[int]string, roots map[string][]int, panesOf func(pi
 		}
 		all = append(all, t.parse(b)...)
 	}
-	return paneListeners(all, owners, roots, panesOf), nil
+	return all, nil
 }
 
 // tcpTable is GetExtendedTcpTable's listener table for one address family, grown until it fits (a socket opened

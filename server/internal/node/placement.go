@@ -7,6 +7,7 @@ import (
 	"log"
 	"maps"
 	"reflect"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -142,6 +143,7 @@ func (n *Node) evictHerdrPane(h *herdrHost, pane string) {
 	for id, a := range n.agents {
 		if a.PaneID == pane {
 			delete(n.agents, id)
+			n.portOwnersChanged()
 			if n.onAgentsList[id] {
 				n.onAgentsList = maps.Clone(n.onAgentsList)
 				delete(n.onAgentsList, id)
@@ -1003,6 +1005,9 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 				delete(n.processSessions, pane) // its claude is gone: the next one is not this session
 			}
 		}
+	}
+	if runtime.GOOS == "windows" && !maps.EqualFunc(n.agents, m, func(a, b host.Agent) bool { return portOwner(a) == portOwner(b) }) {
+		n.portOwnersChanged()
 	}
 	n.agents = m
 	n.onAgentsList = onList

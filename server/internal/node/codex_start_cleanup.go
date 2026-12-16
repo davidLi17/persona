@@ -110,6 +110,7 @@ func (n *Node) closeFailedCodexStart(ctx context.Context, start codexAbandonedSt
 	n.mu.Lock()
 	if a, ok := n.agents[start.session]; ok && a.PaneID == start.created.Pane.String() {
 		delete(n.agents, start.session)
+		n.portOwnersChanged()
 	}
 	n.mu.Unlock()
 	n.state.stopped(start.session, proto.StopExit)

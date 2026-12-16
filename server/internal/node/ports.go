@@ -3,12 +3,14 @@ package node
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -23,6 +25,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -41,7 +44,8 @@ import (
 // longer the process it was (#5515): with agents at work, asking for each pane on each scan was ~10 herdr calls/s.
 // On macOS a scan a transcript kicked runs `lsof` only when a process the agents own appeared within portQuiet or the
 // last listing is portSweep old (listenerCache, #21939): with agents at work it ran on every kick, about 15 times a
-// minute.
+// minute. On Windows, transcript kicks first compare the system listener table to the last full scan.
+// A pending probe, ownership change, failure, preview recheck or sweep always bypasses reuse.
 
 const (
 	portSweep   = 15 * time.Second
@@ -73,8 +77,66 @@ type portState struct {
 	roots map[string]paneRoots
 	// lsof: the last socket listing on macOS (only scanPorts touches it); relist: the next scan that gets as far as
 	// the socket listing reads it even if kicked (a forward found nothing listening on a port the list has).
-	lsof   listenerCache
-	relist atomic.Bool
+	lsof          listenerCache
+	relist        atomic.Bool
+	ownersChanged atomic.Bool
+	// Only the scan goroutine reads and writes the last successful Windows snapshot.
+	agents map[string]portAgent
+	table  []listener
+	fullAt time.Time
+	stats  portStats
+}
+
+type portAgent struct {
+	pane, agent string
+	pid         int
+}
+
+func portOwner(a host.Agent) portAgent {
+	if a.PaneID == "" {
+		return portAgent{}
+	}
+	return portAgent{a.PaneID, a.Agent, a.ForegroundPID}
+}
+
+// Invalidate even if an agent goes away and comes back in the same pane between kicks.
+func (n *Node) portOwnersChanged() {
+	if runtime.GOOS == "windows" {
+		n.ports.ownersChanged.Store(true)
+		n.kickPorts()
+	}
+}
+
+// Numeric totals owned by watchPorts. Log at most once a minute while active.
+type portStage struct {
+	calls   int
+	elapsed time.Duration
+}
+
+func (s *portStage) finish(start time.Time) { s.calls++; s.elapsed += time.Since(start) }
+
+type portStats struct {
+	since                                                          time.Time
+	kicked, sweep, owners, retry, preview, failed, changed, reused int
+	listeners, processes, ownership, probes                        portStage
+}
+
+func (n *Node) reportPortStats() {
+	s := &n.ports.stats
+	if s.since.IsZero() {
+		s.since = time.Now()
+		return
+	}
+	if time.Since(s.since) < time.Minute {
+		return
+	}
+	if runtime.GOOS == "windows" && n.logger != nil && s.listeners.calls > 0 {
+		n.logger.Printf("ports: kicks=%d sweeps=%d owners=%d retries=%d previews=%d failures=%d changes=%d reuse=%d listeners=%d/%dus processes=%d/%dus ownership=%d/%dus probes=%d/%dus",
+			s.kicked, s.sweep, s.owners, s.retry, s.preview, s.failed, s.changed, s.reused,
+			s.listeners.calls, s.listeners.elapsed.Microseconds(), s.processes.calls, s.processes.elapsed.Microseconds(),
+			s.ownership.calls, s.ownership.elapsed.Microseconds(), s.probes.calls, s.probes.elapsed.Microseconds())
+	}
+	*s = portStats{since: time.Now()}
 }
 
 // listenerCache keeps the last socket listing where reading one runs a command (lsof on macOS, #21939). A kicked scan
@@ -121,7 +183,7 @@ func (c *listenerCache) listeners(pids []int, procs map[int]proc, kicked bool, n
 // paneRoots is a pane's foreground processes and what the process table said of each then (seen[0] is the first
 // one: claude / codex itself). They are used again while the first is still there unchanged, each other one only while
 // its own entry is (a pid that exited may be reused by an unrelated process); the rest of what the scan walks (their
-// children, the processes on their terminals) comes from the process table, which every scan reads anyway.
+// children, the processes on their terminals) comes from the process table on each full scan.
 type paneRoots struct {
 	pids []int
 	seen []proc
@@ -145,11 +207,14 @@ func (r paneRoots) reuse(procs map[int]proc) (kept paneRoots, ok bool) {
 }
 
 type portProbe struct {
+	addr    string
 	http    bool // it answered HTTP, or accepted the connection and has not answered yet (pending)
 	pending bool
 	title   string
 	tries   int // probes so far
 }
+
+func (p portProbe) needsRetry() bool { return p.pending && p.tries < 5 }
 
 // listener is one listening TCP socket.
 type listener struct {
@@ -216,29 +281,93 @@ func (n *Node) watchPorts(ctx context.Context) {
 
 // scanPorts finds each live agent's ports; changed: they differ from the last scan. kicked: a transcript asked for
 // it, so on macOS the last socket listing may do unless a recheck is pending (listenerCache, mayReuseListing).
-func (n *Node) scanPorts(ctx context.Context, kicked bool) (changed bool) {
+func (n *Node) scanPorts(ctx context.Context, kicked bool) bool {
+	return n.scanPortsWithTable(ctx, kicked, winListeners)
+}
+
+func (n *Node) scanPortsWithTable(ctx context.Context, kicked bool, readTable func() ([]listener, error)) (changed bool) {
+	s := &n.ports.stats
+	defer n.reportPortStats()
+	if kicked {
+		s.kicked++
+	} else {
+		s.sweep++
+	}
 	n.mu.Lock()
 	panes := map[string]bool{}
-	for _, a := range n.agents {
+	agents := map[string]portAgent{}
+	dirty := n.ports.ownersChanged.Swap(false)
+	for id, a := range n.agents {
+		if runtime.GOOS == "windows" && a.PaneID != "" {
+			agents[id] = portOwner(a)
+		}
 		if a.PaneID != "" {
 			panes[a.PaneID] = true
 		}
 	}
 	n.mu.Unlock()
 	failed := func(err error) bool {
+		s.failed++
 		if e := err.Error(); e != n.ports.scanErr {
 			n.logger.Printf("ports: %v (logged again only if it changes)", err)
 			n.ports.scanErr = e
 		}
 		return false
 	}
+	var table []listener
+	if runtime.GOOS == "windows" {
+		if dirty || !maps.Equal(agents, n.ports.agents) {
+			s.owners++
+			n.ports.roots = nil
+			n.ports.fullAt = time.Time{}
+		}
+		if len(panes) > 0 {
+			start := time.Now()
+			var err error
+			table, err = readTable()
+			s.listeners.finish(start)
+			if err != nil {
+				return failed(err)
+			}
+			// GetExtendedTcpTable does not promise a stable order.
+			slices.SortFunc(table, func(a, b listener) int {
+				return cmp.Or(cmp.Compare(a.pid, b.pid), cmp.Compare(a.port, b.port), cmp.Compare(a.addr, b.addr))
+			})
+			preview := n.ports.relist.Swap(false)
+			if preview {
+				s.preview++
+			}
+			n.ports.mu.Lock()
+			retry := false
+			for _, p := range n.ports.probes {
+				if p.needsRetry() {
+					retry = true
+					break
+				}
+			}
+			n.ports.mu.Unlock()
+			if retry {
+				s.retry++
+			}
+			if !slices.Equal(n.ports.table, table) {
+				s.changed++
+			} else if kicked && !preview && !retry && n.ports.scanErr == "" && len(n.ports.roots) == len(panes) && time.Since(n.ports.fullAt) < portSweep {
+				s.reused++
+				return false
+			}
+		}
+	}
 	var procs map[int]proc
 	if len(panes) > 0 {
+		start := time.Now()
 		var err error
-		if procs, err = listProcs(ctx); err != nil {
+		procs, err = listProcs(ctx)
+		s.processes.finish(start)
+		if err != nil {
 			return failed(err)
 		}
 	}
+	ownershipStart := time.Now()
 	roots := map[string][]int{}
 	kept := map[string]paneRoots{}
 	for pane := range panes {
@@ -264,7 +393,7 @@ func (n *Node) scanPorts(ctx context.Context, kicked bool) (changed bool) {
 			kept[pane] = r
 		}
 	}
-	// Saved before the listener scan, which can still fail (lsof, the Windows table; never on Linux): kept is what
+	// Saved before the lsof scan, which can still fail: kept is what
 	// this scan checked against the process table, every reusable root included, so a failed scan loses nothing and
 	// the panes asked for just now are not asked again next scan. A failed process listing returns above, with the
 	// cache untouched.
@@ -275,10 +404,12 @@ func (n *Node) scanPorts(ctx context.Context, kicked bool) (changed bool) {
 		lsof := func(ctx context.Context, pids []int) ([]listener, error) {
 			reuse := n.mayReuseListing(kicked)
 			return n.ports.lsof.listeners(pids, procs, reuse, time.Now(), func(pids []int) ([]listener, error) {
+				start := time.Now()
+				defer s.listeners.finish(start)
 				return lsofListeners(ctx, pids)
 			})
 		}
-		if found, err = scanListeners(ctx, procs, roots, n.panesOfPID, lsof); err != nil {
+		if found, err = scanListeners(ctx, procs, roots, n.panesOfPID, lsof, table); err != nil {
 			return failed(err)
 		}
 	}
@@ -286,7 +417,13 @@ func (n *Node) scanPorts(ctx context.Context, kicked bool) (changed bool) {
 		n.logger.Printf("ports: scanning again")
 		n.ports.scanErr = ""
 	}
+	s.ownership.finish(ownershipStart)
+	start := time.Now()
 	next := n.probePanes(ctx, found)
+	s.probes.finish(start)
+	if runtime.GOOS == "windows" {
+		n.ports.agents, n.ports.table, n.ports.fullAt = agents, table, time.Now()
+	}
 	n.ports.mu.Lock()
 	defer n.ports.mu.Unlock()
 	changed = portsKey(next) != portsKey(n.ports.byPane)
@@ -332,7 +469,7 @@ func portsKey(m map[string][]proto.Port) string {
 	for _, pane := range panes {
 		b.WriteString(pane)
 		for _, p := range m[pane] {
-			fmt.Fprintf(&b, "|%d/%d/%s/%s", p.Port, p.PID, p.Process, p.Title)
+			fmt.Fprintf(&b, "|%d/%d/%s/%s/%s", p.Port, p.PID, p.Addr, p.Process, p.Title)
 		}
 		b.WriteByte('\n')
 	}
@@ -376,8 +513,12 @@ func (n *Node) httpPorts(ctx context.Context, ls []listener, live map[string]boo
 		}
 		pr, ok := n.ports.probes[key]
 		n.ports.mu.Unlock()
-		if !ok || (pr.pending && pr.tries < 5) {
+		if runtime.GOOS == "windows" && pr.addr != l.addr {
+			pr, ok = portProbe{}, false
+		}
+		if !ok || pr.needsRetry() {
 			got := probePort(ctx, l.port, l.addr)
+			got.addr = l.addr
 			got.tries = pr.tries + 1
 			pr = got
 			n.ports.mu.Lock()
@@ -494,16 +635,17 @@ func listProcs(ctx context.Context) (map[int]proc, error) {
 // Bash breaks the process tree, also those of a process whose environment names the pane (panesOf, paneListeners).
 // Elsewhere lsof lists them (lsofListeners, through the node's listenerCache).
 func scanListeners(ctx context.Context, procs map[int]proc, roots map[string][]int,
-	panesOf func(pid int) []string, lsof func(ctx context.Context, pids []int) ([]listener, error)) (map[string][]listener, error) {
+	panesOf func(pid int) []string, lsof func(ctx context.Context, pids []int) ([]listener, error), table []listener) (map[string][]listener, error) {
 	var err error
 	owners := map[int]string{} // pid -> pane
 	var all []int
+	children, byTTY := portIndexes(procs)
 	for pane, pids := range roots {
 		agent := 0
 		if len(pids) > 0 {
 			agent = pids[0] // claude / codex itself: its own sockets (IDE bridges, MCP) are not the agent's servers
 		}
-		for pid := range owned(pids, procs) {
+		for pid := range ownedWithIndex(pids, procs, children, byTTY) {
 			if pid == agent {
 				continue
 			}
@@ -522,7 +664,7 @@ func scanListeners(ctx context.Context, procs map[int]proc, roots map[string][]i
 	case "linux":
 		ls = procfsListeners("/proc", all)
 	case "windows":
-		ls, err = winListeners(owners, roots, panesOf) // adds to owners the processes it finds by their environment
+		ls = paneListeners(table, owners, roots, panesOf) // adds to owners the processes it finds by their environment
 	default:
 		ls, err = lsof(ctx, all)
 	}
@@ -544,10 +686,23 @@ func scanListeners(ctx context.Context, procs map[int]proc, roots map[string][]i
 // owned are the processes under roots, and those on the same terminal as a root (a server started with `&` whose
 // shell has exited is no longer under it, but keeps the terminal).
 func owned(roots []int, procs map[int]proc) map[int]bool {
-	children := map[int][]int{}
+	children, byTTY := portIndexes(procs)
+	return ownedWithIndex(roots, procs, children, byTTY)
+}
+
+func portIndexes(procs map[int]proc) (children map[int][]int, byTTY map[string][]int) {
+	children = map[int][]int{}
+	byTTY = map[string][]int{}
 	for pid, p := range procs {
 		children[p.ppid] = append(children[p.ppid], pid)
+		if p.tty != "" {
+			byTTY[p.tty] = append(byTTY[p.tty], pid)
+		}
 	}
+	return
+}
+
+func ownedWithIndex(roots []int, procs map[int]proc, children map[int][]int, byTTY map[string][]int) map[int]bool {
 	ttys := map[string]bool{}
 	out := map[int]bool{}
 	var walk func(int)
@@ -569,8 +724,8 @@ func owned(roots []int, procs map[int]proc) map[int]bool {
 		}
 		walk(r)
 	}
-	for pid, p := range procs {
-		if p.tty != "" && ttys[p.tty] {
+	for tty := range ttys {
+		for _, pid := range byTTY[tty] {
 			walk(pid)
 		}
 	}
