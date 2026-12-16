@@ -202,6 +202,7 @@ type Guests interface {
 	GuestToolStep(ctx context.Context, key, name string) func(failed bool)
 	// GuestTick ends turns nobody answered. The core's minute sweep calls it, as HandoffTick.
 	GuestTick(ctx context.Context)
+	PendingTransfers(ctx context.Context) bool
 }
 
 // Layer is what the core asks of the lark module: the outbound port, the Feishu turns, the cards of what is asked, the
@@ -596,7 +597,8 @@ func (None) GuestToolCall(context.Context, string, string, string, json.RawMessa
 func (None) GuestToolStep(context.Context, string, string) func(bool) {
 	return func(bool) {}
 }
-func (None) GuestTick(context.Context) {}
+func (None) GuestTick(context.Context)             {}
+func (None) PendingTransfers(context.Context) bool { return false }
 
 // noBook is the records of a chat switched off: none, and nothing kept.
 type noBook struct{}

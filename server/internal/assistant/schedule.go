@@ -2548,6 +2548,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.runWorkLoop(ctx)                  // immediate startup sweep, then periodic workLoop (agents_work_tick.go)
 	go s.clubAgentRunLoop(ctx)             // personal Agent runs followed on to-dos (club_agent_runs.go)
 	go s.replyLoop(ctx)                    // questions the user looked at and left unanswered (agents_reply.go)
+	go s.larkTransferLoop(ctx)             // expire accepted handoffs and guest turns
 	go s.nudgeLoop(ctx)                    // the Lark bot's cards left unanswered (the lark module's nudge.go)
 	go s.sourceReportLoop(ctx)             // the reports back to where a todo was asked (todo_source.go)
 	s.startTodoReminders(ctx)              // the shared reminder loop (todo_plan.go)
@@ -2556,8 +2557,10 @@ func (s *Service) Run(ctx context.Context) {
 	go s.channelLoop(ctx)                  // the channels' runs that lost their watcher (channels.go)
 	go s.knowledge.Loop(ctx)               // the knowledge base (kb.go)
 	go s.knowledge.HistoryLoop(ctx)        // importing chats' older history into it, off by default (kbhistory/history.go)
+	go s.memoryReviewLoop(ctx)             // deferred decisions and evidence review, always on
 	go s.memoryDreamLoop(ctx)              // consolidating assistant memory, off by default
 	go s.mainAutoRotateLoop(ctx)           // archiving idle main chats with a summary handoff, off by default
+	go s.watchBackgroundConfig(ctx)        // manager.json changes, including atomic replacements
 	go s.autoFreshSegmentLoop(ctx)         // opt-in idle fresh_segment rotation keeping logical IDs, off by default
 	go s.memoryMergeLoop(ctx)              // telling the user what the node merged into the one memory (memory_merge.go)
 	go s.viewActionLoop(ctx)               // durable card reply outbox

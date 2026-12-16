@@ -30,51 +30,66 @@ type externalInboxReady struct {
 
 func (s *Service) externalInboxLoop(ctx context.Context) {
 	s.inbox.init()
-	tick := time.NewTicker(externalInboxSweepInterval)
-	defer tick.Stop()
 	eventExpiry := time.NewTicker(time.Hour)
 	defer eventExpiry.Stop()
 	s.pruneSystemEventPayloads(ctx)
-	for {
-		cctx, stop := context.WithTimeout(ctx, 90*time.Second)
-		if err := s.sweepExternalInbox(cctx, time.Now()); err != nil && cctx.Err() == nil {
-			s.logf("inbox: external routing: %v", err)
-		}
-		stop()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	var delay time.Duration
+	for ctx.Err() == nil {
+		woke := false
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.inbox.externalWake:
-		case <-tick.C:
+			woke = true
+		case <-timer.C:
 		case <-eventExpiry.C:
 			s.pruneSystemEventPayloads(ctx)
+			continue
 		}
+		cctx, stop := context.WithTimeout(ctx, 90*time.Second)
+		active, err := s.sweepExternalBatch(cctx, time.Now())
+		if err != nil && cctx.Err() == nil {
+			s.logf("inbox: external routing: %v", err)
+		}
+		stop()
+		delay = deliveryDelay(delay, woke || active)
+		if err != nil {
+			delay = externalInboxSweepInterval
+		}
+		timer.Reset(delay)
 	}
 }
 
 func (s *Service) sweepExternalInbox(ctx context.Context, now time.Time) error {
+	_, err := s.sweepExternalBatch(ctx, now)
+	return err
+}
+
+func (s *Service) sweepExternalBatch(ctx context.Context, now time.Time) (bool, error) {
 	ctx = db.Background(ctx)
 	store := s.externalInboxDB()
 	if store == nil {
-		return nil
+		return false, nil
 	}
 	work, err := store.ReadyExternalInboxEvents(ctx, now, 1)
 	if err != nil || len(work) == 0 {
-		return err
+		return false, err
 	}
 	if err := s.inboxReady(ctx); err != nil {
-		return err
+		return true, err
 	}
 	lease, err := store.AcquireExternalInboxSweepLease(ctx, "external-inbox:"+randomHex(8), externalInboxSweepLeaseTTL)
 	if err != nil || lease == nil {
-		return err
+		return true, err
 	}
 	defer func() {
 		relCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = store.ReleaseExternalInboxSweepLease(relCtx, lease)
 	}()
-	return s.routeReadyExternalInbox(ctx, store, lease, now)
+	return true, s.routeReadyExternalInbox(ctx, store, lease, now)
 }
 
 func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInboxStore, lease *db.ManagerBackgroundLease, now time.Time) error {

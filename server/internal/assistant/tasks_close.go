@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
 // Stopping the agents of finished tasks (docs/assistant/todos.md "Stop Agents of completed tasks"). Once a task opened from an
@@ -76,10 +78,11 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
-			case now := <-timer.C:
-				s.cleanupClosedTaskWorkspaces(ctx, now.Add(-closedWorkspaceRetention))
-				timer.Reset(taskCloseEvery)
+			case <-timer.C:
+			case <-s.workspaceCleanup.wake:
 			}
+			s.cleanupClosedTaskWorkspaces(ctx, time.Now().Add(-closedWorkspaceRetention))
+			timer.Reset(taskCloseEvery)
 		}
 	}()
 	defer func() { <-cleanupDone }()
@@ -111,6 +114,57 @@ func (s *Service) taskCloseLoop(ctx context.Context) {
 	}
 }
 
+// Only the cleanup loop owns retries. Writers coalesce close and reconnect
+// notifications without waiting for a slow node.
+type workspaceCleanupQueue struct {
+	wake    chan struct{}
+	mu      sync.Mutex
+	pending map[string]bool // empty key: a node reconnected
+	retries map[string]*workspaceRetry
+}
+
+func (q *workspaceCleanupQueue) signal(todo string) {
+	if q.wake == nil {
+		return
+	}
+	q.mu.Lock()
+	if q.pending == nil {
+		q.pending = make(map[string]bool)
+	}
+	q.pending[todo] = true
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
+type workspaceRetry struct {
+	reason        string
+	next, summary time.Time
+	delay         time.Duration
+	repeats       int
+}
+
+func (r *workspaceRetry) failed(now time.Time, reason string) bool {
+	first := r.reason != reason
+	if first {
+		*r = workspaceRetry{reason: reason, summary: now.Add(time.Hour)}
+	} else {
+		r.repeats++
+	}
+	initial, limit := time.Minute, 15*time.Minute
+	switch reason {
+	case "workspace_drift", "git_layout_mismatch", "worktree_dirty", "cleanup_retained":
+		limit = time.Hour
+	case "identity_mismatch":
+		initial, limit = time.Hour, 6*time.Hour
+	}
+	r.delay = min(limit, max(initial, 2*r.delay))
+	r.next = now.Add(r.delay)
+	return first
+}
+
 func (s *Service) cleanupClosedTaskWorkspaces(ctx context.Context, cutoff time.Time) {
 	store, ok := s.store().(interface {
 		ExpiredWorkspaceHeads(context.Context, string, time.Time) (map[string]string, error)
@@ -118,22 +172,55 @@ func (s *Service) cleanupClosedTaskWorkspaces(ctx context.Context, cutoff time.T
 	if !ok {
 		return
 	}
+	q := &s.workspaceCleanup
+	q.mu.Lock()
+	pending := q.pending
+	q.pending = nil
+	q.mu.Unlock()
 	heads, err := store.ExpiredWorkspaceHeads(ctx, s.managerIdentity(), cutoff)
 	if err != nil {
 		s.logf("closed workspace lookup: %v", err)
 		return
 	}
+	previous := q.retries
+	q.retries = make(map[string]*workspaceRetry, len(heads))
 	for todo, op := range heads {
 		if ctx.Err() != nil {
 			return
 		}
-		if result, err := s.CleanupBackendWorkspace(ctx, todo, op, false, false, cutoff); err != nil {
-			s.logf("closed workspace %s retained: %v", op, err)
-		} else if result.Error != nil {
-			s.logf("closed workspace %s retained: %s", op, result.Error.Code)
-		} else if result.State == "removed" {
-			s.logf("closed workspace %s removed (branches retained)", op)
+		retry := previous[op]
+		if retry == nil || pending[todo] {
+			retry = &workspaceRetry{}
 		}
+		if !cutoff.Before(retry.summary) && retry.repeats > 0 {
+			s.logf("closed workspace %s retained: %s (%d repeats since last report)", op, retry.reason, retry.repeats)
+			retry.summary = cutoff.Add(time.Hour)
+			retry.repeats = 0
+		}
+		if cutoff.Before(retry.next) && !(pending[""] && (retry.reason == "operation_unknown" || retry.reason == "node_offline")) {
+			q.retries[op] = retry
+			continue
+		}
+		result, err := s.CleanupBackendWorkspace(ctx, todo, op, false, false, cutoff)
+		if err == nil && result.Error != nil {
+			err = result.Error
+		}
+		if err == nil && result.State == "removed" {
+			s.logf("closed workspace %s removed (branches retained)", op)
+			continue
+		}
+		reason := "operation_unknown"
+		var problem *taskworkspace.Problem
+		if errors.As(err, &problem) {
+			reason = problem.Code
+		}
+		if err == nil {
+			err = errors.New(result.State)
+		}
+		if retry.failed(time.Now(), reason) {
+			s.logf("closed workspace %s retained: %v", op, err)
+		}
+		q.retries[op] = retry
 	}
 }
 

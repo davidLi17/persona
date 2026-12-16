@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/periodic"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -130,22 +131,47 @@ func (s *Service) updateFeishuChannel(ctx context.Context, enabled *bool, target
 // nudgeEvery is how often the bot's cards are looked at for a nudge (the lark module's nudge.go): the reply reminder's.
 const nudgeEvery = replyEvery
 
-// nudgeLoop runs the chat's nudge sweep every nudgeEvery until ctx ends.
+// A disabled bot stops reminders. Already accepted handoffs and guest
+// turns still need their normal timeout and release, even after disabling.
 func (s *Service) nudgeLoop(ctx context.Context) {
-	t := time.NewTicker(nudgeEvery)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			cctx, cancel := context.WithTimeout(ctx, time.Minute)
-			s.larkModule().NudgeTick(cctx)
-			s.larkModule().HandoffTick(cctx)
-			s.larkModule().GuestTick(cctx)
-			cancel()
-		}
+	if s.larkAbsent() {
+		return
 	}
+	layer := s.larkModule()
+	var on bool
+	periodic.Run(ctx, nudgeEvery, s.checks.nudge, nil, func() bool {
+		cctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		st, err := layer.Status(cctx)
+		if err != nil {
+			return true
+		} // retry a failed initial read
+		enabled := st.Enabled && st.Owner != "" && (st.NudgeAfter == nil || *st.NudgeAfter > 0)
+		if on && !enabled && st.Enabled && st.Owner != "" {
+			layer.NudgeTick(cctx)
+		} // remember when nudges stopped
+		on = enabled
+		return enabled
+	}, func(time.Time) {
+		cctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		layer.NudgeTick(cctx)
+	})
+}
+
+func (s *Service) larkTransferLoop(ctx context.Context) {
+	if s.larkAbsent() {
+		return
+	}
+	layer := s.larkModule()
+	periodic.Run(ctx, nudgeEvery, s.checks.handoff, nil, func() bool {
+		return layer.PendingTransfers(ctx)
+	}, func(time.Time) {
+		cctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		layer.HandoffTick(cctx)
+		layer.GuestTick(cctx)
+	})
 }
 
 // ---- the chat's clock ----

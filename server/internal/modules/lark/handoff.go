@@ -412,3 +412,34 @@ func (s core) handoffByDecision(decision string) string {
 	_ = s.handoffLoad(context.Background())
 	return b.deciding[decision]
 }
+
+// PendingTransfers keeps expiry checks alive only for unfinished work.
+// A failed startup read is retried so it cannot strand an accepted message.
+func (l *Layer) PendingTransfers(ctx context.Context) bool {
+	s := l.chat()
+	b := s.t.handoffs()
+	b.mu.Lock()
+	pending := s.handoffLoad(ctx) != nil
+	for _, r := range b.records {
+		if r.State != handoffStateClosed && r.State != handoffStatePosted && !r.ExpiresAt.IsZero() {
+			pending = true
+			break
+		}
+	}
+	b.mu.Unlock()
+	if pending {
+		return true
+	}
+	g := s.t.guests()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if s.guestLoad(ctx) != nil {
+		return true
+	}
+	for _, r := range g.records {
+		if r.Turn != nil && r.Turn.State == guestStateAccepted {
+			return true
+		}
+	}
+	return false
+}

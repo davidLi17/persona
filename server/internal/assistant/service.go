@@ -140,6 +140,8 @@ type Service struct {
 	sendFanout         sendFanout
 	logical            logicalDeviceState
 	machineHandoffWake chan struct{}
+	checks             backgroundChecks
+	workspaceCleanup   workspaceCleanupQueue
 	a2aWake            chan struct{}
 	a2aLogicalWrites   chan struct{}
 	a2aWakes           a2aWakeBook
@@ -616,6 +618,7 @@ func New(o Options) *Service {
 	s := &Service{moduleSwitch: moduleswitch.Off(o.ModulesOff...), hub: o.Hub, logf: o.Logf, mux: http.NewServeMux(), epoch: randomHex(8), tasks: newTasksState(), born: time.Now(),
 		devs: o.Devices, trustSrc: o.Trust, agentDirs: o.AgentDirs, herdrSessions: o.HerdrSessions, orcaChats: o.OrcaChats, id: o.ID, build: o.Build, repositoryConfig: o.RepositoryConfig, urgentWake: make(chan struct{}, 1),
 		machineHandoffWake: make(chan struct{}, 1), a2aWake: make(chan struct{}, 1), a2aLogicalWrites: make(chan struct{}, 4),
+		checks: newBackgroundChecks(), workspaceCleanup: workspaceCleanupQueue{wake: make(chan struct{}, 1)},
 		devicesList: devicesListCache{ttl: devicesListTTL, now: time.Now}}
 	s.SetParkWake(s.listParkWakeOns, s.applyParkWakeOn)
 	s.knowledge = newKnowledge(s, o.KB) // the knowledge base (knowledge_wire.go); it opens when first needed

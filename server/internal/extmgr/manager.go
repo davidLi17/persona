@@ -89,6 +89,8 @@ type Options struct {
 	// Assistant asks the assistant in this process what the hub used to ask it over the bus (same methods and
 	// params: channels.receive, feishu.message, inbox.collected, kb.*…); nil: none here (tests).
 	Assistant func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error)
+	// BotSettingsChanged must not block or call back into the manager.
+	BotSettingsChanged func()
 	// AssistantEvent tells the assistant an event the hub used to send it (feishu.owner).
 	AssistantEvent func(event string, params json.RawMessage)
 	// WebBundleReviewer selects the owner's isolated reviewer on this manager.

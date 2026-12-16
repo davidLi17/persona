@@ -88,7 +88,7 @@ func TestMemoryImprovementsPanel(t *testing.T) {
 		t.Fatalf("decision before scan: %+v", before)
 	}
 	putImprovementTask(s, task)
-	s.memoryDreamTick(ctx)
+	s.memoryReviewTick(ctx)
 	a := read("applied")
 	if len(a.Conflicts) != 1 || a.Conflicts[0].Item != "old" || a.Source == nil || a.Source.Item != "original" ||
 		len(a.Evidence) != 1 || a.Evidence[0].Todo != task.ID || f.judged != 0 {
@@ -100,7 +100,7 @@ func TestMemoryImprovementsPanel(t *testing.T) {
 	if err := s.guestSet(ctx, "server", d.Conversation, nil); err != nil {
 		t.Fatal(err)
 	}
-	s.memoryDreamTick(ctx)
+	s.memoryReviewTick(ctx)
 	if after := read("recurred"); after.Source != nil && after.Source.Item != "" {
 		t.Fatal("stale guest message location")
 	}

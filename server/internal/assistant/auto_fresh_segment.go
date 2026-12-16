@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/periodic"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -48,16 +49,9 @@ func (s *Service) autoFreshSegmentPolicy() segmentrotate.Policy {
 }
 
 func (s *Service) autoFreshSegmentLoop(ctx context.Context) {
-	tick := time.NewTicker(time.Minute)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-tick.C:
-			s.sweepAutoFreshSegments(ctx, now)
-		}
-	}
+	periodic.Run(ctx, time.Minute, s.checks.fresh, nil, func() bool {
+		return s.autoFreshSegmentPolicy().Enabled() && s.segmentsEnabled(ctx)
+	}, func(now time.Time) { s.sweepAutoFreshSegments(ctx, now) })
 }
 
 func (s *Service) sweepAutoFreshSegments(ctx context.Context, now time.Time) {

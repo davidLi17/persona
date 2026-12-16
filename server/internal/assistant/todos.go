@@ -2167,6 +2167,7 @@ func (s *Service) setTodoRowLocked(id string, row db.TodoRow, guard func(*Todo) 
 	}
 	return out, doneKeys, func() {
 		if becameDone {
+			s.workspaceCleanup.signal(id)
 			s.markAgentSendReplyTodoDone(id, time.Now())
 		}
 		if reopened {

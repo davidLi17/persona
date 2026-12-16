@@ -59,3 +59,72 @@ func TestClosedWorkspaceCleanupPreservesRenamedAndDetachedCommits(t *testing.T) 
 		})
 	}
 }
+
+func TestClosedWorkspaceExternalRemoval(t *testing.T) {
+	for _, mode := range []string{"missing", "empty", "registered", "content", "changed"} {
+		t.Run(mode, func(t *testing.T) {
+			home := workspaceTemp(t)
+			engine := &workspaceReplacementHost{bareHost: bareHost{kind: host.Herdr}}
+			n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), hosts: host.NewRegistry(engine)}
+			repo := workspaceRemote(t, "trunk")
+			plan := localWorkspacePlan(t, n, localWorkspaceSource(t, n, repo, ""), "")
+			req := taskworkspace.Request{WorkspaceID: "ws_closed", OperationID: "op_closed", Plan: plan}
+			ready := workspaceCall(t, n, "prepare", req)
+			if ready.Error != nil {
+				t.Fatal(ready.Error)
+			}
+			root := ready.Repositories[0].Path
+			if mode == "registered" {
+				if err := os.Rename(root, root+".saved"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				workspaceGit(t, repo, "worktree", "remove", "--", root)
+			}
+			if mode != "missing" {
+				if err := os.Mkdir(root, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			keep := func() {
+				if err := os.WriteFile(filepath.Join(root, "keep"), []byte("user"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "content" {
+				keep()
+			}
+			req.CheckIdle, req.ClosedCleanup = true, true
+			observed := workspaceCall(t, n, "inspect", req)
+			if mode == "registered" || mode == "content" {
+				if observed.Error == nil {
+					t.Fatal("unexpected successful inspection")
+				}
+			} else if observed.Error != nil || !observed.IdleChecked || taskworkspace.ValidateReady(observed) != nil {
+				t.Fatal(observed)
+			}
+			if mode == "changed" {
+				keep()
+			}
+			got := workspaceCall(t, n, "cleanup", req)
+			if mode == "missing" || mode == "empty" {
+				if got.State != "removed" || got.Error != nil || got.Cleanup == nil || !got.Cleanup.Removed {
+					t.Fatal(got)
+				}
+				workspaceGit(t, repo, "show-ref", "--verify", "refs/heads/"+ready.Repositories[0].TaskBranch)
+			} else if got.State == "removed" || got.Error == nil {
+				t.Fatal(got)
+			}
+			if mode != "missing" {
+				if _, err := os.Stat(root); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "content" || mode == "changed" {
+				if b, err := os.ReadFile(filepath.Join(root, "keep")); err != nil || string(b) != "user" {
+					t.Fatal("lost content")
+				}
+			}
+		})
+	}
+}

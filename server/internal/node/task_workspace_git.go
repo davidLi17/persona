@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -715,6 +716,38 @@ func workspaceBranchInUse(ctx context.Context, common, ref string) (bool, error)
 	return false, nil
 }
 
+// closedCheckoutGone only reconciles the receipt. Never unlink a recreated
+// directory or prune stale Git registrations. A listing failure proves nothing.
+func (e *workspaceExecutor) closedCheckoutGone(ctx context.Context) bool {
+	j := &e.journal
+	root := j.Plan.RootPath
+	if workspaceNoLinks(root) != nil {
+		return false
+	}
+	dir, err := os.Open(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	if _, err := dir.Readdirnames(1); err != io.EOF {
+		return false
+	}
+	for i := range j.Repositories {
+		r := &j.Repositories[i]
+		if !e.sameGitDir(r) {
+			return false
+		}
+		fields, err := workspaceWorktreeList(ctx, r.CommonDir)
+		if err != nil || workspaceStillListed(fields, r.Path) || workspaceListed(fields, r.Path) {
+			return false
+		}
+	}
+	return true
+}
+
 func (e *workspaceExecutor) cleanup(ctx context.Context, req taskworkspace.Request) taskworkspace.Record {
 	j := &e.journal
 	if j.State == "removed" {
@@ -731,6 +764,16 @@ func (e *workspaceExecutor) cleanup(ctx context.Context, req taskworkspace.Reque
 			result.Error = problem
 			return result
 		}
+	}
+	if req.ClosedCleanup && e.closedCheckoutGone(ctx) {
+		j.Cleanup = &taskworkspace.CleanupResult{Removed: true, RetainedPaths: []string{}}
+		for i := range j.Repositories {
+			r := &j.Repositories[i]
+			r.Removed, r.Error = true, nil
+			j.Cleanup.RetainedPaths = append(j.Cleanup.RetainedPaths, r.CommonDir)
+		}
+		j.State, j.Error = "removed", nil
+		return j.Record
 	}
 	if !e.owned(j.Plan.RootPath) {
 		if _, err := os.Lstat(j.Plan.RootPath); !errors.Is(err, os.ErrNotExist) || j.Cleanup == nil && !e.hasNoResources(j.Plan.RootPath) {

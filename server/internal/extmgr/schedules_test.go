@@ -937,3 +937,47 @@ func TestScheduleTriggerFromItem(t *testing.T) {
 		t.Fatal("unparsable cron was accepted")
 	}
 }
+
+func TestScheduleTenToggles(t *testing.T) {
+	h := newTestManager(t)
+	h.extensions = newExtensionsWith(t.TempDir(), nil, h.logf, h.modules())
+	s, mem, _ := newTestScheduleScheduler(t, h)
+	if !s.reconcile(t.Context()) {
+		t.Fatal("empty scheduler failed to park")
+	}
+	// Register the job directly so this check needs no shell or installed program.
+	reg := h.extensions.reg
+	m, err := extension.Parse([]byte(fmt.Sprintf(`{"manifest_version":1,"id":"sched-toggle","name":"Schedule toggle","version":"1.0.0","engines":{"extension_protocol":1},"runtime":{"command":{%q:"schedule"}},"contributes":{"schedules":[{"id":"job","title":"Job","every_minutes":5}]}}`, runtime.GOOS+"-"+runtime.GOARCH)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.AddBuiltin(m, "", true); err != nil {
+		t.Fatal(err)
+	}
+	reg.OnChange = func(extension.Change) { h.schedulesChanged() }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); h.scheduleLoop(ctx) }()
+	wait := func(on bool) {
+		waitLong(t, "schedule follows registry", func() bool {
+			rows, err := mem.ExtensionSchedules(ctx, "")
+			return err == nil && len(rows) == 1 && rows[0].PausedAt.IsZero() == on
+		})
+	}
+	wait(true)
+	for i := 0; i < 10; i++ {
+		for _, on := range []bool{false, true} {
+			if err := h.extensions.reg.SetEnabled(ctx, "sched-toggle", on, "test"); err != nil {
+				t.Fatal(err)
+			}
+			wait(on)
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("loop did not exit")
+	}
+}

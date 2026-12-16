@@ -77,9 +77,10 @@ type BusHub struct {
 	client *bus.Client
 	opts   BusOptions
 
-	mu    sync.Mutex
-	hello Hello
-	own   ownConfig // manager.json's sections as they last read (setHello)
+	mu              sync.Mutex
+	hello           Hello
+	defaultDreaming bool      // before applying manager.json
+	own             ownConfig // manager.json's sections as they last read (setHello)
 	// legacy is the hub's hello-era sections (the handshake's legacy_config) not taken over yet (takeLegacy), under
 	// legacyMu with legacySaid (its failure was said); one setHello takes it at a time.
 	legacyMu   sync.Mutex
@@ -419,6 +420,7 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 		svc.setPins(*h.Pins) // the hub's, for Agents Highlights ranking and the space order, before any list is told (fleet_pins.go)
 	}
 	if svc != nil {
+		svc.managerSettingsChanged()
 		svc.workReconnected() // turns that ended while it was away are looked for at the next tick (agents_work.go)
 		// The whole snapshot goes once the connection counts as up (after this returns): before that it is offline,
 		// and the hub would show nothing of the assistant until its next change.
@@ -496,8 +498,10 @@ func (b *BusHub) storeHello(h Hello) Hello {
 	if err != nil {
 		b.opts.Logf("assistant: %s: %v (the sections it last read are kept until it is fixed)", b.opts.ConfigFile, err)
 	}
+	defaultDreaming := h.Assistant.MemoryDreaming
 	h = own.over(h)
 	b.mu.Lock()
+	b.defaultDreaming = defaultDreaming
 	previousToolApproval := b.hello.Assistant.ToolConfirmation.FullAccessAutoApprove
 	b.hello = h
 	b.mu.Unlock()
@@ -873,12 +877,14 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
+		defer s.checks.handoff.Notify()
 		return map[string]any{}, s.larkModule().Handoff(ctx, p)
 	case assistantwire.MethodFeishuGuest:
 		var p assistantwire.FeishuGuestTurn
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
+		defer s.checks.handoff.Notify()
 		return map[string]any{}, s.larkModule().Guest(ctx, p)
 	case assistantwire.MethodFeishuView:
 		return s.FeishuView(ctx), nil
@@ -1327,6 +1333,7 @@ func (b *BusHub) event(ctx context.Context, ev busEvent) error {
 		// A computer just confirmed gets its keys (machine_trust.go).
 		s.invalidateDevicesList()
 		s.trustChanged(ctx, before, h.Assistant.Machines)
+		s.managerSettingsChanged()
 		s.ProfileChanged(ctx) // the live context and the settings are read again
 		s.Resync(ctx)         // and the hub gets the profile in effect now (the default machine may be another)
 	case assistantwire.EventResync:

@@ -129,6 +129,7 @@ func (s *Service) logicalSwitchRoutes() {
 			apierr.Call(w, err)
 			return
 		}
+		s.checks.fresh.Notify()
 		apierr.WriteJSON(w, p)
 	})
 	s.handle("GET /api/v1/assistant/conversations/{id}/segments", func(w http.ResponseWriter, r *http.Request) {

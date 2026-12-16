@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/periodic"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -28,6 +29,10 @@ type memoryDreamProgress struct {
 }
 
 func (s *Service) memoryDreamLoop(ctx context.Context) {
+	periodic.Run(ctx, 5*time.Minute, s.checks.dream, nil, func() bool { return s.memoryDreaming(ctx) }, func(time.Time) { s.memoryDreamTick(ctx) })
+}
+
+func (s *Service) memoryReviewLoop(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
 	for {
@@ -35,15 +40,12 @@ func (s *Service) memoryDreamLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			s.memoryDreamTick(ctx)
+			s.memoryReviewTick(ctx)
 		}
 	}
 }
 
-// memoryDreamTick runs both daily dreaming passes independently with separate timeout budgets
-// and separate durable progress keys, so an early return in main-chat memory dreaming (e.g.
-// no new main-session user text) never blocks communication_style distillation.
-func (s *Service) memoryDreamTick(ctx context.Context) {
+func (s *Service) memoryReviewTick(ctx context.Context) {
 	// Retry deferred owner judgments off the review path.
 	s.retryOwnerInputs(ctx)
 	// Review the evidence of already committed decisions,
@@ -51,6 +53,12 @@ func (s *Service) memoryDreamTick(ctx context.Context) {
 	review, stop := context.WithTimeout(ctx, 12*time.Second)
 	s.reviewImprovements(review)
 	stop()
+}
+
+// memoryDreamTick runs both daily dreaming passes independently with separate timeout budgets
+// and separate durable progress keys, so an early return in main-chat memory dreaming (e.g.
+// no new main-session user text) never blocks communication_style distillation.
+func (s *Service) memoryDreamTick(ctx context.Context) {
 	run, cancel := context.WithTimeout(ctx, 90*time.Second)
 	s.memoryDream(run)
 	cancel()

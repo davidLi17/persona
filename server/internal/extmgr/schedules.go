@@ -10,7 +10,7 @@
 //
 // This slice adds only the loop skeleton and the reconcile transitions. It never claims a row and never calls
 // `schedule.run`: claiming under the database lease and dispatching runs are the next slice (schedules_run.go). The
-// loop wakes immediately on a registry change (schedulesChanged) and otherwise reconciles every scheduleTick (30 s);
+// loop wakes immediately on a registry change (schedulesChanged) and while runnable jobs reconcile every scheduleTick (30 s);
 // its sleep is the earliest due time capped to that tick. A mesh member reconciles the same way and only skips
 // claims later (design 7.8).
 package extmgr
@@ -140,7 +140,16 @@ func (h *Manager) scheduleLoop(ctx context.Context) {
 		return
 	}
 	for {
-		s.reconcile(ctx)
+		if s.reconcile(ctx) {
+			// No runnable jobs and every old row paused. Only a registry
+			// change can arm work again. Failed reconciles keep the retry.
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.wake:
+				continue
+			}
+		}
 		wait := scheduleTick
 		if rows, err := ss.ExtensionSchedules(ctx, ""); err != nil {
 			h.logf("extension schedules: list rows for the next wait: %v", err)
@@ -238,11 +247,11 @@ func (h *Manager) deleteExtensionSchedules(ctx context.Context, id string) {
 // reconcile brings every stored row in line with the registry once. It builds the wanted jobs from the effective
 // manifests (the manifest with switched-off contributions removed), arms missing/changed/paused rows from now, and
 // pauses rows whose job is no longer wanted. Registry or store errors are logged and leave the next tick to retry.
-func (s *scheduler) reconcile(ctx context.Context) {
+func (s *scheduler) reconcile(ctx context.Context) (idle bool) {
 	ps := s.h.extensions
 	store := s.storeFor(s.h)
 	if ps == nil || ps.reg == nil || store == nil {
-		return
+		return true
 	}
 	now := s.now()
 	loc := s.h.userLocation()
@@ -337,6 +346,7 @@ func (s *scheduler) reconcile(ctx context.Context) {
 		s.arm(ctx, store, key, job, now, loc)
 	}
 
+	idle = len(jobs) == 0
 	for _, row := range rows {
 		key := row.ExtensionScheduleKey
 		if _, ok := wanted[key]; ok || !row.PausedAt.IsZero() {
@@ -346,6 +356,7 @@ func (s *scheduler) reconcile(ctx context.Context) {
 		// contribution switched off, the module dormant, or the upgrade dropped it): pause once, keeping the row
 		// and history.
 		if err := store.PauseExtensionSchedule(ctx, key, now); err != nil {
+			idle = false
 			s.h.logf("extension schedules: pause %s/%s: %v", key.Extension, key.Contribution, err)
 		}
 	}
@@ -353,6 +364,7 @@ func (s *scheduler) reconcile(ctx context.Context) {
 	s.mu.Lock()
 	s.jobs = jobs
 	s.mu.Unlock()
+	return idle
 }
 
 // scheduleExtensionRunnable re-checks the live registry for one extension id at the arm decision point. It

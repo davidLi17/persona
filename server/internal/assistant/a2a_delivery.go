@@ -27,44 +27,63 @@ func a2aDeliveryMethod(method string) bool {
 
 func (s *Service) a2aLoop(ctx context.Context) {
 	ctx = db.Background(ctx) // the manager's own work: the background pool (#18578)
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for {
+	delay := time.Second
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	for ctx.Err() == nil {
+		woke := false
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-timer.C:
 		case <-s.a2aWake:
+			woke = true
 		}
-		cfg := s.a2aConfig(ctx)
-		if cfg.Machines != nil && len(cfg.Machines) == 0 {
-			continue
-		}
-		st, err := s.a2aStore()
-		if err != nil {
-			continue
-		}
-		rows, err := st.A2AClaim(ctx, 12)
-		if err != nil {
-			s.logf("A2A delivery: %v", err)
-			continue
-		}
-		var workers sync.WaitGroup
-		for _, r := range rows {
-			workers.Go(func() {
-				ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-				defer cancel()
-				t, err := decodeA2A(&r, nil)
-				if err == nil {
-					err = s.a2aProcess(ctx, st, cfg, t)
-				}
-				if err != nil && !errors.Is(err, errA2AConflict) && ctx.Err() == nil {
-					s.logf("A2A %s: %v", r.ID, err)
-				}
-			})
-		}
-		workers.Wait()
+		active := s.deliverA2ABatch(ctx)
+		delay = deliveryDelay(delay, woke || active)
+		timer.Reset(delay)
 	}
+}
+
+// Only back off after an empty pass. In particular, a wake can precede
+// next_check by one second and must keep the next poll at that cadence.
+func deliveryDelay(last time.Duration, active bool) time.Duration {
+	if active || last <= 0 {
+		return time.Second
+	}
+	return min(last*2, 15*time.Second)
+}
+
+func (s *Service) deliverA2ABatch(ctx context.Context) bool {
+	cfg := s.a2aConfig(ctx)
+	if cfg.Machines != nil && len(cfg.Machines) == 0 {
+		return false
+	}
+	st, err := s.a2aStore()
+	if err != nil {
+		return false
+	}
+	rows, err := st.A2AClaim(ctx, 12)
+	if err != nil {
+		s.logf("A2A delivery: %v", err)
+		return true
+	}
+	var workers sync.WaitGroup
+	for _, r := range rows {
+		workers.Go(func() {
+			ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+			defer cancel()
+			t, err := decodeA2A(&r, nil)
+			if err == nil {
+				err = s.a2aProcess(ctx, st, cfg, t)
+			}
+			if err != nil && !errors.Is(err, errA2AConflict) && ctx.Err() == nil {
+				s.logf("A2A %s: %v", r.ID, err)
+			}
+		})
+	}
+	workers.Wait()
+	return len(rows) > 0
 }
 
 func (s *Service) a2aSignal() {

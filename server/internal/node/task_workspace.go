@@ -552,6 +552,19 @@ func (n *Node) taskWorkspace(ctx context.Context, method string, raw, start json
 		if j.Launch != nil && j.Launch.SessionID == "" && (j.Launch.ExpectedSessionID != "" || j.Launch.TaskDispatch && e.owned(j.Plan.RootPath)) {
 			e.observedLaunch(ctx)
 		}
+		// The manager still checks the journal identity, releases stopped uses
+		// and locks the closed todo before cleanup rechecks the filesystem.
+		if req.ClosedCleanup && e.closedCheckoutGone(ctx) {
+			result := j.Record
+			result.Repositories = slices.Clone(j.Repositories)
+			for i := range result.Repositories {
+				result.Repositories[i].Dirty = false
+				result.Repositories[i].Error = nil
+			}
+			result.Error = e.inspectIdleWorkspace(ctx)
+			result.IdleChecked = result.Error == nil
+			return result, nil
+		}
 		if j.State == "ready" || req.CheckIdle {
 			if code := e.ownershipProblem(j.Plan.RootPath); code != "" {
 				j.Error = taskworkspace.Failure(code, method, j.OperationID, "", j.Plan.RootPath)

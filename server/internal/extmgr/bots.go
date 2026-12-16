@@ -313,7 +313,12 @@ func (h *Manager) loadBotSettings(ctx context.Context) error {
 	return err
 }
 
-func (h *Manager) saveBotSettingsLocked() error {
+func (h *Manager) saveBotSettingsLocked() (err error) {
+	defer func() {
+		if err == nil && h.opts.BotSettingsChanged != nil {
+			h.opts.BotSettingsChanged()
+		}
+	}()
 	if !h.bots.loaded {
 		return errBotSettingsUnread
 	}

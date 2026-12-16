@@ -513,6 +513,7 @@ func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settin
 			return Settings{}, err
 		}
 	}
+	previous := v
 	if err := fn(&v); err != nil {
 		return Settings{}, err
 	}
@@ -538,6 +539,12 @@ func (s *Service) updateSettingsSaveChecked(ctx context.Context, fn func(*Settin
 	b.cached, b.at = &v, time.Now()
 	b.gen++
 	b.mu.Unlock()
+	if idleAutoRotateOf(previous) != idleAutoRotateOf(v) {
+		s.checks.rotate.Notify()
+	}
+	if previous.MemoryDreaming != v.MemoryDreaming {
+		s.checks.dream.Notify()
+	}
 	return v, nil
 }
 

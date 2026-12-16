@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/periodic"
 )
 
 // kbHistoryPoll is how often the import's loop looks for something to run (the module's kbhistory.Poll).
@@ -12,22 +14,22 @@ const kbHistoryPoll = time.Minute
 // kbHistoryShared is the import's part of the Service: what the loop is woken by. The import itself is the
 // knowledge-history module's (knowledge_ui.go).
 type kbHistoryShared struct {
-	wake chan struct{}
+	wake, changed periodic.Signal
 }
 
 // ---- the Service's side ----
 
 func (c *Component) kbHistoryInit() {
-	c.kb.history.wake = make(chan struct{}, 1)
+	c.kb.history.wake = make(periodic.Signal, 1)
+	c.kb.history.changed = make(periodic.Signal, 1)
 }
 
 // HistoryWake has the loop look again now (a plan was approved, STOP removed).
 func (c *Component) HistoryWake() {
-	select {
-	case c.kb.history.wake <- struct{}{}:
-	default:
-	}
+	c.kb.history.wake.Notify()
 }
+
+func (c *Component) HistorySettingsChanged() { c.kb.history.changed.Notify() }
 
 // HistoryLoop runs the import while ctx lasts, looking every minute (at once when woken). Without the knowledge-history
 // module there is no import and it returns at once.
@@ -35,17 +37,10 @@ func (c *Component) HistoryLoop(ctx context.Context) {
 	if c.kb.dir == "" || c.host.UI() == nil {
 		return
 	}
-	t := time.NewTicker(kbHistoryPoll)
-	defer t.Stop()
-	for {
-		c.guarded(ctx, func() { c.kbHistoryRound(ctx) })
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		case <-c.kb.history.wake:
-		}
-	}
+	periodic.Run(ctx, kbHistoryPoll, c.kb.history.changed, c.kb.history.wake, func() bool {
+		set := c.Settings(ctx)
+		return set != nil && !set.Off && !set.ReadOnly && set.History.On()
+	}, func(time.Time) { c.guarded(ctx, func() { c.kbHistoryRound(ctx) }) })
 }
 
 // kbHistoryRound runs what is runnable now, if anything: only while connected, not a mesh member's standby, the

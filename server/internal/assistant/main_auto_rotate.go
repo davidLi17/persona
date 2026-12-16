@@ -6,6 +6,7 @@ import (
 	"maps"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/periodic"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -33,22 +34,17 @@ type mainRotationHistory struct {
 }
 
 func (s *Service) mainAutoRotateLoop(ctx context.Context) {
-	tick := time.NewTicker(time.Minute)
-	defer tick.Stop()
 	var history mainRotationHistory
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-tick.C:
-			if _, err := s.rotateMainIfIdle(ctx, now, &history); err != nil && ctx.Err() == nil {
-				var conflict *rpc.Error
-				if !errors.As(err, &conflict) || (conflict.Code != "busy" && conflict.Code != "main_changed") {
-					s.logf("assistant: idle main rotation: %v", err)
-				}
+	periodic.Run(ctx, time.Minute, s.checks.rotate, nil, func() bool {
+		return idleAutoRotateOf(s.settings(ctx)).enabled
+	}, func(now time.Time) {
+		if _, err := s.rotateMainIfIdle(ctx, now, &history); err != nil && ctx.Err() == nil {
+			var conflict *rpc.Error
+			if !errors.As(err, &conflict) || (conflict.Code != "busy" && conflict.Code != "main_changed") {
+				s.logf("assistant: idle main rotation: %v", err)
 			}
 		}
-	}
+	})
 }
 
 func (s *Service) rotateMainIfIdle(ctx context.Context, now time.Time, history *mainRotationHistory) (string, error) {
