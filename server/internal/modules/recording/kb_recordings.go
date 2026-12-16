@@ -112,6 +112,9 @@ func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Requ
 		if e == nil {
 			return
 		}
+		if id, ok := recordingwire.RecordingID(r.PathValue("id")); ok && !e.Store.ReadOnly() {
+			s.hubStop(id, codeRecordingDeleted) // stop transcription before removing its audio
+		}
 		deleted, err := e.DeleteRecording(r.PathValue("id"), time.Now())
 		switch {
 		case errors.Is(err, recordingwire.ErrBadRecording):
@@ -123,7 +126,6 @@ func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Requ
 		}
 		if deleted { // its room goes with it (meeting_room.go); the retention pass asks again if the node is away
 			go s.meetingRoomsSweep(context.WithoutCancel(r.Context()), e)
-			s.hubStop(r.PathValue("id"), codeRecordingDeleted) // its audio socket and job (meeting_transcribe.go)
 		}
 		apierr.WriteJSON(w, map[string]any{"deleted": deleted})
 	})

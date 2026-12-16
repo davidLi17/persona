@@ -52,9 +52,13 @@ func (e *Engine) DeleteRecording(rawID string, now time.Time) (bool, error) {
 	}
 	st.recFilesMu.Lock()
 	st.recordingAudio().AudioDropped(recordingwire.ID(id), ErrRecordingDeleted)
+	st.recFilesMu.Unlock()
+	// Dropped audio cannot reopen its writer. Close it before Windows removes the files,
+	// outside recFilesMu to preserve the audioRec.mu -> recFilesMu lock order.
+	st.recordingAudio().AudioClosed(recordingwire.ID(id))
+	st.recFilesMu.Lock()
 	err := os.RemoveAll(st.path(KindRecording, id))
 	st.recFilesMu.Unlock()
-	st.recordingAudio().AudioClosed(recordingwire.ID(id))
 	if err != nil {
 		return false, err
 	}
@@ -137,9 +141,11 @@ func (e *Engine) pruneRecordings(now time.Time) int {
 		}
 		st.recFilesMu.Lock()
 		st.recordingAudio().AudioDropped(recordingwire.ID(r.ID), ErrNotFound)
-		err := os.RemoveAll(st.path(KindRecording, string(r.ID)))
 		st.recFilesMu.Unlock()
 		st.recordingAudio().AudioClosed(recordingwire.ID(r.ID))
+		st.recFilesMu.Lock()
+		err := os.RemoveAll(st.path(KindRecording, string(r.ID)))
+		st.recFilesMu.Unlock()
 		if err == nil {
 			e.unlinkRecording(string(r.ID), r.Projects)
 			st.notify(KindRecording, string(r.ID), "metadata")

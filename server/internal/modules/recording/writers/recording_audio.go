@@ -117,8 +117,8 @@ func (s *store) audioDroppedLocked(id string, why error) {
 	}
 }
 
-// audioFileClosed closes the chunk file recording id's audio has open for writing, if any: after a gap upload, and
-// after a delete, a prune or the trim removed the directory (an open file would keep the unlinked audio on disk). The
+// audioFileClosed closes the chunk file recording id's audio has open for writing, if any: after a gap upload, or
+// once a delete, prune or trim has refused further audio. The
 // caller holds no recFilesMu (audioRec.mu comes before it).
 func (s *store) audioFileClosed(id string) {
 	s.audioMapMu.Lock()
@@ -129,7 +129,7 @@ func (s *store) audioFileClosed(id string) {
 	}
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
-	_ = rec.closeFileLocked() // synced before (AudioPut), or removed already
+	_ = rec.closeFileLocked() // synced before (AudioPut), or no longer accepting writes
 }
 
 // audioFinal notes that recording id's final pass has started: its audio takes no more writes.
