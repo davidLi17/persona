@@ -162,6 +162,7 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 	}
 	p := principalOf(r.Context())
 	req.Header[assistantwire.RoleHeader] = []string{p.Role}
+	req.Header[assistantwire.ConversationPinsHeader] = []string{"1"}
 	delete(req.Header, assistantwire.ExtensionHeader) // only the hub says which extension asks
 	delete(req.Header, assistantwire.AdminHeader)     // and whether an admin session asks
 	delete(req.Header, assistantwire.DeviceNameHeader)

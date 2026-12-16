@@ -319,7 +319,9 @@ type Settings struct {
 	Rulebooks []assistantwire.RulebookConfig `json:"rulebooks,omitempty"`
 	// Leaders are the side conversations the user made leaders (#3133, supervise_leader.go): a task one hands out with
 	// task_plan is supervised by it instead of the main conversation. Empty (the default): only the main one supervises.
-	Leaders []string `json:"leaders,omitempty"`
+	Leaders                  []string          `json:"leaders,omitempty"`
+	PinnedConversations      []conversationPin `json:"pinned_conversations,omitempty"`
+	ConversationPinsMigrated bool              `json:"conversation_pins_migrated,omitempty"`
 	// LimitFallbacks are the launchers, first choice first, that a conversation the owner relies on goes on with when a
 	// subscription's usage limit stops it, until that limit resets (#14435, limit_fallback.go). Empty (the default):
 	// it waits for the reset as before. The assistant writes it through persona_settings; PUT /api/v1/assistant does not.
@@ -1083,6 +1085,11 @@ func keptSessions(v Settings, tasks []TaskView, links []TodoLink, leads, convs, 
 	for _, l := range leads {
 		add(l.MachineID, l.SessionID)
 	}
+	for _, pin := range v.PinnedConversations {
+		if !slices.Contains(v.Leaders, pin.ConversationID) {
+			add(pin.MachineID, pin.ConversationID)
+		}
+	}
 	for _, c := range convs {
 		add(c.MachineID, c.SessionID)
 	}
@@ -1161,6 +1168,8 @@ func stateDirOn(home, dataDir, name string) string {
 }
 
 type assistantView struct {
+	ConversationPinsSupported  bool `json:"conversation_pins_supported,omitempty"`
+	ConversationPinsOrthogonal bool `json:"conversation_pins_orthogonal,omitempty"`
 	assistantwire.TodoReadMetadata
 	MachineHandoffs         bool                   `json:"machine_handoffs,omitempty"`
 	WorkspaceNamingVersion  string                 `json:"workspace_naming_version"`
@@ -1322,6 +1331,8 @@ func (s *Service) viewWithSettings(ctx context.Context, v Settings, withArchived
 
 func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, withArchived, includeTopicSummaries bool, space ...string) (assistantView, bool, error) {
 	v.Leaders = s.listedDirectionLeaders(ctx, v.Leaders)
+	// Only the authenticated default-space profile exposes pins. Never expose the marker.
+	v.PinnedConversations, v.ConversationPinsMigrated = nil, false
 	sp := ""
 	if len(space) > 0 {
 		sp = space[0]
@@ -1516,6 +1527,7 @@ func (s *Service) appendExtraViewConversations(ctx context.Context, v Settings, 
 }
 
 func (s *Service) profileRoutes() {
+	s.conversationPinRoutes()
 	s.handle("GET /api/v1/assistant", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("view") == "advisor-launchers" {
 			if !fullRole(r) {
@@ -1553,7 +1565,17 @@ func (s *Service) profileRoutes() {
 			}
 		}
 		ctx := withCachedDevices(r.Context())
+		if s.supportsConversationPins(r) && !cfg.ConversationPinsMigrated {
+			if saved, err := s.updateSettings(ctx, func(v *Settings) error {
+				return s.initializeConversationPins(ctx, v)
+			}); err == nil {
+				cfg = saved
+			} else {
+				s.logf("conversation pins: %v", err)
+			}
+		}
 		out, topicsAvailable, topicsErr := s.viewWithSettingsAndTopics(ctx, s.effective(ctx, cfg), archived == "1" || archived == "true", !isExt, space)
+		s.projectConversationPins(r, &out, cfg)
 		if topicsFilter != "" {
 			if !topicsAvailable || topicsErr != nil {
 				writeConversationTopicError(w, errConversationTopicsUnavailable)

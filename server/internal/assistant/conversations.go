@@ -150,7 +150,7 @@ func (s *Service) setArchived(ctx context.Context, machine, id string, on bool, 
 	if on && s.settings(ctx).Main == id {
 		return false, errArchiveMain
 	}
-	var changed, ended bool
+	var changed, ended, unpinned bool
 	var before []string
 	var next map[string]*convArchived
 	_, err := s.updateSettingsSave(ctx, func(v *Settings) error {
@@ -176,6 +176,7 @@ func (s *Service) setArchived(ctx context.Context, machine, id string, on bool, 
 			}
 		}
 		// An old archive restored for the first time must also come back unpinned.
+		unpinned = (on || was) && v.removeConversationPin(id)
 		ended = (on || was) && slices.Contains(v.Leaders, id)
 		if ended {
 			d, _, loaded := s.directionSnapshot(ctx, id)
@@ -187,14 +188,16 @@ func (s *Service) setArchived(ctx context.Context, machine, id string, on bool, 
 		}
 		return nil
 	}, func(ctx context.Context, st Store, v Settings) error {
-		if ended {
+		if ended || unpinned {
 			batch, ok := st.(interface {
 				PutSettings(context.Context, map[string]any) error
 			})
 			if !ok {
 				return errors.New("archiving a direction needs atomic settings storage")
 			}
-			s.directionRolesChanged(ctx, before, v.Leaders)
+			if ended {
+				s.directionRolesChanged(ctx, before, v.Leaders)
+			}
 			if err := batch.PutSettings(ctx, map[string]any{settingsKey: v, archivedKey: next}); err != nil {
 				return err
 			}
@@ -214,6 +217,9 @@ func (s *Service) setArchived(ctx context.Context, machine, id string, on bool, 
 	if ended {
 		s.finishEndedDirection(context.WithoutCancel(ctx), id)
 		s.settingsChanged(ctx)
+	}
+	if unpinned {
+		s.conversationPinsChanged(ctx)
 	}
 	if changed {
 		if on {

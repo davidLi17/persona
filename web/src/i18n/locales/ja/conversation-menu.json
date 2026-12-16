@@ -1,4 +1,10 @@
 {
+  "make_direction": "方向に設定",
+  "end_direction": "方向を終了",
+  "make_direction_detail": "このチャットがこの方向のタスクを監督します。",
+  "end_direction_detail": "進行中のタスクはメインチャットが引き継ぎます。ピン留めの状態は変わりません。",
+  "direction_made": "方向に設定しました",
+  "direction_ended": "方向を終了しました",
   "rename": "名前を変更…",
   "title_placeholder": "チャットのタイトル",
   "renamed": "名前を変更しました",

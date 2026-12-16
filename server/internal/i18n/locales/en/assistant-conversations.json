@@ -1,4 +1,6 @@
 {
+  "pin_role": "This chat cannot be pinned.",
+  "pin_limit": "To pin another chat, reduce your pinned chats to fewer than 50.",
   "inactive_direction": "Only an unarchived conversation can be pinned.",
   "reporting_direction_supervisor": "This direction is for progress reports. Choose a Persona conversation to supervise the task.",
   "archive_main": "The main chat can’t be archived",

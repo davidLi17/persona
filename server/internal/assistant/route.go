@@ -186,6 +186,7 @@ func (s *Service) makeDirection(ctx context.Context, id, project, newProject, ti
 	// The leaders first (the limit is checked again there, against a tap at the same moment): what follows only adds to
 	// a direction that exists.
 	if !already {
+		var pinned bool
 		if _, err := s.updateSettings(context.WithoutCancel(ctx), func(v *Settings) error {
 			if err := s.checkDirectionsAvailable(ctx, []string{id}); err != nil {
 				return err
@@ -196,6 +197,7 @@ func (s *Service) makeDirection(ctx context.Context, id, project, newProject, ti
 					return fmt.Errorf("at most %d directions: end one first", leadersMost)
 				}
 				v.Leaders = append(slices.Clone(v.Leaders), id)
+				pinned = v.pinNewLeader(id, machine)
 			}
 			s.directionRolesChanged(ctx, before, v.Leaders)
 			return nil
@@ -203,6 +205,9 @@ func (s *Service) makeDirection(ctx context.Context, id, project, newProject, ti
 			return nil, err
 		}
 		s.settingsChanged(ctx)
+		if pinned {
+			s.conversationPinsChanged(ctx)
+		}
 	}
 	if project == "" && newProject != "" {
 		if e, err := s.knowledge.Get(ctx); err == nil && e != nil {

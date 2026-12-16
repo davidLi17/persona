@@ -66,6 +66,31 @@ func TestBusForwardsTrustedDeviceActor(t *testing.T) {
 	})
 	h.bus.current = map[string]*busConn{busAssistant: {peer: hp}}
 	routes := h.routes()
+	t.Run("conversation pin routes", func(t *testing.T) {
+		for _, method := range []string{"GET", "PUT", "POST", "DELETE"} {
+			path := "/api/v1/assistant"
+			if method == "POST" || method == "DELETE" {
+				path += "/conversations/c1/pin"
+			}
+			r := httptest.NewRequest(method, path, nil)
+			r.RemoteAddr = "127.0.0.1:12345"
+			r.Header.Set("Authorization", "Bearer "+token)
+			r.Header.Set(assistantwire.ConversationPinsHeader, "forged")
+			w := httptest.NewRecorder()
+			routes.ServeHTTP(w, r)
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body)
+			}
+			select {
+			case req := <-got:
+				if req.Method != method || req.Path != path || http.Header(req.Header).Get(assistantwire.ConversationPinsHeader) != "1" {
+					t.Fatalf("relayed %s %s with headers %v", req.Method, req.Path, req.Header)
+				}
+			default:
+				t.Fatalf("%s %s did not reach the manager", method, path)
+			}
+		}
+	})
 	for _, tt := range []struct{ name, forged string }{{"device name", ""}, {"forged header", "Forged device"}} {
 		t.Run(tt.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/api/v1/model-profiles/economy/apply", strings.NewReader(`{}`))

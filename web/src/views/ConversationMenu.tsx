@@ -21,6 +21,7 @@ export interface ConversationMenuDeps {
   refresh: () => Promise<unknown>;
   /** Makes the conversation a direction leader or ends it, on the hub for every device. */
   lead: (s: Session, on: boolean) => Promise<unknown>;
+  pin?: (s: Session, on: boolean) => Promise<unknown>;
   /** Compacts the conversation's context on the hub. */
   compact?: (s: Session) => Promise<unknown>;
   /** Clears the main conversation's context in place on the hub. */
@@ -35,6 +36,7 @@ export const conversationMenuDeps: ConversationMenuDeps = {
   unarchive: (s) => api(`/assistant/conversations/${enc(s.session_id)}/unarchive`, { method: "POST", json: {} }),
   end: (s) => api(`${sessionPath(s.machine_id, s.session_id)}/close`, { method: "POST" }),
   refresh: () => refreshAssistant(),
+  pin: (s, on) => api(`/assistant/conversations/${enc(s.session_id)}/pin`, { method: on ? "POST" : "DELETE" }),
   lead: (s, on) => api(`/assistant/directions/${enc(s.session_id)}/${on ? "make" : "end"}`, { method: "POST", json: {} }),
   compact: async (s) => {
     await api(compactPath(s.session_id), { method: "POST", json: compactBody(s.machine_id) });
@@ -82,6 +84,7 @@ export function conversationArchiveItem(s: Session, deps: ConversationMenuDeps =
 export interface ConversationMenuOptions {
   main: boolean;
   leader?: boolean;
+  pinned?: boolean;
   builtIn?: boolean;
   canDelete?: boolean;
   onDelete?: () => void;

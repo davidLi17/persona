@@ -68,6 +68,21 @@ describe("a Persona conversation's sidebar menu (iOS AssistantSidebar)", () => {
     expect(rowLabel(end, "leader")).toBe("确认取消常驻");
   });
 
+  it("changes a direction pin without calling make or end", async () => {
+    const pin = vi.fn(async () => {});
+    const { d, calls } = deps({ pin });
+    const session = conv();
+    for (const pinned of [true, false]) {
+      const items = conversationMenuItems(session, { main: false, leader: true, pinned }, d);
+      expect(items.find((item) => item.key === "leader")?.label).toBe("结束方向");
+      const toggle = items.find((item) => item.key === "pin")!;
+      expect(toggle.label).toBe(pinned ? "取消置顶" : "置顶");
+      await toggle.onSelect();
+      expect(pin).toHaveBeenLastCalledWith(session, !pinned);
+    }
+    expect(calls).toEqual(["refresh", "refresh"]);
+  });
+
   it("makes a chat a lead (常驻) and ends one through the hub, says so, then reads the list again", async () => {
     const { d, calls } = deps();
     await conversationMenuItems(conv(), { main: false }, d).find((i) => i.key === "leader")!.onSelect();

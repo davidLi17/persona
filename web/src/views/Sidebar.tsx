@@ -45,7 +45,8 @@ import { isBackgroundSupervisor } from "../lib/background-supervisor";
 import { useRecentCount } from "../lib/sidebar-recent";
 import { useTagGroupFolds } from "../lib/use-tag-group-folds";
 import { countsLabel, directionExternal, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel, visibleSectionCounts } from "../lib/direction-names";
-import { resolveSidebarDirections, sidebarConversations, SidebarDirectionsSection, SidebarMainChatTasks, type SidebarDirectionEntry } from "./SidebarDirections";
+import { resolveSidebarDirections, sidebarConversations, SidebarDirectionRow, SidebarDirectionsSection, SidebarMainChatTasks, type SidebarDirectionEntry } from "./SidebarDirections";
+import { conversationPinIds } from "../lib/assistant-conversation-pins";
 import { conversationPage } from "../lib/conversation-page";
 import { href, navigate, onLinkClick, showsSession, type Route } from "../lib/router";
 import { useScrollMemory } from "../lib/scroll-memory";
@@ -439,11 +440,8 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const narrow = useMedia(NARROW);
   const activeKey = useActiveKey(route);
   const workBrowserReady = useStore((s) => s.features.includes("sessions_dimensions"));
-  // Persona chats are the main conversation (its row above) and the leaders, "常驻" (#4331): making a chat one and ending
-  // it is the menu's 设为常驻 / 取消常驻, on the hub for every device. Each says what it has open, Working and Waiting on
-  // you, and an open sidebar follows the hub's `directions` (lib/store.ts). Then "最近", the newest of the user's other
-  // chats (#4873): as many as the setting says, more after each Show more (#5146); every chat is under 全部对话.
-  // The background supervisor is neither: it is built in, listed with the scheduled tasks' chats under 全部对话 (#5082).
+  // Keep the direction tree keyed by leaders wherever the owner places a chat.
+  const pins = useMemo(() => conversationPinIds(assistant), [assistant]);
   const leaders = useMemo(
     () => (assistant?.leaders ?? []).filter((id) => id !== assistant?.main && !isBackgroundSupervisor(assistant, id)),
     [assistant],
@@ -459,14 +457,14 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const baseCounts = useLeaderCounts();
   const directions = useMemo(
     () => resolveSidebarDirections({
-      leaders,
+      leaders: pins ?? leaders,
       main: assistant?.main,
       backgroundSupervisor: assistant?.background_supervisor,
       conversations: allConversations,
-      externalOf: directionExternal,
+      externalOf: pins ? () => undefined : directionExternal,
     }),
     // directionNames and baseCounts re-run when direction tree / leaders metadata refreshes directionExternal.
-    [leaders, assistant?.main, assistant?.background_supervisor, allConversations, directionNames, baseCounts],
+    [pins, leaders, assistant?.main, assistant?.background_supervisor, allConversations, directionNames, baseCounts],
   );
   // All Persona chats opens a panel beside the sidebar on a wide screen (the full page took the main screen for a pick);
   // a ⌘ / Ctrl click, and a phone's drawer, still open the page
@@ -481,7 +479,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const listedChats = useMemo(() => allConversations.filter((c) => c.session_id !== assistant?.main && !isBackgroundSupervisor(assistant, c.session_id)), [allConversations, assistant]);
   const chatRoute = useCallback((c: Session) => conversationPage(c.session_id, c.machine_id, c.manager), []);
   const recentCount = useRecentCount();
-  const ownChats = recentConversations(allConversations, assistant?.main, leaders, assistant?.background_supervisor, assistant?.recent_task_chats === true, assistant?.conversation_order);
+  const ownChats = recentConversations(allConversations, assistant?.main, pins ?? leaders, assistant?.background_supervisor, assistant?.recent_task_chats === true, assistant?.conversation_order, pins ? leaders : undefined);
   // a press and hold on a Recent row moves it (hold-arrange-trigger.ts), in the order the list is drawn from
   const arrangeDown = (e: React.PointerEvent<HTMLElement>) => holdArrangeDown(e, () => ownChats);
   const tagFiltersSupported = assistant?.conversation_tag_filters !== undefined;
@@ -551,7 +549,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     ...(codeProjects || recentFolded ? [] : recent.map((c) => c.session_id)),
   ];
   const leaderTotal = visibleSectionCounts(counts, directions.map((d) => d.id), visibleChatIds);
-  const hasSubgroups = directions.length > 0 || hasPinnedTags;
+  const hasSubgroups = !!pins || directions.length > 0 || hasPinnedTags;
   const hasRecentGroup = hasSubgroups && !codeProjects;
   if (allChats && (personaFolded || (hasRecentGroup && recentFolded))) setAllChats(null);
   const { nav, track, reg, hover, hoverOver, highlight } = useGlide(activeKey);
@@ -582,9 +580,14 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   };
 
   // a chat's counts (in progress, waiting on you) stay beside its ⋯ (#6214); a plain chat's time gives way to it on hover
-  const recentRow = (c: Session) => {
+  const chatRow = (c: Session, recent: boolean) => {
     const hint = directionHint(counts.get(c.session_id), t) || undefined;
-    return <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={conversationPage(c.session_id, c.machine_id, c.manager)} go={go} label={conversationTitle(c)} arrangeId={c.session_id} hint={hint} hintFull keepTrailing={Boolean(hint)} showState={false} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} />;
+    return <SessionRow key={c.session_id} s={c} k={`j:${c.session_id}`} reg={reg} hover={hover} active={activeKey === `j:${c.session_id}`} to={conversationPage(c.session_id, c.machine_id, c.manager)} go={go} label={conversationTitle(c)} arrangeId={recent ? c.session_id : undefined} hint={hint} hintFull keepTrailing={Boolean(hint)} showState={false} onMenu={onConvMenu} menuLabel={t("conversation-menu.actions")} />;
+  };
+  const recentRow = (c: Session) => {
+    if (!pins || !isLeader(c.session_id)) return chatRow(c, true);
+    const d = { id: c.session_id, conversation: c };
+    return <SidebarDirectionRow key={d.id} id={d.id} name={directionName(d)} row={directionRow(d)} reg={reg} hover={hover} go={go} onNavigate={onNavigate} />;
   };
 
   const historyRoute: Route = { name: "history" };
@@ -726,7 +729,9 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
           >
             {/* A flat list starts at the title's edge. Pinned directions, tags and Recent sit a level in. */}
             <div className={hasSubgroups ? "sidebar-indent" : undefined}>
-              <SidebarDirectionsSection directions={directions} nameOf={directionName} renderRow={directionRow} reg={reg} hover={hover} go={go} onNavigate={onNavigate} />
+              <SidebarDirectionsSection directions={directions} label={pins ? t("sidebar.pinned_section") : undefined}
+                nameOf={directionName} renderRow={(d) => d.conversation && !isLeader(d.id) ? chatRow(d.conversation, false) : directionRow(d)}
+                reg={reg} hover={hover} go={go} onNavigate={onNavigate} />
               {editingTagGroups && tagFiltersSupported && (
                 <Suspense fallback={null}>
                   <SidebarTagGroupsEditor filters={assistant?.conversation_tag_filters} chats={ownChats} customized={tagFiltersCustomized} onClose={() => setEditingTagGroups(false)} />
@@ -788,6 +793,7 @@ export function Sidebar({ route, onSearch, onNewAgent, onNavigate, workspaceActi
               s={activeSession}
               main={activeSession.session_id === assistant?.main}
               leader={isLeader(activeSession.session_id)}
+              pinned={pins?.includes(activeSession.session_id)}
               builtIn={isBackgroundSupervisor(assistant, activeSession.session_id)}
               anchor={convMenu.anchor}
               at={convMenu.at}
