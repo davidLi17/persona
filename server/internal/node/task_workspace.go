@@ -561,7 +561,7 @@ func (n *Node) taskWorkspace(ctx context.Context, method string, raw, start json
 				result.Repositories[i].Dirty = false
 				result.Repositories[i].Error = nil
 			}
-			result.Error = e.inspectIdleWorkspace(ctx)
+			result.Error = e.inspectIdleWorkspace(ctx, true)
 			result.IdleChecked = result.Error == nil
 			result.CheckoutGone = result.IdleChecked
 			return result, nil
@@ -640,7 +640,7 @@ func (n *Node) taskWorkspace(ctx context.Context, method string, raw, start json
 				if !req.ClosedCleanup || !e.closedCheckoutGone(ctx) {
 					return e.conflict(req, "worktree_in_use", "release"), nil
 				}
-				if problem := e.inspectIdleWorkspace(ctx); problem != nil {
+				if problem := e.inspectIdleWorkspace(ctx, true); problem != nil {
 					result := j.Record
 					result.Error = problem
 					return result, nil
@@ -666,14 +666,18 @@ func (n *Node) taskWorkspace(ctx context.Context, method string, raw, start json
 
 // inspectIdleWorkspace checks for owners outside the managed launch receipt
 // and for files outside the repositories that Git inspection covers.
-func (e *workspaceExecutor) inspectIdleWorkspace(ctx context.Context) *taskworkspace.Problem {
+func (e *workspaceExecutor) inspectIdleWorkspace(ctx context.Context, checkoutGone ...bool) *taskworkspace.Problem {
 	j := &e.journal
 	root := j.Plan.RootPath
 	if e.n.agentRunsIn(root) {
 		return taskworkspace.Failure("worktree_in_use", "inspect", j.OperationID, "", root)
 	}
-	if busy, err := workspaceProcessIn(root); err != nil || busy {
-		return taskworkspace.Failure("worktree_in_use", "inspect", j.OperationID, "", root)
+	// A shell may still use an already empty directory as its cwd. Reconciliation
+	// never removes that directory; every path that can remove files keeps this check.
+	if len(checkoutGone) == 0 || !checkoutGone[0] {
+		if busy, err := workspaceProcessIn(root); err != nil || busy {
+			return taskworkspace.Failure("worktree_in_use", "inspect", j.OperationID, "", root)
+		}
 	}
 	if e.n.refreshHostInventory(ctx, true) != nil {
 		return taskworkspace.Failure("operation_unknown", "inspect", j.OperationID, "", root)

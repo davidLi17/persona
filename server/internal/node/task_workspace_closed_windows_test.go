@@ -62,7 +62,7 @@ func TestClosedWorkspaceCleanupPreservesRenamedAndDetachedCommits(t *testing.T) 
 }
 
 func TestClosedWorkspaceExternalRemoval(t *testing.T) {
-	for _, mode := range []string{"missing", "empty", "failed_missing", "registered", "content", "changed"} {
+	for _, mode := range []string{"missing", "empty", "empty_cwd", "failed_missing", "registered", "content", "changed"} {
 		t.Run(mode, func(t *testing.T) {
 			home := workspaceTemp(t)
 			engine := &workspaceReplacementHost{bareHost: bareHost{kind: host.Herdr}}
@@ -110,6 +110,9 @@ func TestClosedWorkspaceExternalRemoval(t *testing.T) {
 			if mode == "content" {
 				keep()
 			}
+			if mode == "empty_cwd" {
+				t.Chdir(root)
+			}
 			if mode != "failed_missing" {
 				path, journal := workspaceJournalAt(t, n, req.WorkspaceID)
 				journal.Uses = []string{"launch_unknown"}
@@ -152,7 +155,7 @@ func TestClosedWorkspaceExternalRemoval(t *testing.T) {
 				release := req
 				release.UseID = "launch_unknown"
 				got := workspaceCall(t, n, "release", release)
-				if mode == "missing" || mode == "empty" {
+				if mode == "missing" || mode == "empty" || mode == "empty_cwd" {
 					if got.Error != nil || len(got.Uses) != 0 || got.Launch != nil {
 						t.Fatal("absent checkout retained stale launch", got)
 					}
@@ -161,7 +164,7 @@ func TestClosedWorkspaceExternalRemoval(t *testing.T) {
 				}
 			}
 			got := workspaceCall(t, n, "cleanup", req)
-			if mode == "missing" || mode == "empty" || mode == "failed_missing" {
+			if mode == "missing" || mode == "empty" || mode == "empty_cwd" || mode == "failed_missing" {
 				if got.State != "removed" || got.Error != nil || got.Cleanup == nil || !got.Cleanup.Removed {
 					t.Fatal(got)
 				}

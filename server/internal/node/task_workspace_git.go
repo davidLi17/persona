@@ -758,22 +758,29 @@ func (e *workspaceExecutor) cleanup(ctx context.Context, req taskworkspace.Reque
 		result.Error = taskworkspace.Failure("worktree_in_use", "cleanup", j.OperationID, "", j.Plan.RootPath)
 		return result
 	}
+	if req.ClosedCleanup && e.closedCheckoutGone(ctx) {
+		if problem := e.inspectIdleWorkspace(ctx, true); problem != nil {
+			result := j.Record
+			result.Error = problem
+			return result
+		}
+		if e.closedCheckoutGone(ctx) {
+			j.Cleanup = &taskworkspace.CleanupResult{Removed: true, RetainedPaths: []string{}}
+			for i := range j.Repositories {
+				r := &j.Repositories[i]
+				r.Removed, r.Error = true, nil
+				j.Cleanup.RetainedPaths = append(j.Cleanup.RetainedPaths, r.CommonDir)
+			}
+			j.State, j.Error = "removed", nil
+			return j.Record
+		}
+	}
 	if req.CheckIdle {
 		if problem := e.inspectIdleWorkspace(ctx); problem != nil {
 			result := j.Record
 			result.Error = problem
 			return result
 		}
-	}
-	if req.ClosedCleanup && e.closedCheckoutGone(ctx) {
-		j.Cleanup = &taskworkspace.CleanupResult{Removed: true, RetainedPaths: []string{}}
-		for i := range j.Repositories {
-			r := &j.Repositories[i]
-			r.Removed, r.Error = true, nil
-			j.Cleanup.RetainedPaths = append(j.Cleanup.RetainedPaths, r.CommonDir)
-		}
-		j.State, j.Error = "removed", nil
-		return j.Record
 	}
 	if !e.owned(j.Plan.RootPath) {
 		if _, err := os.Lstat(j.Plan.RootPath); !errors.Is(err, os.ErrNotExist) || j.Cleanup == nil && !e.hasNoResources(j.Plan.RootPath) {
