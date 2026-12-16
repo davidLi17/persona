@@ -122,7 +122,7 @@ async function agyRuntime(t, options = {}) {
   const n = await startFakeNode(t, options.node)
   n.resolve = () => new Promise(() => {})
   options.beforeStart?.(agyDir)
-  const runtime = createAgyRuntime({ agyBin, agyDir, home: dir, socketPath: n.path, log: () => {}, ...options.runtime })
+  const runtime = createAgyRuntime({ agyBin, agyDir, home: dir, socketPath: n.path, log: () => {}, ...(process.platform === "win32" ? { agyBin: process.execPath, agyArgs: [FAKE, "--record", record, "acp"] } : {}), ...options.runtime })
   t.after(() => runtime.stop())
   runtime.start()
   await n.ready
@@ -1143,4 +1143,46 @@ test('interrupt refuses with turn_over_background when only background work rema
   assert.equal(await refresh(pid), 'working')
   await n.peer.call('session.interrupt', { session_id: pid })
   assert.ok(received(record).filter((m) => m.method === 'session/cancel').length >= 2)
+})
+
+// A person's Stop is acknowledged once agy takes the cancel; the app must not wait the full interrupt budget for a slow
+// turn to unwind, and a programmatic caller keeps that full wait.
+test('an interactive interrupt acknowledges a slow cancel without waiting for the full settle', async (t) => {
+  const { n, record, start } = await agyRuntime(t, { runtime: { interruptSettleMs: 5_000 } })
+  const pid = await start('ignore-cancel')
+  await until('the prompt is running', () => received(record).some((m) => m.method === 'session/prompt'), SLOW)
+  const at = Date.now()
+  const res = await n.peer.call('session.interrupt', { session_id: pid, interactive: true })
+  const elapsed = Date.now() - at
+  assert.notEqual(res?.settled, true, 'the turn has not ended')
+  assert.equal(res?.state, 'cancelling')
+  assert.ok(elapsed < 3_000, `interactive interrupt took ${elapsed} ms, want the fast window, not the 5 s settle`)
+})
+
+test('a programmatic interrupt keeps the full settle wait', async (t) => {
+  const { n, record, start } = await agyRuntime(t, { runtime: { interruptSettleMs: 1_200 } })
+  const pid = await start('ignore-cancel')
+  await until('the prompt is running', () => received(record).some((m) => m.method === 'session/prompt'), SLOW)
+  const at = Date.now()
+  const res = await n.peer.call('session.interrupt', { session_id: pid })
+  const elapsed = Date.now() - at
+  assert.notEqual(res?.settled, true, 'the turn has not ended')
+  assert.equal(res?.state, undefined, 'only a person\'s Stop gets the early acknowledgement')
+  assert.ok(elapsed >= 1_000, `programmatic interrupt returned after ${elapsed} ms, want the full settle wait`)
+})
+
+// The cancelled turn's remaining steered prompts must be aborted at once, not drained for up to 2 s after the reply
+// already ended (interruptSettleMs bounds that drain).
+test('interrupt aborts remaining steered prompts instead of draining them', async (t) => {
+  const { n, record, start } = await agyRuntime(t, { runtime: { interruptSettleMs: 6_000 } })
+  const pid = await start('hold')
+  const prompts = () => received(record).filter((m) => m.method === 'session/prompt')
+  await until('the first prompt is running', () => prompts().length === 1, SLOW)
+  assert.deepEqual(await n.peer.call('session.send', { session_id: pid, text: 'hold', steer: true }), { ok: true })
+  await until('the steered prompt is running beside it', () => prompts().length === 2, SLOW)
+  const at = Date.now()
+  const res = await n.peer.call('session.interrupt', { session_id: pid })
+  const elapsed = Date.now() - at
+  assert.equal(res?.settled, true)
+  assert.ok(elapsed < 1_500, `interrupt took ${elapsed} ms, want no drain of the steered prompt`)
 })

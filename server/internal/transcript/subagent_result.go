@@ -23,6 +23,12 @@ func agentTerminal(status string) bool {
 	return false
 }
 
+// SubagentEnded requires a matching launch; absent scan data keeps the child protected.
+func (m *Meta) SubagentEnded(id, toolUseID string) bool {
+	key := m.taskCalls[id]
+	return key != "" && (toolUseID == "" || key == toolUseID) && agentTerminal(m.agentCalls[key].Status)
+}
+
 func (m *Meta) rememberAgentCall(call, title string) {
 	if call == "" {
 		return

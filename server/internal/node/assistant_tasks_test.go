@@ -1075,3 +1075,61 @@ func TestRecoverAssistantTasksClearedOnceTold(t *testing.T) {
 	}
 	n.recoverAssistantTasks(func(id, text string) error { t.Fatalf("told %s twice", id); return nil })
 }
+func TestClaudeBackgroundLifecycleProtectsProcess(t *testing.T) {
+	n, p, _ := idleCompactFixture(t)
+	p.busy, p.written, p.compacting, p.manual = false, nil, false, false
+	p.lastActive = time.Now().Add(-30 * time.Minute)
+	n.readAssistant(p, strings.NewReader(`{"type":"system","subtype":"task_started","task_id":"bg1","task_type":"local_agent","description":"review still running","is_backgrounded":true}`+"\n"))
+	if len(p.tasks) != 1 {
+		t.Fatalf("stream event lost background work: %v", p.tasks)
+	}
+	if _, err := p.recordBackgroundTasks(json.RawMessage(`[]`)); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.tasks) != 1 || p.reapable(time.Now()) {
+		t.Fatal("empty snapshot retired a lifecycle-only child")
+	}
+	if n.stopIdleAssistant(p.id, p) {
+		t.Fatal("model restore stopped a process with a running child")
+	}
+	n.readAssistant(p, strings.NewReader(`{"type":"system","subtype":"task_notification","task_id":"bg1","status":"completed"}`+"\n"))
+	if len(p.tasks) != 0 {
+		t.Fatalf("completed child remains active: %v", p.tasks)
+	}
+}
+
+func TestClaudeOnDiskSubagentProtectsIdleProcess(t *testing.T) {
+	n, p, _ := idleCompactFixture(t)
+	p.busy, p.written, p.compacting, p.manual = false, nil, false, false
+	path := filepath.Join(t.TempDir(), p.id+".jsonl")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.mu.Lock()
+	n.paths[p.id] = path
+	n.mu.Unlock()
+	dir := n.subagentDir(p.id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(dir, "agent-live.meta.json")
+	if err := os.WriteFile(meta, []byte(`{"finished":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !n.hasRunningSubagent(p.id) {
+		t.Fatal("native running child not found")
+	}
+	if n.stopIdleAssistant(p.id, p) {
+		t.Fatal("idle release stopped a process with a native child")
+	}
+	ctx := withExplicitCompactBeforeSend(t.Context(), true)
+	if compacted, err := n.explicitCompactBeforeInput(ctx, p, "wake", nil); err != nil || compacted {
+		t.Fatalf("native child was compacted: %v, %v", compacted, err)
+	}
+	if err := os.WriteFile(meta, []byte(`{"finished":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n.hasRunningSubagent(p.id) {
+		t.Fatal("finished child still protects the process")
+	}
+}

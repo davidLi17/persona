@@ -984,6 +984,7 @@ func (h *Hub) interruptSession(w http.ResponseWriter, r *http.Request, m *Machin
 	}
 	sid := r.PathValue("sid")
 	p["session_id"] = sid
+	p["interactive"] = true // a human Stop; older nodes keep the full settle wait
 	r = h.captureHumanSubmission(r, "")
 	out, ok := h.callNode(w, r, m, "session.interrupt", p, 90*time.Second, "", nil)
 	if !ok {

@@ -259,6 +259,7 @@ func runtimeModesUnsupported(ctx context.Context) error {
 
 // runtimeCallParams are the parameters of a hub call about a runtime's session that the node looks at.
 type runtimeCallParams struct {
+	Interactive       bool                      `json:"interactive"`
 	MessageSource     *proto.MessageSource      `json:"message_source"`
 	A2AWakeOnSend     bool                      `json:"a2a_wake_on_send"`
 	Steer             bool                      `json:"steer"`
@@ -516,8 +517,16 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		}
 		// A runtime that waited for the turn to end says so (settled); one that only asked it to stop does not.
 		finishAgy := n.runtimes.agyWorkBegin(h, method, p.SessionID)
-		out, err := call("session.interrupt", map[string]any{"session_id": p.SessionID})
+		interruptParams := map[string]any{"session_id": p.SessionID}
+		interactive := p.Interactive && caps.InterruptAsync
+		if interactive {
+			interruptParams["interactive"] = true
+		}
+		out, err := call("session.interrupt", interruptParams)
 		finishAgy(err, runtimeAnswerFlag(out, "settled"))
+		if err == nil && interactive && !runtimeAnswerFlag(out, "settled") {
+			return map[string]any{"ok": true, "state": "cancelling"}, nil, true
+		}
 		return withFlag(okResult(err), out, "settled"), err, true
 	case "session.close":
 		if !caps.Close {

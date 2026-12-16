@@ -411,3 +411,18 @@ func codexCompactPromptArgs(instructions string) []string {
 	raw, _ := json.Marshal(instructions)
 	return []string{"-c", "compact_prompt=" + string(raw)}
 }
+
+// codexSparePort is one send's access to the node primitives codexspare needs
+// to reconcile a fresh Codex cold start after a recycled adopted spare.
+type codexSparePort struct{ n *Node }
+
+func (p codexSparePort) AbandonFreshStart(id string) {
+	p.n.state.delete(id)
+	p.n.mu.Lock()
+	delete(p.n.paths, id)
+	delete(p.n.pathsAt, id)
+	delete(p.n.modes, id)
+	p.n.mu.Unlock()
+}
+
+func (p codexSparePort) Lock(id string) func() { return p.n.assistantLife.lock(id) }

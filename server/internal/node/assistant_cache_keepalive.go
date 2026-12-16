@@ -190,13 +190,14 @@ func (p *assistantProc) cacheWarmTripped() bool {
 // recycleTrippedCacheWarm runs under assistantLife. The result reader starts it separately so an in-flight send
 // can finish waiting for controls or compaction without waiting on the reader.
 func (n *Node) recycleTrippedCacheWarm(p *assistantProc) bool {
+	subagentActive := p.agent == "claude" && p.alive() && n.hasRunningSubagent(p.id)
 	n.mu.Lock()
 	if n.procs[p.id] != p {
 		n.mu.Unlock()
 		return true
 	}
 	p.mu.Lock()
-	working := p.workingLocked()
+	working := p.workingLocked() || subagentActive
 	busy, turnErr, turnKind := p.busy, p.turnError, p.turnErrorKind
 	p.mu.Unlock()
 	if p.alive() && working {
@@ -212,6 +213,9 @@ func (n *Node) recycleTrippedCacheWarm(p *assistantProc) bool {
 }
 
 func (n *Node) recycleSendCacheWarm(ctx context.Context, p, recoveryProc *assistantProc, recoveryRevision uint64) error {
+	if p != nil && p.agent == "claude" && n.hasRunningSubagent(p.id) {
+		return cacheWarmBusy(ctx)
+	}
 	if p == recoveryProc {
 		if !n.detachAssistantForRestart(p, &recoveryRevision, true) {
 			return errAssistantRecoveryTasks

@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nwverse/persona/server/internal/proto"
 	"slices"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/subagentlife"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const codexTaskSyncTimeout = 5 * time.Second
@@ -43,6 +45,8 @@ func (p *assistantProc) forgetTaskInventory() {
 
 func (p *assistantProc) forgetTaskInventoryLocked() {
 	p.tasks = nil
+	p.taskDetails = nil
+	p.taskTracker.Reset()
 	p.invalidateUpdateTasksLocked()
 }
 
@@ -190,27 +194,68 @@ func (c *codexConn) commitTaskSync(revision uint64, tasks []string, err error) {
 // runtime event and an absent, null or malformed list. Unknown evidence keeps
 // existing task descriptions, so it cannot erase visible active work.
 func (p *assistantProc) recordBackgroundTasks(raw json.RawMessage) ([]string, error) {
-	var event *[]*struct {
-		Description string `json:"description"`
-	}
-	if err := json.Unmarshal(raw, &event); err != nil || event == nil {
-		p.invalidateUpdateTasks()
-		return nil, errors.New("explicit background task list unavailable")
-	}
-	tasks := make([]string, 0, len(*event))
-	for _, item := range *event {
-		if item == nil {
-			p.invalidateUpdateTasks()
-			return nil, errors.New("background task entry is not an object")
-		}
-		tasks = append(tasks, item.Description)
-	}
 	p.mu.Lock()
-	p.tasks, p.tasksObserved = tasks, true
+	defer p.mu.Unlock()
+	now := time.Now().UTC()
+	tasks, details, err := p.taskTracker.ApplySnapshot(raw, p.taskDetails, now)
+	if err != nil {
+		p.invalidateUpdateTasksLocked()
+		return nil, err
+	}
+	p.tasks, p.taskDetails, p.tasksObserved = tasks, details, true
 	p.tasksRevision++
-	p.lastActive = time.Now()
-	p.mu.Unlock()
+	p.lastActive = now
 	return tasks, nil
+}
+
+// recordStreamTaskEvent keeps lifecycle-only Claude background agents protected until completion.
+func (p *assistantProc) recordStreamTaskEvent(subtype string, line []byte) ([]string, bool, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now().UTC()
+	tasks, details, handled, changed := p.taskTracker.ApplyStreamEvent(subtype, line, p.taskDetails, now)
+	if !handled {
+		return nil, false, false
+	}
+	p.tasks, p.taskDetails = tasks, details
+	p.tasksRevision++
+	p.lastActive = now
+	return tasks, true, changed
+}
+
+// hasRunningSubagent consults native child metadata as well as the parent's cached completion evidence.
+// Call without holding Node.mu or assistantProc.mu.
+func (n *Node) hasRunningSubagent(id string) bool {
+	if n == nil || id == "" {
+		return false
+	}
+	path := n.transcriptPath(id)
+	if path == "" {
+		return false
+	}
+	n.backgroundTasks(path)
+	n.mu.Lock()
+	sc := n.bgScans[path]
+	n.mu.Unlock()
+	var ended func(string, string) bool
+	if sc != nil {
+		ended = func(agent, call string) bool {
+			sc.mu.Lock()
+			defer sc.mu.Unlock()
+			return !sc.pending && sc.meta.SubagentEnded(agent, call)
+		}
+	}
+	return subagentlife.HasRunningSubagentOnDisk(n.subagentDir(id), time.Now(), ended)
+}
+
+func (n *Node) runningSubagentSet(ids []string) map[string]bool {
+	busy := make(map[string]bool)
+	for _, id := range ids {
+		if n.hasRunningSubagent(id) {
+			busy[id] = true
+		}
+	}
+	return busy
 }
 
 func (p *assistantProc) invalidateUpdateTasks() {
@@ -322,8 +367,8 @@ func (n *Node) categoriesIdleRecycleAllowed(ctx context.Context, p *assistantPro
 	observed := p.tasksObserved
 	hasTasks := len(p.tasks) > 0
 	p.mu.Unlock()
-	if !idle || agent != "claude" || !hasTasks || !observed {
+	if !idle || agent != "claude" || !hasTasks || !observed || n.hasRunningSubagent(p.id) {
 		return false
 	}
-	return p.refreshClaudeTaskInventory(ctx) == 0
+	return p.refreshClaudeTaskInventory(ctx) == 0 && !n.hasRunningSubagent(p.id)
 }

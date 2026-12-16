@@ -41,6 +41,7 @@ type agyTurnEvidence struct {
 	replyAt            time.Time
 	lastTextAt         time.Time
 	finalSeq           int
+	cancelledSeq       int
 	lastText           string
 	turnError          string
 	turnErrorKind      string
@@ -72,6 +73,7 @@ func classifyAgyTurnErrorKind(text string) string {
 func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 	var input, reply, final, turnErrStep *agyStep
 	var afterWork, turnErrAfterWork bool
+	var cancelledSeq int
 	var out agyTurnEvidence
 	for i := range steps {
 		step := &steps[i]
@@ -79,13 +81,13 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 		switch step.Type {
 		case "USER_INPUT":
 			// A system wake or a new input invalidates earlier terminal turn evidence.
-			input, reply, final, turnErrStep = nil, nil, nil, nil
+			input, reply, final, turnErrStep, cancelledSeq = nil, nil, nil, nil, 0
 			afterWork, turnErrAfterWork = false, false
 			if step.Source == "" || step.Source == "USER_EXPLICIT" {
 				input = step
 			}
 		case "PLANNER_RESPONSE":
-			final, turnErrStep, turnErrAfterWork = nil, nil, false
+			final, turnErrStep, turnErrAfterWork, cancelledSeq = nil, nil, false, 0
 			if strings.TrimSpace(step.Content) != "" {
 				reply = step
 				afterWork = true
@@ -97,11 +99,12 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 				afterWork = true
 			}
 		case "GENERIC":
-			final = nil
+			final, cancelledSeq = nil, 0
 			afterWork = true
 		case "ERROR_MESSAGE":
 			final = nil
 			if isAgyCancelledErrorStep(*step) || isAgyInterruptedStep(*step) {
+				cancelledSeq = step.seq
 				continue
 			}
 			turnErrStep = step
@@ -154,6 +157,7 @@ func summarizeAgyTurn(steps []agyStep) agyTurnEvidence {
 		out.replyAt, _ = time.Parse(time.RFC3339Nano, final.CreatedAt)
 		out.finalSeq = final.seq
 	}
+	out.cancelledSeq = cancelledSeq
 	return out
 }
 
@@ -194,7 +198,7 @@ func (n *Node) applyAgyTurnEvidence(s *proto.Session, conversation string, turn 
 	}
 	switch s.Status {
 	case proto.StatusWorking:
-		s.NativeTurnVerified = report.event == "PreInvocation" && turn.finalSeq <= report.invocationSteps
+		s.NativeTurnVerified = report.event == "PreInvocation" && turn.finalSeq <= report.invocationSteps && turn.cancelledSeq <= report.invocationSteps
 	case proto.StatusDone:
 		s.NativeTurnVerified = report.event == "Stop" && report.settled && turn.finalSeq > report.invocationSteps &&
 			!turn.replyAt.IsZero() && !turn.replyAt.After(report.at)
