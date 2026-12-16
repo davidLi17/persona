@@ -34,7 +34,7 @@ class PhoneToolRegistryTest {
         var executions = 0
         val registry = PhoneToolRegistry({ sources }, { online }, { foreground }, { _, _ -> permission },
             { error("Reads must not ask for confirmation") }, { _, _ -> executions++; PhoneToolResult.text("ok") })
-        assertEquals(23, registry.enabledSpecs().size)
+        assertEquals(33, registry.enabledSpecs().size)
         assertTrue(listOf("phone_health_types", "phone_health_samples", "phone_health_sources", "phone_health_request_access")
             .all { name -> registry.all.any { it.name == name } })
         assertFalse(registry.all.any { it.name.startsWith("phone_reminders_") || it.name == "phone_health_write_sample" })
@@ -44,7 +44,7 @@ class PhoneToolRegistryTest {
         assertTrue(registry.all.all { it.inputSchema["type"]?.jsonPrimitive?.content == "object" })
         foreground = false
         assertFalse(registry.enabledSpecs().any {
-            it.name == "phone_clipboard_get" || it.name == "phone_location_current" || it.name == "phone_call_start"
+            PhoneToolCatalog.all.single { tool -> tool.spec.name == it.name }.foregroundOnly
         })
         val background = registry.call(PhoneToolCall("background", "phone_clipboard_get", buildJsonObject {}))
         assertTrue(background.isError)

@@ -60,7 +60,7 @@ class PhonePermissions(private val context: Context) {
     fun permissions(source: PhoneSource): Array<String> = when (source) {
         PhoneSource.Contacts -> arrayOf(READ_CONTACTS, WRITE_CONTACTS)
         PhoneSource.Calendar -> arrayOf(READ_CALENDAR, WRITE_CALENDAR)
-        PhoneSource.Location -> arrayOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION)
+        PhoneSource.Location, PhoneSource.Maps -> arrayOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION)
         PhoneSource.Photos -> when {
             Build.VERSION.SDK_INT >= 34 -> arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_VISUAL_USER_SELECTED)
             Build.VERSION.SDK_INT >= 33 -> arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO)
@@ -74,12 +74,14 @@ class PhonePermissions(private val context: Context) {
             (name !in PhoneToolCatalog.confirmedWriteNames || granted(WRITE_CONTACTS))
         PhoneSource.Calendar -> granted(READ_CALENDAR) &&
             (name !in PhoneToolCatalog.confirmedWriteNames || granted(WRITE_CALENDAR))
-        PhoneSource.Location -> granted(ACCESS_COARSE_LOCATION) || granted(ACCESS_FINE_LOCATION)
+        PhoneSource.Location, PhoneSource.Maps -> granted(ACCESS_COARSE_LOCATION) || granted(ACCESS_FINE_LOCATION)
         PhoneSource.Photos -> permissions(source).any(::granted)
         PhoneSource.Notifications -> name == "phone_notifications_list" ||
             (permissions(source).all(::granted) && context.getSystemService(NotificationManager::class.java).areNotificationsEnabled() &&
                 context.getSystemService(NotificationManager::class.java).getNotificationChannel(PhoneNotifications.CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE)
         PhoneSource.Health -> true
+        // Opening a Spotify / YouTube search needs nothing; seeing other apps' media sessions needs notification access.
+        PhoneSource.Media -> name == "phone_media_open" || MediaAccess.granted(context)
         else -> permissions(source).all(::granted)
     }
     /** The permission state of [source], as a string resource; [PhoneAccess.Partial] offers to choose again. */
@@ -93,9 +95,10 @@ class PhonePermissions(private val context: Context) {
         }
         source == PhoneSource.Photos && Build.VERSION.SDK_INT >= 33 &&
             !(granted(READ_MEDIA_IMAGES) && granted(READ_MEDIA_VIDEO)) && allowed("", source) -> PhoneAccess.Partial
-        source == PhoneSource.Location && granted(ACCESS_COARSE_LOCATION) && !granted(ACCESS_FINE_LOCATION) -> PhoneAccess.Approximate
+        source in setOf(PhoneSource.Location, PhoneSource.Maps) && granted(ACCESS_COARSE_LOCATION) && !granted(ACCESS_FINE_LOCATION) -> PhoneAccess.Approximate
         source == PhoneSource.Calendar && granted(READ_CALENDAR) && !granted(WRITE_CALENDAR) -> PhoneAccess.ReadOnly
         source == PhoneSource.Contacts && granted(READ_CONTACTS) && !granted(WRITE_CONTACTS) -> PhoneAccess.ReadOnly
+        source == PhoneSource.Media -> if (MediaAccess.granted(context)) PhoneAccess.Granted else PhoneAccess.Denied
         permissions(source).isEmpty() && source != PhoneSource.Notifications -> PhoneAccess.NotNeeded
         allowed(if (source == PhoneSource.Calendar) "phone_calendar_create_event" else
             if (source == PhoneSource.Contacts) "phone_contacts_create" else "", source) -> PhoneAccess.Granted

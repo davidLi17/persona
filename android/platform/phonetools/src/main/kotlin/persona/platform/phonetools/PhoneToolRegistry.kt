@@ -268,8 +268,12 @@ internal object PhoneToolText {
      * twice Android stops asking and only the system settings page can grant it.
      */
     fun grantHint(source: PhoneSource?): String {
+        // Notification access is never a prompt: the music row's Allow opens Android's page for it, where Persona is a switch.
+        if (source == PhoneSource.Media) return "请在安卓手机上打开 $APP_PATH_ZH，打开「${PhoneSource.Media.modelName}」并点「授权」，" +  // i18n-ignore: tool result for the model
+            "再在打开的系统「通知使用权」页面里打开 Persona。\nOn the Android phone, open $APP_PATH_EN, turn on media and " +  // i18n-ignore: tool result for the model
+            "tap Allow, then turn Persona on in the notification access page Android opens."
         val system = source?.let(::systemSetting)
-        // Sources that need no permission (clipboard, device, calls) have a switch but no Allow button.
+        // Sources that need no permission (clipboard, device, calls, messages, alarms) have a switch but no Allow button.
         val zh = "请在安卓手机上打开 $APP_PATH_ZH" +  // i18n-ignore: tool result for the model
             when {
                 source == null -> "，点对应数据的「授权」"  // i18n-ignore: tool result for the model
@@ -289,7 +293,7 @@ internal object PhoneToolText {
     private fun systemSetting(source: PhoneSource): Pair<String, String>? = when (source) {
         PhoneSource.Contacts -> permission("通讯录", "Contacts")  // i18n-ignore: tool result for the model
         PhoneSource.Calendar -> permission("日历", "Calendar")  // i18n-ignore: tool result for the model
-        PhoneSource.Location -> permission("位置信息", "Location")  // i18n-ignore: tool result for the model
+        PhoneSource.Location, PhoneSource.Maps -> permission("位置信息", "Location")  // i18n-ignore: tool result for the model
         // Android 12 and older grant photos through storage (READ_EXTERNAL_STORAGE).
         PhoneSource.Photos -> if (photosSdk() >= 33) permission("照片和视频", "Photos and videos")  // i18n-ignore: tool result for the model
             else permission("文件和媒体", "Files and media")  // i18n-ignore: tool result for the model
@@ -297,7 +301,9 @@ internal object PhoneToolText {
             "turn notifications on in Android Settings › Apps › Persona › Notifications"
         PhoneSource.Health -> "Health Connect › 应用权限 › Persona 里允许读取" to  // i18n-ignore: tool result for the model
             "allow reading in Health Connect › App permissions › Persona"
-        PhoneSource.Clipboard, PhoneSource.Device, PhoneSource.Calls -> null
+        // Media's notification access has its own sentence in grantHint.
+        PhoneSource.Clipboard, PhoneSource.Device, PhoneSource.Calls, PhoneSource.Messages, PhoneSource.Alarms,
+        PhoneSource.Media -> null
     }
 
     /** The SDK level the photos permission name depends on; replaceable in tests. */
@@ -314,6 +320,12 @@ internal object PhoneToolText {
     fun needsForeground() = PhoneToolResult.text(
         "安卓只允许打开着的 Persona 使用这项数据 / Android only allows this while Persona is open on screen: " +  // i18n-ignore: tool result for the model
             "ask the user to open Persona, then retry.", true)
+
+    /** A while-in-use location grant can still be refused after Persona leaves the screen. */
+    fun locationRefusedHere() = PhoneToolResult.text(
+        "安卓此刻拒绝了 Persona 的定位请求（权限已允许，但 Persona 不在屏幕上时安卓可能不给定位） / Android refused " +  // i18n-ignore: tool result for the model
+            "location to Persona just now although the permission is granted; Android may allow it only while Persona " +
+            "is open on screen: ask the user to open Persona, then retry.", true)
 
     fun interrupted() = PhoneToolResult.text(
         "手机工具已关闭或 Persona 已进入后台 / The tool was turned off or Persona left the screen before it finished.", true)  // i18n-ignore: tool result for the model
