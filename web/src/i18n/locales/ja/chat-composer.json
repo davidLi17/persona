@@ -1,4 +1,10 @@
 {
+  "follow_up_mode": "返信中の追加メッセージ",
+  "follow_up_legacy": "従来通り",
+  "follow_up_queue": "順番待ち",
+  "follow_up_steer": "割り込み",
+  "follow_up_hint": "対応する端末で割り込むと作業が止まることがあります。承認待ちや圧縮中は順番待ちになります。",
+  "follow_up_unconfirmed": "設定を確認できませんでした",
   "dictate": "音声入力を開始",
   "skills_changed": "実行環境が変わりました。下書きは保持されています。選択したスキルを削除して選び直してください。",
   "reference_load_failed": "参照を読み込めませんでした。下書きは残っています。もう一度お試しください。",

@@ -186,3 +186,16 @@ func TestWorkCardOwnerInputRebuiltFromContext(t *testing.T) {
 		}
 	}
 }
+
+func TestDeliveryDropsSteerForLegacyPeer(t *testing.T) {
+	d := newTestDevices(t)
+	old := &testNode{}
+	connectedMachine(t, d, "old", old)
+	if _, err := d.CallNode(t.Context(), "old", "session.send", json.RawMessage(`{"session_id":"s","text":"next","steer":true,"interject_background":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	got := old.seen("session.send ")
+	if len(got) != 1 || strings.Contains(got[0], "steer") || !strings.Contains(got[0], `"interject_background":true`) {
+		t.Fatal(got)
+	}
+}

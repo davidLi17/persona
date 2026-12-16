@@ -1,3 +1,4 @@
+import { FollowUpModeToggle } from "../chat/FollowUpModeToggle";
 // Settings › Assistant (docs/assistant/assistant.md "Profile and avatar", the iOS app's AssistantProfileView / AssistantNotesView /
 // AssistantMemoryView, Android's assistant settings): what Persona does on its own (a line into "Scheduled tasks"), what it knows about you
 // ("About me" = `notes`, saved on "Save" or when leaving; "Memory" = the memories you can read, edit or delete), and where
@@ -152,6 +153,7 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile, Todos
   /** Three-tier PR/Issue delivery closeout gate (#12034): "off", "merged" (default), or "live"; unset from a hub before it. */
   delivery_gate?: string;
   /** Task orchestration policy: "guided" (default) or "model_led"; unset from a hub before it. */
+  follow_up_mode?: "legacy" | "queue" | "steer";
   orchestration_policy?: string;
   /** Days a closed session stays listed before it archives itself (#3618, docs/assistant/todos.md "Closed sessions
    *  archive themselves"): 0 is never, at most 3650; unset from a hub before it. */
@@ -891,6 +893,16 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
           <Switch on={info?.main_tasks_quiet ?? true} onChange={(on) => void setNotification("main_tasks_quiet", on)} disabled={!info || quietBusy} label={t("settings-assistantsettings.quiet_tasks")} />
         </Row>
       </Group>
+
+      {info?.follow_up_mode && info.manager === manager && machines.some((m) => m.session_steer && (m.manager ?? defaultId) === manager) && (
+        <Group>
+          <Row label={t("chat-composer.follow_up_mode")} hint={t("chat-composer.follow_up_hint")} wrapHint stackOnNarrow>
+            <FollowUpModeToggle manager={manager} mode={info.follow_up_mode} className={settingsFieldClass}
+              onSaved={(value) => setInfo((i) => i ? { ...i, follow_up_mode: value } : i)}
+              onError={(error) => toast(error, "error")} />
+          </Row>
+        </Group>
+      )}
 
       <Group footer={t("settings-assistantsettings.background_folded_footer")} anchor="background-folded">
         <Row label={t("settings-assistantsettings.background_folded")}>

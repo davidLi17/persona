@@ -884,6 +884,24 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 	if method == proto.MethodSessionEchoStatus && !nodeHas(info, nodeproto.SessionEchoStatus) {
 		return errEchoStatusUnsupported
 	}
+	// A held send can outlive the node that announced steer to the hub.
+	// Recheck the actual peer before delivery, including unseen retries.
+	if method == "session.send" && (info.Protocol == 0 || !slices.Contains(info.Capabilities, nodeproto.SessionSteer)) {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			return err
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return err
+		}
+		for key := range fields {
+			if strings.EqualFold(key, "steer") {
+				delete(fields, key)
+				params = fields
+			}
+		}
+	}
 	if try, ok := ctx.Value(heldDeliveryKey{}).(*heldTry); ok && try.checkUnseen && method == "session.send" {
 		if !nodeHas(info, nodeproto.SessionEchoStatus) {
 			return errEchoStatusUnsupported

@@ -29,6 +29,7 @@ type Machine struct {
 	HerdrVersion  string    `json:"herdr_version,omitempty"`
 	ClaudeVersion string    `json:"claude_version,omitempty"`
 	LastSeen      time.Time `json:"last_seen,omitempty"`
+	SessionSteer  bool      `json:"session_steer,omitempty"`
 	// GitHunks is true only when the node explicitly supports patch/discard writes.
 	GitHunks bool `json:"git_hunks,omitempty"`
 	// NodeVersion is the machine's personad build. NodeMismatch: the hub offers to redeploy the node, because it runs

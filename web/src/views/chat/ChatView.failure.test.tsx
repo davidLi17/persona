@@ -7,7 +7,7 @@ import { act, useEffect, useReducer } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Outgoing } from "./Composer";
-import type { Item, Machine, Session } from "../../lib/types";
+import type { AssistantInfo, Item, Machine, Session } from "../../lib/types";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
@@ -28,7 +28,8 @@ vi.mock("./ChatSearch", async load => {
 const captured = vi.hoisted(() => ({
   onSend: undefined as ((out: Outgoing) => Promise<boolean>) | undefined,
   session: { machine_id: "hub", session_id: "c1", title: "Conversation", cwd: "/code", status: "idle" } as Session | undefined,
-  composer: undefined as { placeholder?: string; disabled?: boolean; blocked?: { label: string }; onSendNow?: () => Promise<void>; top?: React.ReactNode; trailing?: React.ReactNode } | undefined,
+  followMode: undefined as AssistantInfo["follow_up_mode"],
+  composer: undefined as { followUp?: { mode: string }; placeholder?: string; disabled?: boolean; blocked?: { label: string }; onSendNow?: () => Promise<void>; top?: React.ReactNode; trailing?: React.ReactNode } | undefined,
   // set: the hub answers the exact-session lookup (useRuntimeSession) and the page is connected
   features: [] as string[],
   // set: the computers the page knows (an Agent's computer away, #10661)
@@ -57,6 +58,7 @@ vi.mock("../../lib/store", async (importOriginal) => {
       const [, changed] = useReducer((n: number) => n + 1, 0);
       useEffect(() => store.subscribe(changed), []);
       return select({ ...store.getState(), sessions: { hub: captured.session ? [captured.session] : [] }, ...(captured.features.length ? { features: captured.features, conn: "online" as const } : {}),
+        ...(captured.followMode ? { assistant: { manager: "assistant", follow_up_mode: captured.followMode } as AssistantInfo } : {}),
         ...(captured.machines ? { machines: captured.machines } : {}) });
     },
   };
@@ -336,6 +338,32 @@ describe("the working chat's outgoing queue", () => {
   });
   afterEach(() => {
     captured.session = previousSession;
+  });
+
+  it.each([
+    [false, "steer", false, false, undefined],
+    [true, "legacy", false, false, undefined],
+    [true, "queue", false, false, false],
+    [true, "steer", false, false, true],
+    [true, "steer", false, true, false],
+    [true, "queue", false, true, true],
+    [true, "steer", true, true, false],
+  ] as const)("follow-up capability=%s mode=%s pending=%s reverse=%s", async (capable, mode, pending, reverse, expected) => {
+    captured.followMode = mode;
+    captured.machines = [{ id: "hub", manager: "assistant", online: true, session_steer: capable } as Machine];
+    try {
+      await open({ ...working, pending_interactions: pending ? 1 : 0 });
+      expect(captured.composer?.followUp?.mode).toBe(capable && !pending ? mode : undefined);
+      const sent = sendFromBox({ text: "next", images: [], sendNow: reverse });
+      await flush();
+      expect(bodies).toHaveLength(1);
+      if (expected === undefined) expect(bodies[0]).not.toHaveProperty("steer");
+      else expect(bodies[0]).toHaveProperty("steer", expected);
+      await finish(0, sent);
+    } finally {
+      captured.followMode = undefined;
+      captured.machines = undefined;
+    }
   });
 
   it.each(["push", "HTTP"] as const)("keeps one row when the %s arrives first", async (first) => {

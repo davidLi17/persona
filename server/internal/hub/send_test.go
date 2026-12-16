@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -409,5 +410,67 @@ func TestSendToAssistantReturnsDialogTerminal(t *testing.T) {
 	}
 	if len(manager.keeps()) != 0 {
 		t.Fatal("a definite refusal must not be queued again")
+	}
+}
+
+func TestSessionSendSteerCapability(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		announced, blocked bool
+		body               string
+		want               any
+	}{
+		{"legacy node", false, false, `{"text":"next","steer":true}`, nil},
+		{"legacy node queue", false, false, `{"text":"next","steer":false}`, nil},
+		{"legacy client", true, true, `{"text":"next","interject_background":true}`, nil},
+		{"steer", true, false, `{"text":"next","steer":true}`, true},
+		{"queue", true, false, `{"text":"next","steer":false}`, false},
+		{"approval", true, true, `{"text":"next","steer":true}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHub(t)
+			h.store = newSentStore()
+			sends := make(chan json.RawMessage, 2)
+			pipeNodeRPC(t, h, "box", func(_ context.Context, method string, raw json.RawMessage) (any, error) {
+				if method == "session.send" {
+					sends <- raw
+				}
+				return map[string]any{"ok": true}, nil
+			})
+			m := h.byID["box"]
+			m.mu.Lock()
+			m.info.Protocol = 1
+			if tc.announced {
+				m.info.Capabilities = []string{nodeproto.SessionSteer}
+			}
+			row := proto.Session{SessionID: "s1", Status: proto.StatusWorking}
+			if tc.blocked {
+				row.PendingInteractions = 1
+			}
+			m.sessions = []proto.Session{row}
+			m.mu.Unlock()
+			if m.snapshot().SessionSteer != tc.announced {
+				t.Fatal("incorrect capability")
+			}
+			mux := h.routes()
+			for _, path := range []string{sendPath, "/api/v1/machines/box/sessions/s1/send"} {
+				if code, out := call(t, mux, "POST", path, h.cfg.Token, tc.body); code != 200 {
+					t.Fatalf("%d %s", code, out)
+				}
+				select {
+				case raw := <-sends:
+					var got map[string]any
+					if json.Unmarshal(raw, &got) != nil {
+						t.Fatal(string(raw))
+					}
+					v, present := got["steer"]
+					if v != tc.want || present != (tc.want != nil) || (tc.name == "legacy client" && got["interject_background"] != true) {
+						t.Fatal(string(raw))
+					}
+				default:
+					t.Fatal("missing send")
+				}
+			}
+		})
 	}
 }

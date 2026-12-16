@@ -157,3 +157,9 @@ func TestSessionHostCapabilityOptionalAndDeferred(t *testing.T) {
 		t.Fatalf("%q must not be in Announced before node-side handover lands", SessionHost)
 	}
 }
+
+func TestSessionSteerIsOptional(t *testing.T) {
+	if !slices.Contains(Announced, SessionSteer) || slices.Contains(Required, SessionSteer) {
+		t.Fatal("session steer must be announced and optional")
+	}
+}
