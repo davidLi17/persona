@@ -134,15 +134,10 @@ open class HubService : Service() {
                         notificationPreferences::refreshPreferences, notifier::deliveredRequests,
                         showing = notifier::showingRequests,
                         retractOccurrence = { id, occurrence -> notifier.retract(id, occurrence) },
-                        notifiedOccurrences = notifier::deliveredOccurrences)
-                    Notify.events.notificationEvents().collect { event ->
-                        try {
-                            // Bound refresh work without terminating observation on a transient HTTP failure.
-                            withTimeout(8_000) { delivery.accept(event) }
-                        } catch (failure: Exception) {
-                            if (failure is CancellationException && failure !is kotlinx.coroutines.TimeoutCancellationException) throw failure
-                            Log.w(TAG, "Notification refresh failed: ${failure.javaClass.simpleName}")
-                        }
+                        notifiedOccurrences = notifier::deliveredOccurrences,
+                        postWithPreferences = notifier::postNotify)
+                    Notify.events.deliverTo(delivery) { failure ->
+                        Log.w(TAG, "Notification refresh failed: ${failure.javaClass.simpleName}")
                     }
                 }
                 // #13402: reconcile the per-extension alert channels across EVERY connected hub group. Alerts arrive

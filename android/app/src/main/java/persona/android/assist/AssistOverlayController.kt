@@ -21,6 +21,7 @@ import persona.core.contracts.api.DeliveryState
 import persona.core.contracts.api.DigitalAssistantModelCatalog
 import persona.core.contracts.api.DigitalAssistantModelChoice
 import persona.core.contracts.api.OutboxMessage
+import persona.core.domain.models.ModelPanel
 import persona.feature.chat.ChatLinkContext
 import persona.feature.chat.ComposerAttachment
 
@@ -132,6 +133,8 @@ internal data class AssistOverlayUiState(
     val modelChoice: DigitalAssistantModelChoice = DigitalAssistantModelChoice(),
     val modelPickerOpen: Boolean = false,
     val modelCatalog: DigitalAssistantModelCatalog = DigitalAssistantModelCatalog(),
+    val modelEffortSpecs: Map<AssistModelMetaKey, AssistModelEffortSpec> = emptyMap(),
+    val recentModels: List<DigitalAssistantModelChoice> = emptyList(),
     val modelFallbackAvailable: Boolean = false,
     val draftText: String = "",
     val sending: Boolean = false,
@@ -189,9 +192,11 @@ internal class AssistOverlayController(
     private val loadModelCatalog: suspend (Boolean) -> DigitalAssistantModelCatalog = {
         DigitalAssistantModelCatalog(loading = false, groups = emptyList(), hubAvailable = false)
     },
+    private val loadOverlayModelCatalog: (suspend (Boolean) -> AssistOverlayModelCatalogPayload)? = null,
     private val onPersistDefaultModel: () -> Unit = {},
     private val onPersistModelChoice: (DigitalAssistantModelChoice) -> Unit = {},
     private val onPersistSelection: (AssistOverlaySelection) -> Unit = {},
+    private val onRecordRecentModel: (DigitalAssistantModelChoice) -> Unit = {},
     private val publishDraftForFullApp: (String, ComposerAttachment?, ChatLinkContext?, String, SessionKey?) -> Unit,
     private val onWakeHub: () -> Unit,
     private val onLaunchFullApp: (SessionKey?) -> Unit,
@@ -201,12 +206,18 @@ internal class AssistOverlayController(
     private val defaultModelStartError: () -> String = defaultSendError,
     private val initialModelChoice: DigitalAssistantModelChoice = DigitalAssistantModelChoice(),
     private val initialSelection: AssistOverlaySelection = AssistOverlaySelection(),
+    private val initialRecentModels: List<DigitalAssistantModelChoice> = emptyList(),
     private val screenshotWaitTimeoutMillis: Long = SCREENSHOT_WAIT_TIMEOUT_MILLIS,
     private val noFlagScreenshotGraceMillis: Long = NO_FLAG_SCREENSHOT_GRACE_MILLIS,
     private val nextId: () -> String = { UUID.randomUUID().toString() },
     private val log: (String) -> Unit = { message -> Log.i(ASSIST_LOG_TAG, message) },
 ) {
-    private val mutableState = MutableStateFlow(AssistOverlayUiState(modelChoice = initialModelChoice))
+    private val mutableState = MutableStateFlow(
+        AssistOverlayUiState(
+            modelChoice = initialModelChoice,
+            recentModels = initialRecentModels,
+        ),
+    )
     val state: StateFlow<AssistOverlayUiState> = mutableState.asStateFlow()
 
     private var invocationOpen = false
@@ -226,11 +237,13 @@ internal class AssistOverlayController(
     private val confirmedClientIds = mutableSetOf<String>()
     private var persistedModelChoice: DigitalAssistantModelChoice = initialModelChoice
     private var persistedSelection: AssistOverlaySelection = initialSelection
+    private var persistedRecentModels: List<DigitalAssistantModelChoice> = initialRecentModels
     private var justCreatedTargetKey: SessionKey? = null
     private var clearMainModelOnNextSend = false
     private var userModifiedTargetModel = false
     private var clearTargetModelOnNextSend = false
     private var cachedCatalog: DigitalAssistantModelCatalog? = null
+    private var cachedEffortSpecs: Map<AssistModelMetaKey, AssistModelEffortSpec> = emptyMap()
 
     private var screenshotWaitJob: Job? = null
     private var stageJob: Job? = null
@@ -310,6 +323,8 @@ internal class AssistOverlayController(
             ),
             modelChoice = restored.modelChoice,
             modelCatalog = cachedCatalog ?: DigitalAssistantModelCatalog(),
+            modelEffortSpecs = cachedEffortSpecs,
+            recentModels = persistedRecentModels,
         )
         val effectiveWaitMillis = if (expectScreenshotFromFlags) {
             screenshotWaitTimeoutMillis
@@ -364,6 +379,12 @@ internal class AssistOverlayController(
     /** Keeps the overlay's persisted target/model selection synced when Hub scope changes. */
     fun onSelectionUpdated(selection: AssistOverlaySelection) {
         persistedSelection = selection
+    }
+
+    /** Keeps recently picked overlay models synced when Hub scope changes. */
+    fun onRecentModelsUpdated(recent: List<DigitalAssistantModelChoice>) {
+        persistedRecentModels = recent
+        mutableState.update { it.copy(recentModels = recent) }
     }
 
     /** Updates live Hub connection, conversation list, target metadata, and streaming transcript snapshot. */
@@ -727,11 +748,25 @@ internal class AssistOverlayController(
         }
     }
 
-    fun selectModel(choice: DigitalAssistantModelChoice) {
+    fun selectModel(choice: DigitalAssistantModelChoice) =
+        applyModelSelection(choice, closePicker = true)
+
+    fun selectModelKeepingPickerOpen(choice: DigitalAssistantModelChoice) =
+        applyModelSelection(choice, closePicker = false)
+
+    fun selectModelEffort(choice: DigitalAssistantModelChoice) =
+        applyModelSelection(choice, closePicker = false)
+
+    private fun applyModelSelection(
+        choice: DigitalAssistantModelChoice,
+        closePicker: Boolean,
+    ) {
         if (choice.pick == null) {
             selectDefaultModel()
             return
         }
+        persistedRecentModels = pushAssistRecentModel(persistedRecentModels, choice)
+        onRecordRecentModel(choice)
         val target = mutableState.value.targetConversation
         if (target is AssistTargetConversation.Main) {
             persistedModelChoice = choice
@@ -741,7 +776,8 @@ internal class AssistOverlayController(
             mutableState.update {
                 it.copy(
                     modelChoice = choice,
-                    modelPickerOpen = false,
+                    recentModels = persistedRecentModels,
+                    modelPickerOpen = if (closePicker) false else it.modelPickerOpen,
                     modelFallbackAvailable = false,
                     errorMessage = null,
                 )
@@ -760,7 +796,8 @@ internal class AssistOverlayController(
         mutableState.update {
             it.copy(
                 modelChoice = choice,
-                modelPickerOpen = false,
+                recentModels = persistedRecentModels,
+                modelPickerOpen = if (closePicker) false else it.modelPickerOpen,
                 modelFallbackAvailable = false,
                 errorMessage = null,
             )
@@ -1112,6 +1149,8 @@ internal class AssistOverlayController(
             availableConversations = hubSnapshot.conversations,
             modelChoice = persistedModelChoice,
             modelCatalog = cachedCatalog ?: DigitalAssistantModelCatalog(),
+            modelEffortSpecs = cachedEffortSpecs,
+            recentModels = persistedRecentModels,
         )
         cleanupJobsAndResources(deleteAttached = true, attachedToDelete = previousState.attachedScreenshot)
         handedOffAttachment = null
@@ -1139,20 +1178,25 @@ internal class AssistOverlayController(
             it.copy(modelCatalog = it.modelCatalog.copy(loading = true, error = null))
         }
         catalogJob = mainScope.launch {
-            val loaded = try {
-                loadModelCatalog(refresh)
+            val payload = try {
+                loadOverlayModelCatalog?.invoke(refresh)
+                    ?: AssistOverlayModelCatalogPayload(catalog = loadModelCatalog(refresh))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                DigitalAssistantModelCatalog(
-                    loading = false,
-                    groups = emptyList(),
-                    error = error.message?.takeIf(String::isNotBlank) ?: defaultSendError(),
-                    hubAvailable = true,
+                AssistOverlayModelCatalogPayload(
+                    catalog = DigitalAssistantModelCatalog(
+                        loading = false,
+                        groups = emptyList(),
+                        error = error.message?.takeIf(String::isNotBlank) ?: defaultSendError(),
+                        hubAvailable = true,
+                    ),
                 )
             }
             if (!invocationOpen || invocationId != activeId) return@launch
+            val loaded = payload.catalog
             cachedCatalog = loaded
+            cachedEffortSpecs = payload.effortSpecs
             mutableState.update { current ->
                 val target = current.targetConversation
                 val upgradedChoice = when {
@@ -1164,9 +1208,14 @@ internal class AssistOverlayController(
                         choice = current.modelChoice,
                         target = target,
                         catalog = loaded,
+                        effortSpecs = payload.effortSpecs,
                     )
                 }
-                current.copy(modelCatalog = loaded, modelChoice = upgradedChoice)
+                current.copy(
+                    modelCatalog = loaded,
+                    modelEffortSpecs = payload.effortSpecs,
+                    modelChoice = upgradedChoice,
+                )
             }
         }
     }
@@ -1208,12 +1257,13 @@ internal class AssistOverlayController(
         choice: DigitalAssistantModelChoice,
         target: AssistTargetConversation,
         catalog: DigitalAssistantModelCatalog,
+        effortSpecs: Map<AssistModelMetaKey, AssistModelEffortSpec> = cachedEffortSpecs,
     ): DigitalAssistantModelChoice {
         if (choice.isDefault) return choice
         if (catalog.loading || catalog.error != null || !catalog.hubAvailable || catalog.groups.isEmpty()) {
             return choice
         }
-        val matched = matchModelChoiceInCatalog(choice, catalog)
+        val matched = matchModelChoiceInCatalog(choice, catalog, effortSpecs)
         if (matched != null) {
             if (matched != choice) {
                 if (target is AssistTargetConversation.Main) {
@@ -1476,11 +1526,28 @@ internal fun resolveModelChoiceForPick(
 internal fun matchModelChoiceInCatalog(
     choice: DigitalAssistantModelChoice,
     catalog: DigitalAssistantModelCatalog,
+    effortSpecs: Map<AssistModelMetaKey, AssistModelEffortSpec> = emptyMap(),
 ): DigitalAssistantModelChoice? {
     val pick = choice.pick ?: return choice
+    fun sanitizeEffort(candidate: ModelPick): ModelPick {
+        val modelId = candidate.model?.trim().orEmpty()
+        if (modelId.isEmpty() || effortSpecs.isEmpty()) return candidate
+        val spec = effortSpecs[AssistModelMetaKey(candidate.launcher, modelId)] ?: return candidate
+        if (spec.explicitNoEfforts) {
+            return if (candidate.effort != null) candidate.copy(effort = null) else candidate
+        }
+        val normalized = ModelPanel.normalizeEffort(candidate.effort)
+        if (normalized != null && spec.efforts.isNotEmpty() && normalized !in spec.efforts) {
+            return candidate.copy(effort = spec.defaultEffort)
+        }
+        return candidate
+    }
     for (group in catalog.groups) {
         val exact = group.options.firstOrNull { it.pick == pick }
-        if (exact != null) return exact.toChoice()
+        if (exact != null) {
+            val sanitized = sanitizeEffort(exact.pick)
+            return exact.toChoice().copy(pick = sanitized)
+        }
     }
     for (group in catalog.groups) {
         val sameModel = group.options.firstOrNull {
@@ -1488,7 +1555,7 @@ internal fun matchModelChoiceInCatalog(
         }
         if (sameModel != null) {
             return DigitalAssistantModelChoice(
-                pick = pick,
+                pick = sanitizeEffort(pick),
                 modelLabel = sameModel.modelLabel,
                 launcherLabel = sameModel.launcherLabel,
             )

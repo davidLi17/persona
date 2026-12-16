@@ -26,6 +26,12 @@ import java.net.URLEncoder
 internal data class PathLinkEdit(val range: IntRange, val replacement: String)
 
 internal object PathLinks {
+    fun cardFences(text: String): List<persona.core.domain.views.AssistantFence> =
+        if (persona.core.domain.views.AssistantFences.mentions(text)) persona.core.domain.views.AssistantFences.blocks(text) else emptyList()
+
+    fun outsideCards(refs: List<PathRef>, cards: List<persona.core.domain.views.AssistantFence>): List<PathRef> =
+        if (cards.isEmpty()) refs else refs.filter { ref -> cards.none { ref.start < it.end && it.start < ref.end } }
+
     const val SCHEME = "persona-path:"
 
     /** The link for [path], with its [line] as `#L12` after it (the encoded path has no `#` of its own). */

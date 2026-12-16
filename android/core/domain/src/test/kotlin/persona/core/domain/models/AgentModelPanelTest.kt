@@ -27,7 +27,7 @@ class AgentModelPanelTest {
     private val launchers = listOf(AgentLauncher("example"), AgentLauncher("work", displayName = "Work"), AgentLauncher("cx", agentType = "codex"))
     private val lists = mapOf(
         "example" to LauncherModels("claude", listOf(AgentModel("default", "Default", resolved = "claude-opus-5-5", isDefault = true),
-            AgentModel("opus", "Opus 5.5", resolved = "claude-opus-5-5", efforts = listOf("low", "high")), AgentModel("sonnet", "Sonnet 4.5"))),
+            AgentModel("opus", "Opus5.5", resolved = "claude-opus-5-5", efforts = listOf("low", "high")), AgentModel("sonnet", "Sonnet 4.5"))),
         "work" to LauncherModels("claude", listOf(AgentModel("default", "Default", isDefault = true), AgentModel("glm-5.3", "GLM 5.3"))),
         "cx" to LauncherModels("codex", listOf(AgentModel("gpt-5.5", "GPT-5.5"))),
     )
@@ -47,7 +47,8 @@ class AgentModelPanelTest {
         }
         assertEquals("", shown(null))
         assertEquals("high", shown("high"))
-        assertEquals("auto", shown("auto"))
+        // #26575: "auto" means the model decides and is never shown as an effort level of its own.
+        assertEquals("", shown("auto"))
     }
 
     @Test fun anotherLauncherIsOffWithoutTheSwitch() {
@@ -238,9 +239,9 @@ class AgentModelPanelTest {
     }
 
     @Test fun thePillNamesWhatRuns() {
-        assertEquals(PillView(PillSetup("claude", "example", "Opus 5.5", "high")), AgentModelPanel.pill(agent, read("example"), launchers))
+        assertEquals(PillView(PillSetup("claude", "example", "Opus5.5", "high")), AgentModelPanel.pill(agent, read("example"), launchers))
         // before the list: a short form of the id
-        assertEquals("Opus 5.5", AgentModelPanel.pill(agent, ModelList(loading = true), null).setup.model)
+        assertEquals("Opus5.5", AgentModelPanel.pill(agent, ModelList(loading = true), null).setup.model)
         val unknown = agent.copy(model = null)
         assertTrue(AgentModelPanel.pill(unknown, ModelList(loading = true), null).loading)
         assertTrue(AgentModelPanel.pill(unknown, ModelList(error = "offline"), null).failed)
@@ -257,7 +258,7 @@ class AgentModelPanelTest {
     }
 
     @Test fun aSavedAliasSelectsTheFoldedRowAndSendsNoSecondSwitch() {
-        val folded = AgentModel("claude-opus-5-5", "Opus 5.5", aliases = listOf("opus", "fable"), efforts = listOf("low", "high"))
+        val folded = AgentModel("claude-opus-5-5", "Opus5.5", aliases = listOf("opus", "fable"), efforts = listOf("low", "high"))
         val own = LauncherModels("claude", listOf(folded, AgentModel("sonnet", "Sonnet 4.5")))
         val saved = agent.copy(model = "opus")
         val panel = AgentModelPanel.panel(saved, launchers, { name -> if (name == "example") ModelList(read = true, list = own) else read(name) }, emptySet())
@@ -265,10 +266,10 @@ class AgentModelPanelTest {
         assertEquals(listOf("claude-opus-5-5", "sonnet"), panel.providers.first().models?.map { it.id })
         assertEquals(emptyList<ModeStep>(), AgentModelPanel.pickPlan(saved,
             PanelConfig("example", "claude-opus-5-5", "high"), { if (it == "example") own else lists[it] }, emptySet()))
-        assertEquals("Opus 5.5", AgentModelPanel.pill(saved, ModelList(read = true, list = own), launchers).setup.model)
+        assertEquals("Opus5.5", AgentModelPanel.pill(saved, ModelList(read = true, list = own), launchers).setup.model)
 
         val waiting = saved.copy(pendingSwitch = PendingSwitch("work", "fable"))
-        assertEquals("Opus 5.5", AgentModelPanel.pendingPill(waiting, { ModelList(read = true, list = own) }, launchers, "Default")?.model)
+        assertEquals("Opus5.5", AgentModelPanel.pendingPill(waiting, { ModelList(read = true, list = own) }, launchers, "Default")?.model)
     }
 
     @Test fun switchRefusalsAreTheSwitches() {

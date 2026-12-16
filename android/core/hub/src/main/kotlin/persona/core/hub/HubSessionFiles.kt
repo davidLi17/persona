@@ -24,6 +24,9 @@ import kotlinx.serialization.SerializationException
 import okhttp3.HttpUrl
 import okhttp3.Response
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.io.IOException
 import java.io.OutputStream
 
@@ -204,14 +207,15 @@ class HubSessionFiles internal constructor(
             if (!response.isSuccessful) throw HubFailure.from(response)
             withContext(Dispatchers.IO) {
                 val _ = into.parentFile?.mkdirs()
-                // A part file renamed at the end: a download cut short never passes for the whole file.
+                // A part file moved into place at the end: a download cut short never passes for the whole file, and
+                // the file already there stays until the new one is complete.
                 // Its own part name: two pages fetching one file don't write into each other.
                 val part = File(into.path + ".part-" + System.nanoTime())
                 try {
                     val n = part.outputStream().use { out ->
                         copyResponseBody(response, out, onProgress)
                     }
-                    if (!part.renameTo(into)) throw IOException("rename")
+                    movePartIntoPlace(part, into)
                     n
                 } finally {
                     val _ = part.delete()
@@ -316,3 +320,11 @@ class HubSessionFiles internal constructor(
 }
 
 private val JSON = "application/json".toMediaType()
+
+private fun movePartIntoPlace(part: File, into: File) {
+    try {
+        Files.move(part.toPath(), into.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(part.toPath(), into.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+}

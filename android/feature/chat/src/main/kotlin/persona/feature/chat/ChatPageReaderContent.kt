@@ -128,6 +128,7 @@ internal fun ChatPageReaderContent(
     val inPlaceEdit = LocalInPlaceEdit.current
     val showsBranchBanner = branchView?.banner != null || branchHistory?.loadingBranchId != null || branchHistory?.error != null
     val showsItemsErrorBanner = snapshot.showsItemsErrorBanner()
+    val loadingInitialHistory = snapshot.loading && !snapshot.anchored && !showsItemsErrorBanner && lines.isNotEmpty()
     val detachedEdit = inPlaceEdit?.active?.takeIf { inPlaceEdit.hasDetachedOverlay(snapshot.items) }
     val tailDisclosure = branchView?.tailDisclosure
     // The closeout card, branch banner, or /items error banner takes the room under the top bar; the list starts below it.
@@ -383,8 +384,8 @@ internal fun ChatPageReaderContent(
                     }
                 }
                 if (earlierEngines != null) earlierEngineHistory(earlierEngines, scope, loader, renderStyle, onReadEarlierText)
-                if (snapshot.loadingOlder) item(key = "loading-older", contentType = "loading") { JLoading() }
-                if (snapshot.hasOlder && !snapshot.loadingOlder) item(key = "older", contentType = "older") {
+                if (snapshot.loadingOlder || loadingInitialHistory) item(key = "loading-older", contentType = "loading") { JLoading() }
+                if (snapshot.hasOlder && !snapshot.loadingOlder && !loadingInitialHistory) item(key = "older", contentType = "older") {
                     JTextButton(stringResource(R.string.chat_screen_load_older), {
                         val resources = res
                         scope.launch { try { repository.loadOlder(key) } catch (e: CancellationException) { throw e } catch (e: Exception) { if (feedback?.failure(e) != true) onNotice(operationFeedback(e).text.resolve(resources)) } }

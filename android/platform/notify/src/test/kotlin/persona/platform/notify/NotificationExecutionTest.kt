@@ -484,6 +484,28 @@ class NotificationExecutionTest {
         }
     }
 
+    @Test fun reminderRetriesAReplacedPreferencesRouteAndUsesTheCheckedSettings() = runBlocking {
+        val center = Center(request)
+        val sessions = object : SessionsRepository {
+            override val machines = MutableStateFlow<List<Machine>>(emptyList())
+            override val sessions = MutableStateFlow<List<Session>>(emptyList())
+            override suspend fun refresh() = Unit
+        }
+        var attempts = 0
+        val posted = mutableListOf<DeviceNotificationPreferences>()
+        val checked = DeviceNotificationPreferences(input = false)
+        val delivery = NotificationDelivery(center, sessions, { false }, { _, _, _ -> fail("Not a card") },
+            { fail("Must use checked preferences") }, {},
+            preferences = {
+                if (++attempts == 1) throw kotlinx.coroutines.CancellationException("Pairing changed")
+                checked
+            },
+            postWithPreferences = { _, settings -> posted += settings })
+        delivery.accept(NotifyEvent("assistant", "", ""))
+        assertEquals(2, attempts)
+        assertEquals(listOf(checked), posted)
+    }
+
     private class Center(request: Interaction) : InteractionCenter {
         override val pending = MutableStateFlow(listOf(request))
         var remote: Interaction? = request

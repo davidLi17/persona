@@ -312,6 +312,11 @@ internal fun buildBlocks(rows: List<ChatRow>): List<Block> {
                     current!!.trailing += row
                 } else if (row.isWake) {
                     wake(row)
+                } else if (item.item.modelSwitch != null) {
+                    // A standalone compaction or silent model switch closes the exchange before it so any
+                    // continuation starts its own exchange instead of swallowing the prior answer.
+                    close(row.item)
+                    blocks += Block.Row(row)
                 } else if (current == null) {
                     current = RawTurn(row.id).also { it.process += row; it.ordered += row }
                 } else if (item.task == null && isInterruptNoticeText(item.text)) {

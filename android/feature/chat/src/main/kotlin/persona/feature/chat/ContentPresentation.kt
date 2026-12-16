@@ -75,7 +75,7 @@ internal fun messageModel(raw: String, from: String? = null, user: Boolean = fal
     // already strips the block from the written text, so only drop it from the rendered contexts.
     val (parsedContexts, written) = parseContexts(raw)
     val contexts = parsedContexts.filterNot {
-        it.isInterjectContext() || (user && EngineChanges.fromContext(it) != null)
+        it.isInterjectContext() || it.isCompactionRecoveryContext() || (user && EngineChanges.fromContext(it) != null)
     }
     // Only the exact tag the hub ends a card's answer with, only on the user's own message.
     val card = if (user) persona.core.domain.views.PersonaActionTag.split(written) else null
@@ -85,9 +85,9 @@ internal fun messageModel(raw: String, from: String? = null, user: Boolean = fal
     val parts = buildList {
         var offset = 0
         fun plain(value: String) {
-            val shown = messageText(value)
+            val shown = messageText(value, files = user)
             images += shown.images
-            files += shown.files
+            files += if (user) shown.files else replyPathsInText(shown.text, shown.images)
             shown.text.takeIf { it.isNotBlank() }?.let { add(MessagePart.Text(it)) }
         }
         messageTag.findAll(text).forEach { match ->
@@ -106,7 +106,7 @@ internal fun messageModel(raw: String, from: String? = null, user: Boolean = fal
     }
     val photos = images.distinct()
     val sent = attached.map { it.path }.toSet()
-    return MessageModel(parts, photos, files.distinct().filterNot { it in photos || it in sent }.take(6), contexts, fromCard = card != null, attached = attached)
+    return MessageModel(parts, photos, files.distinct().filterNot { it in photos || it in sent }.take(if (user) 6 else REPLY_FILE_CANDIDATE_LIMIT), contexts, fromCard = card != null, attached = attached)
 }
 
 internal fun messageParts(text: String, from: String? = null): List<MessagePart> = messageModel(text, from).parts
@@ -612,4 +612,24 @@ internal fun workNow(res: Resources, steps: List<WorkItem>, names: ToolNames = T
         is WorkItem.Narration -> Unit
     }
     return null
+}
+
+private val legacyCompactionRecoveryTitles = setOf(
+    "Compaction recovery",
+    "压缩恢复块", // i18n-ignore: canonical persisted prompt title
+    "圧縮後の復元", // i18n-ignore: canonical persisted prompt title
+)
+
+/**
+ * Whether [this] is a hub compaction-recovery block rather than user-picked context (#27061, #27124).
+ * Drops both the explicit `compaction-recovery` kind and the legacy `context` header with a nonblank
+ * `checkpoint`, absent `url`, and either an absent or canonical recovery title.
+ */
+internal fun MessageContext.isCompactionRecoveryContext(): Boolean {
+    val normalizedKind = kind.ifBlank { "context" }
+    if (normalizedKind == "compaction-recovery") return true
+    if (normalizedKind != "context" || url != null) return false
+    val checkpoint = attributes["checkpoint"]?.trim()
+    if (checkpoint.isNullOrEmpty()) return false
+    return title.isEmpty() || title in legacyCompactionRecoveryTitles
 }

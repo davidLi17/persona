@@ -18,6 +18,7 @@ import persona.core.contracts.api.*
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.domain.models.ModelPanel
+import persona.core.domain.models.ModelVariantGroups
 import persona.core.domain.models.OrchestratorModelLogic
 
 /**
@@ -1123,23 +1124,41 @@ private fun ModelProfilePickerSheets(
             val effectiveModelId = current.model.trim().ifEmpty {
                 resolvedBinding?.model ?: catalogPurpose?.effective?.model.orEmpty()
             }
-            val efforts = filteredEffortLevels(
-                modelId = effectiveModelId,
+            val resolvedEfforts = resolvedBinding?.takeIf { it.model == effectiveModelId }?.modelEfforts
+            val binding = ModelVariantGroups.launcherBindingState(
                 models = list?.models.orEmpty(),
-                resolvedEfforts = resolvedBinding?.modelEfforts,
-                currentEffort = current.effort,
+                model = current.model,
+                effort = current.effort,
+                followedModel = resolvedBinding?.model ?: catalogPurpose?.effective?.model.orEmpty(),
+                followedEffort = resolvedBinding?.effort ?: catalogPurpose?.effective?.effort.orEmpty(),
+                allowed = ModelProfileRules.EFFORT_LEVELS,
+                effortRule = list?.effortRule,
             )
+            val efforts = if (binding.folded) {
+                binding.choices
+            } else {
+                filteredEffortLevels(
+                    modelId = effectiveModelId,
+                    models = list?.models.orEmpty(),
+                    resolvedEfforts = resolvedEfforts,
+                    currentEffort = current.effort,
+                )
+            }
             val savedEffortBlank = profile?.purposes?.get(purposeId)?.effort.isNullOrBlank()
             val sameProviderAndModel = current.provider.trim() == (profile?.purposes?.get(purposeId)?.provider.orEmpty()) &&
                 current.model.trim() == (profile?.purposes?.get(purposeId)?.model.orEmpty())
-            val defaultEffort = resolvedDefaultEffort(
-                modelId = effectiveModelId,
-                models = list?.models.orEmpty(),
-                resolved = if (savedEffortBlank && sameProviderAndModel) profileResolved else catalogPurpose?.effectiveResolved?.takeIf {
-                    catalogPurpose.override.effort.isNullOrBlank() && current.provider.isEmpty() && current.model.isEmpty()
-                },
-                localDefault = list?.localDefault,
-            )
+            val defaultEffort = if (binding.folded) {
+                binding.defaultEffort
+            } else {
+                resolvedDefaultEffort(
+                    modelId = effectiveModelId,
+                    models = list?.models.orEmpty(),
+                    resolved = if (savedEffortBlank && sameProviderAndModel) profileResolved else catalogPurpose?.effectiveResolved?.takeIf {
+                        catalogPurpose.override.effort.isNullOrBlank() && current.provider.isEmpty() && current.model.isEmpty()
+                    },
+                    localDefault = list?.localDefault,
+                )
+            }
             val actions = listOf(
                 JAction(
                     followDefaultEffortLabel(
@@ -1148,14 +1167,20 @@ private fun ModelProfilePickerSheets(
                         baseResId = R.string.settings_model_profiles_purpose_follow_default,
                         formattedResId = R.string.settings_model_profiles_purpose_follow_default_value,
                     ),
-                    checked = current.effort.isEmpty(),
-                    onClick = { onUpdatePurpose(purposeId) { it.copy(effort = "") } },
+                    checked = binding.value.isEmpty(),
+                    onClick = {
+                        val patch = binding.pickEffort("")
+                        onUpdatePurpose(purposeId) { it.copy(model = patch.model ?: it.model, effort = patch.effort ?: "") }
+                    },
                 )
             ) + efforts.map { level ->
                 JAction(
                     effortDisplayLabel(res, level),
-                    checked = current.effort == level,
-                    onClick = { onUpdatePurpose(purposeId) { it.copy(effort = level) } },
+                    checked = binding.value == level,
+                    onClick = {
+                        val patch = binding.pickEffort(level)
+                        onUpdatePurpose(purposeId) { it.copy(model = patch.model ?: it.model, effort = patch.effort ?: level) }
+                    },
                 )
             }
             JActionSheet(actions, onDismiss = onDismiss, title = stringResource(R.string.settings_src_model_effort))
@@ -1211,19 +1236,37 @@ private fun ModelProfilePickerSheets(
             val effectiveModelId = current?.model?.trim().orEmpty().ifEmpty {
                 resolvedBinding?.model.orEmpty()
             }
-            val efforts = filteredEffortLevels(
-                modelId = effectiveModelId,
+            val resolvedEfforts = resolvedBinding?.takeIf { it.model == effectiveModelId }?.modelEfforts
+            val binding = ModelVariantGroups.launcherBindingState(
                 models = list?.models.orEmpty(),
-                resolvedEfforts = resolvedBinding?.modelEfforts,
-                currentEffort = current?.effort,
+                model = current?.model.orEmpty(),
+                effort = current?.effort.orEmpty(),
+                followedModel = resolvedBinding?.model.orEmpty(),
+                followedEffort = resolvedBinding?.effort.orEmpty(),
+                allowed = ModelProfileRules.EFFORT_LEVELS,
+                effortRule = list?.effortRule,
             )
+            val efforts = if (binding.folded) {
+                binding.choices
+            } else {
+                filteredEffortLevels(
+                    modelId = effectiveModelId,
+                    models = list?.models.orEmpty(),
+                    resolvedEfforts = resolvedEfforts,
+                    currentEffort = current?.effort,
+                )
+            }
             val savedTierEffortBlank = tierName.takeIf(String::isNotEmpty)?.let { profile?.tiers?.get(it)?.effort.isNullOrBlank() } ?: true
-            val defaultEffort = resolvedDefaultEffort(
-                modelId = effectiveModelId,
-                models = list?.models.orEmpty(),
-                resolved = resolvedBinding?.takeIf { savedTierEffortBlank && current?.model.orEmpty() == resolvedBinding.model.orEmpty() },
-                localDefault = list?.localDefault,
-            )
+            val defaultEffort = if (binding.folded) {
+                binding.defaultEffort
+            } else {
+                resolvedDefaultEffort(
+                    modelId = effectiveModelId,
+                    models = list?.models.orEmpty(),
+                    resolved = resolvedBinding?.takeIf { savedTierEffortBlank && current?.model.orEmpty() == resolvedBinding.model.orEmpty() },
+                    localDefault = list?.localDefault,
+                )
+            }
             val actions = listOf(
                 JAction(
                     followDefaultEffortLabel(
@@ -1232,14 +1275,20 @@ private fun ModelProfilePickerSheets(
                         baseResId = R.string.settings_model_profiles_purpose_follow_default,
                         formattedResId = R.string.settings_model_profiles_purpose_follow_default_value,
                     ),
-                    checked = current?.effort.isNullOrEmpty(),
-                    onClick = { onUpdateTier(tierKey) { it.copy(effort = "") } },
+                    checked = binding.value.isEmpty(),
+                    onClick = {
+                        val patch = binding.pickEffort("")
+                        onUpdateTier(tierKey) { it.copy(model = patch.model ?: it.model, effort = patch.effort ?: "") }
+                    },
                 )
             ) + efforts.map { level ->
                 JAction(
                     effortDisplayLabel(res, level),
-                    checked = current?.effort == level,
-                    onClick = { onUpdateTier(tierKey) { it.copy(effort = level) } },
+                    checked = binding.value == level,
+                    onClick = {
+                        val patch = binding.pickEffort(level)
+                        onUpdateTier(tierKey) { it.copy(model = patch.model ?: it.model, effort = patch.effort ?: level) }
+                    },
                 )
             }
             JActionSheet(actions, onDismiss = onDismiss, title = stringResource(R.string.settings_src_model_effort))
@@ -1303,11 +1352,26 @@ private fun ModelProfilePickerSheets(
                                 prev.provider.ifEmpty { catalogPurpose?.effective?.provider },
                                 providers,
                             )
-                            prev.copy(
-                                model = picked,
-                                effort = if (isOrch) "" else prev.effort,
-                                orchestrator = if (isOrch) prev.orchestrator else null,
-                            )
+                            if (isOrch) {
+                                prev.copy(model = picked, effort = "", orchestrator = prev.orchestrator)
+                            } else if (picked.isBlank()) {
+                                prev.copy(model = "", orchestrator = null)
+                            } else {
+                                val binding = ModelVariantGroups.launcherBindingState(
+                                    models = list.models,
+                                    model = prev.model,
+                                    effort = prev.effort,
+                                    followedModel = inherited,
+                                    allowed = ModelProfileRules.EFFORT_LEVELS,
+                                    effortRule = list.effortRule,
+                                )
+                                val patch = binding.pickModel(picked)
+                                prev.copy(
+                                    model = patch.model ?: picked,
+                                    effort = patch.effort ?: prev.effort,
+                                    orchestrator = null,
+                                )
+                            }
                         }
                     },
                     onRefresh = { onRefreshModels(req) },
@@ -1338,11 +1402,26 @@ private fun ModelProfilePickerSheets(
                             }
                             val effectiveModel = picked.ifEmpty { fallbackModel }
                             val isOrch = isOrchestratorModelForProvider(effectiveModel, "launcher.${prev.launcher}", providers)
-                            prev.copy(
-                                model = picked,
-                                effort = if (isOrch) "" else prev.effort,
-                                orchestrator = if (isOrch) prev.orchestrator else null,
-                            )
+                            if (isOrch) {
+                                prev.copy(model = picked, effort = "", orchestrator = prev.orchestrator)
+                            } else if (picked.isBlank()) {
+                                prev.copy(model = "", orchestrator = null)
+                            } else {
+                                val binding = ModelVariantGroups.launcherBindingState(
+                                    models = list.models,
+                                    model = prev.model,
+                                    effort = prev.effort,
+                                    followedModel = inherited,
+                                    allowed = ModelProfileRules.EFFORT_LEVELS,
+                                    effortRule = list.effortRule,
+                                )
+                                val patch = binding.pickModel(picked)
+                                prev.copy(
+                                    model = patch.model ?: picked,
+                                    effort = patch.effort ?: prev.effort,
+                                    orchestrator = null,
+                                )
+                            }
                         }
                     },
                     onRefresh = { onRefreshModels(req) },
@@ -1404,7 +1483,15 @@ private fun ProfilePurposeEditorCard(
             val providerLabel = entry.provider.takeIf(String::isNotBlank)?.let { pid ->
                 providers.firstOrNull { it.id == pid }?.displayName ?: pid
             } ?: stringResource(R.string.settings_model_profiles_purpose_follow_default)
-            val effortLabel = entry.effort.takeIf(String::isNotBlank)?.let { effortDisplayLabel(res, it) }
+            val purposeBinding = ModelVariantGroups.launcherBindingState(
+                models = list?.models.orEmpty(),
+                model = entry.model,
+                effort = entry.effort,
+                followedModel = resolvedInherited,
+                allowed = ModelProfileRules.EFFORT_LEVELS,
+                effortRule = list?.effortRule,
+            )
+            val effortLabel = purposeBinding.value.takeIf(String::isNotBlank)?.let { effortDisplayLabel(res, it) }
                 ?: stringResource(R.string.settings_model_profiles_purpose_follow_default)
             val modeLabel = entry.permissionMode.takeIf(String::isNotBlank)?.let { permissionModeDisplayLabel(res, it) }
                 ?: stringResource(R.string.settings_model_profiles_purpose_follow_default)
@@ -1429,6 +1516,7 @@ private fun ProfilePurposeEditorCard(
             }
             ProfileModelField(
                 value = entry.model,
+                resolvedModelId = purposeBinding.model.ifBlank { entry.model },
                 inheritedModel = inheritedModel,
                 defaultLabel = stringResource(R.string.settings_model_profiles_purpose_follow_default),
                 providerName = providerObj?.displayName ?: providerId,
@@ -1499,7 +1587,15 @@ private fun ProfileTierEditorCard(
     val launcherLabel = tier.launcher.takeIf(String::isNotBlank)?.let { l ->
         providers.firstOrNull { it.id == "launcher.$l" }?.displayName ?: l
     } ?: stringResource(R.string.settings_model_profiles_tier_launcher_placeholder)
-    val effortLabel = tier.effort.takeIf(String::isNotBlank)?.let { effortDisplayLabel(res, it) }
+    val tierBinding = ModelVariantGroups.launcherBindingState(
+        models = list?.models.orEmpty(),
+        model = tier.model,
+        effort = tier.effort,
+        followedModel = inheritedModel,
+        allowed = ModelProfileRules.EFFORT_LEVELS,
+        effortRule = list?.effortRule,
+    )
+    val effortLabel = tierBinding.value.takeIf(String::isNotBlank)?.let { effortDisplayLabel(res, it) }
         ?: stringResource(R.string.settings_model_profiles_purpose_follow_default)
     val speedLabel = tierSpeedDisplayLabel(res, tier.speed)
     val modeLabel = tier.permissionMode.takeIf(String::isNotBlank)?.let { permissionModeDisplayLabel(res, it) }
@@ -1536,6 +1632,7 @@ private fun ProfileTierEditorCard(
         }
         ProfileModelField(
             value = tier.model,
+            resolvedModelId = tierBinding.model.ifBlank { tier.model },
             inheritedModel = inheritedModel,
             defaultLabel = stringResource(R.string.settings_src_model_provider_default),
             providerName = tierProvider?.displayName ?: tier.launcher,
@@ -1598,6 +1695,7 @@ private fun ProfileModelField(
     onPickSheet: () -> Unit,
     onChange: (String) -> Unit,
     onRetry: (() -> Unit)?,
+    resolvedModelId: String = value,
 ) {
     if (list?.locked != null) {
         JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.xs)) {
@@ -1612,7 +1710,9 @@ private fun ProfileModelField(
             )
         }
     } else if (list != null && list.models.isNotEmpty()) {
-        val picked = list.models.firstOrNull { it.id == value }
+        val foldedModels = ModelVariantGroups.foldLauncherModels(list.models)
+        val picked = if (value.isNotEmpty()) ModelVariantGroups.exactModelMatch(foldedModels, value) else null
+        val foldedPicked = picked != null && ModelVariantGroups.isFoldedLauncherModel(picked)
         val defaultDetail = inheritedModel.takeIf(String::isNotBlank)
             ?: list.models.firstOrNull { it.isDefault }?.let { it.resolved?.takeIf(String::isNotBlank) ?: it.label }
         JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.xs)) {
@@ -1620,6 +1720,7 @@ private fun ProfileModelField(
                 title = stringResource(R.string.settings_src_model_model),
                 value = picked?.label ?: value.ifEmpty { defaultLabel },
                 subtitle = when {
+                    foldedPicked -> resolvedModelId.ifBlank { value }
                     picked != null -> picked.detailLine()
                     value.isNotEmpty() -> stringResource(R.string.settings_src_model_not_listed)
                     else -> defaultDetail
@@ -1701,5 +1802,6 @@ private fun ProfileModelSheet(
         custom = true,
         acceptsCustomId = { ModelPanel.typedModelId(it) != null },
         suggestCustomId = { ModelPanel.suggestModelId(it, list.models) },
+        foldVariants = true,
     )
 }
