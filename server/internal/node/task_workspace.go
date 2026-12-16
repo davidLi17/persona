@@ -563,6 +563,7 @@ func (n *Node) taskWorkspace(ctx context.Context, method string, raw, start json
 			}
 			result.Error = e.inspectIdleWorkspace(ctx)
 			result.IdleChecked = result.Error == nil
+			result.CheckoutGone = result.IdleChecked
 			return result, nil
 		}
 		if j.State == "ready" || req.CheckIdle {

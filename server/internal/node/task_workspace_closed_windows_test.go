@@ -1,6 +1,7 @@
 package node
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,7 +62,7 @@ func TestClosedWorkspaceCleanupPreservesRenamedAndDetachedCommits(t *testing.T) 
 }
 
 func TestClosedWorkspaceExternalRemoval(t *testing.T) {
-	for _, mode := range []string{"missing", "empty", "registered", "content", "changed"} {
+	for _, mode := range []string{"missing", "empty", "failed_missing", "registered", "content", "changed"} {
 		t.Run(mode, func(t *testing.T) {
 			home := workspaceTemp(t)
 			engine := &workspaceReplacementHost{bareHost: bareHost{kind: host.Herdr}}
@@ -81,7 +82,22 @@ func TestClosedWorkspaceExternalRemoval(t *testing.T) {
 			} else {
 				workspaceGit(t, repo, "worktree", "remove", "--", root)
 			}
-			if mode != "missing" {
+			if mode == "failed_missing" {
+				path, journal := workspaceJournalAt(t, n, req.WorkspaceID)
+				journal.State = "failed"
+				journal.Identities = map[string]string{}
+				journal.Repositories[0].State = "source_ready"
+				journal.Error = taskworkspace.Failure("git_layout_mismatch", "worktree", req.OperationID, "local", root)
+				journal.Repositories[0].Error = journal.Error
+				data, err := json.Marshal(journal)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode != "missing" && mode != "failed_missing" {
 				if err := os.Mkdir(root, 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -100,14 +116,23 @@ func TestClosedWorkspaceExternalRemoval(t *testing.T) {
 				if observed.Error == nil {
 					t.Fatal("unexpected successful inspection")
 				}
-			} else if observed.Error != nil || !observed.IdleChecked || taskworkspace.ValidateReady(observed) != nil {
+			} else if observed.Error != nil || !observed.IdleChecked || mode != "failed_missing" && taskworkspace.ValidateReady(observed) != nil {
 				t.Fatal(observed)
+			}
+			if mode == "failed_missing" {
+				var attestation struct {
+					CheckoutGone bool `json:"checkout_gone"`
+				}
+				data, _ := json.Marshal(observed)
+				if err := json.Unmarshal(data, &attestation); err != nil || !attestation.CheckoutGone {
+					t.Fatal("missing checkout has no fresh attestation", err)
+				}
 			}
 			if mode == "changed" {
 				keep()
 			}
 			got := workspaceCall(t, n, "cleanup", req)
-			if mode == "missing" || mode == "empty" {
+			if mode == "missing" || mode == "empty" || mode == "failed_missing" {
 				if got.State != "removed" || got.Error != nil || got.Cleanup == nil || !got.Cleanup.Removed {
 					t.Fatal(got)
 				}
@@ -115,7 +140,7 @@ func TestClosedWorkspaceExternalRemoval(t *testing.T) {
 			} else if got.State == "removed" || got.Error == nil {
 				t.Fatal(got)
 			}
-			if mode != "missing" {
+			if mode != "missing" && mode != "failed_missing" {
 				if _, err := os.Stat(root); err != nil {
 					t.Fatal(err)
 				}

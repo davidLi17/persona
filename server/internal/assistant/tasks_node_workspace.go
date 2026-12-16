@@ -353,12 +353,15 @@ func (s *Service) inspectCrossHostWorkspace(ctx context.Context, old *taskworksp
 		observed.Cleanup != nil || (observed.State != "ready" && observed.State != "cancelled" && observed.State != "failed") {
 		return observed, taskworkspace.Failure("operation_unknown", "inspect", old.OperationID, "", old.Plan.RootPath)
 	}
-	// Require a complete checkout even when it has already been cancelled.
-	check := observed
-	check.Plan = old.Plan
-	check.State = "ready"
-	if err := taskworkspace.ValidateReady(check); err != nil {
-		return observed, err
+	// A failed preparation need not have a complete checkout once the Node has
+	// positively observed its absence. Cleanup still rechecks under its locks.
+	if !req.ClosedCleanup || !observed.CheckoutGone {
+		check := observed
+		check.Plan = old.Plan
+		check.State = "ready"
+		if err := taskworkspace.ValidateReady(check); err != nil {
+			return observed, err
+		}
 	}
 	for _, repo := range observed.Repositories {
 		if repo.Error != nil {

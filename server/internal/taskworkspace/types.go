@@ -126,7 +126,9 @@ type Launch struct {
 }
 type Record struct {
 	// IdleChecked acknowledges the strict inspection request on this reply only.
-	IdleChecked         bool                 `json:"idle_checked,omitempty"`
+	IdleChecked bool `json:"idle_checked,omitempty"`
+	// CheckoutGone is a fresh closed-cleanup observation, never permission to skip cleanup's recheck.
+	CheckoutGone        bool                 `json:"checkout_gone,omitempty"`
 	Launch              *Launch              `json:"launch,omitempty"`
 	SchemaVersion       int                  `json:"schema_version"`
 	WorkspaceID         string               `json:"workspace_id"`

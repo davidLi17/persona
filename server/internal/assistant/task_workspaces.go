@@ -230,13 +230,17 @@ func (s *Service) retireFailedBackendWorkspace(ctx context.Context, st taskWorks
 
 // InspectBackendWorkspace preserves the distinction between persisted business
 // state and live Node observations, including an unavailable or unknown outcome.
-func (s *Service) InspectBackendWorkspace(ctx context.Context, id, op string) (BackendWorkspaceInspection, error) {
+func (s *Service) InspectBackendWorkspace(ctx context.Context, id, op string, closedCleanup ...bool) (BackendWorkspaceInspection, error) {
 	_, r, err := s.backendWorkspace(ctx, id, op)
 	if err != nil {
 		return BackendWorkspaceInspection{}, err
 	}
 	view := BackendWorkspaceInspection{Workspace: r}
-	result, err := s.backendWorkspaceCall(ctx, "inspect", r.Request())
+	req := r.Request()
+	if len(closedCleanup) > 0 && closedCleanup[0] {
+		req.CheckIdle, req.ClosedCleanup = true, true
+	}
+	result, err := s.backendWorkspaceCall(ctx, "inspect", req)
 	if err != nil {
 		view.Error = err.(*taskworkspace.Problem)
 		return view, nil
@@ -281,7 +285,7 @@ func (s *Service) CleanupBackendWorkspace(ctx context.Context, id, op string, fo
 		}
 	}
 	if slices.ContainsFunc(r.Uses, func(use string) bool { return strings.HasPrefix(use, "launch_") }) {
-		if err := s.releaseStoppedBackendUses(ctx, r, ""); err != nil {
+		if err := s.releaseStoppedBackendUses(ctx, r, "", len(closedBefore) > 0); err != nil {
 			return r, err
 		}
 		_, r, err = s.backendWorkspace(ctx, id, op)

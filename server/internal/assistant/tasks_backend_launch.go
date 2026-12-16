@@ -557,13 +557,13 @@ func (s *Service) releaseUnusedBackendStart(ctx context.Context, t *PlanTask) {
 	}
 }
 
-func (s *Service) releaseStoppedBackendUses(ctx context.Context, r *taskworkspace.Record, keep string) error {
+func (s *Service) releaseStoppedBackendUses(ctx context.Context, r *taskworkspace.Record, keep string, closedCleanup ...bool) error {
 	for _, use := range r.Uses {
 		if use == keep || !strings.HasPrefix(use, "launch_") {
 			continue
 		}
 		// Only release a positively identified stopped session. A preparing start can still dispatch.
-		view, err := s.InspectBackendWorkspace(ctx, r.Plan.Source.TodoID, r.OperationID)
+		view, err := s.InspectBackendWorkspace(ctx, r.Plan.Source.TodoID, r.OperationID, closedCleanup...)
 		if err != nil {
 			return err
 		}
