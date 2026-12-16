@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -32,10 +33,7 @@ func (n *Node) copyFiles(ctx context.Context, paths []string, cwd, dir, conflict
 	if err != nil {
 		return nil, err
 	}
-	shownDir := strings.TrimSpace(dir)
-	if s := strings.TrimRight(shownDir, "/"); s != "" {
-		shownDir = s
-	}
+	shownDir := nodekit.TrimTrailingSlashKeepSpace(dir)
 	type source struct {
 		shown, real string
 		info        os.FileInfo
@@ -65,7 +63,11 @@ func (n *Node) copyFiles(ctx context.Context, paths []string, cwd, dir, conflict
 		if _, err := os.Lstat(filepath.Join(realDir, name)); err == nil && conflict == "" {
 			return nil, errExists(name)
 		}
-		sources = append(sources, source{shown: strings.TrimSpace(p), real: real, info: info})
+		shown := p
+		if strings.TrimSpace(shown) == "" {
+			shown = ""
+		}
+		sources = append(sources, source{shown: shown, real: real, info: info})
 	}
 	// Everything counted first: a copy too big is refused before a byte is written.
 	files, total := 0, int64(0)

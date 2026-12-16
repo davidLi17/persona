@@ -43,6 +43,8 @@ var checkpointDefaults = checkpointLimits{
 	keep:             20,
 }
 
+var checkpointRefTimeout = 10 * time.Second
+
 type checkpointTracker struct {
 	mu      sync.Mutex
 	status  map[string]string
@@ -497,20 +499,23 @@ func (n *Node) captureCheckpoint(ctx context.Context, cwd, session string, turn 
 			}
 		}()
 	}
-	// Objects are in the repository before the ref exists: a reader can never resolve the ref to a missing blob. If
-	// update-ref fails, the deferred cleanup removes the pack we published.
+	// Publish objects first. Remove the pack only when the ref is known not to need it:
+	// a failed update-ref may already have committed its transaction.
 	if err := ctx.Err(); err != nil {
 		return fail("timed out")
 	}
 	ref := checkpointRefName(session, turn)
-	zero := strings.Repeat("0", len(commit))
-	if _, err := gitWithEnv(ctx, root, nil, "update-ref", ref, commit, zero); err != nil {
+	keep, err := createCheckpointRef(ctx, gitWithEnv, root, ref, commit, checkpointRefTimeout)
+	published = published && !keep
+	if err != nil {
 		return fail(checkpointErrReason(ctx, err))
 	}
-	published = false
-	if err := n.pruneCheckpointRefs(ctx, root, session, cfg.keep); err != nil {
+	pctx, pcancel := context.WithTimeout(context.WithoutCancel(ctx), checkpointRefTimeout)
+	defer pcancel()
+	if err := n.pruneCheckpointRefs(pctx, root, session, cfg.keep); err != nil {
 		n.logf("checkpoint %s: prune: %v", checkpointSessionLabel(session), err)
 	}
+	dropBrokenCheckpointRefsOnce(ctx, gitWithEnv, gitWithEnvInput, root, commonDir, n.logf)
 	return checkpointResult{Ref: ref, Hash: commit, Turn: turn}, nil
 }
 

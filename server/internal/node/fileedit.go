@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -36,10 +37,7 @@ func errNotFound(path string) error {
 }
 
 func (n *Node) entry(path, cwd string) (editEntry, error) {
-	shown := strings.TrimSpace(path)
-	if s := strings.TrimRight(shown, "/"); s != "" {
-		shown = s
-	}
+	shown, _ := nodekit.ExactPathTrimSlash(path) // blank keeps the existing cwd default
 	abs := n.expandPath(shown, cwd)
 	if abs == "" {
 		return editEntry{}, errors.New("empty path")
@@ -204,10 +202,7 @@ func (n *Node) moveFiles(paths []string, cwd, dir, conflict string) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	shownDir := strings.TrimSpace(dir)
-	if s := strings.TrimRight(shownDir, "/"); s != "" {
-		shownDir = s
-	}
+	shownDir := nodekit.TrimTrailingSlashKeepSpace(dir)
 	entries := make([]editEntry, 0, len(paths))
 	names := map[string]bool{}
 	for _, p := range paths {
