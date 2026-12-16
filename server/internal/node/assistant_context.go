@@ -531,8 +531,10 @@ func (n *Node) assistantContextForCwd(id, cwd, query string) contextAnswer {
 		}
 		params["query"] = q
 	}
-	if err := n.peer.Call(ctx, "assistant.context", params, &res); err != nil {
-		n.logger.Printf("assistant context: %v", err)
+	started := time.Now()
+	err := n.peer.Call(ctx, "assistant.context", params, &res)
+	n.logger.Printf("assistant: live snapshot source=hub elapsed=%s ok=%t timeout=%t", time.Since(started).Round(time.Millisecond), err == nil, ctx.Err() == context.DeadlineExceeded)
+	if err != nil {
 		return contextAnswer{requested: true, requestedRecoveryID: st.RecoveryPending}
 	}
 	if res.CompactInstructions != "" {

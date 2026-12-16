@@ -3,6 +3,8 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +18,7 @@ import (
 
 func (h *Manager) assistantAppCall(ctx context.Context, p assistantwire.AppCall) (any, error) {
 	var a struct {
+		Cached    bool     `json:"cached"`
 		MachineID string   `json:"machine_id"`
 		Names     []string `json:"names"`
 		TZ        string   `json:"tz"`
@@ -41,6 +44,9 @@ func (h *Manager) assistantAppCall(ctx context.Context, p assistantwire.AppCall)
 		}
 		return map[string]any{"connectors": signedIn, "clis": clis, "lark_cli": h.cfg != nil && h.cfg.Lark.CLI != nil}, nil
 	case assistantwire.AppConnectors + " " + assistantwire.ConnectorsSnapshots:
+		if a.Cached {
+			return h.cachedConnectorSnapshots(ctx, a.TZ), nil
+		}
 		return map[string]any{"snapshots": h.connectorSnapshots(ctx, a.TZ)}, nil
 	case assistantwire.AppConnectors + " " + assistantwire.ConnectorsLarkReply:
 		return h.observeLarkReply(ctx, p.Params)
@@ -89,11 +95,11 @@ func (h *Manager) connectorSnapshots(ctx context.Context, tz string) []connector
 	if tz == "" {
 		tz = h.userLocation().String()
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, connectorTimeout)
 	defer cancel()
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	for _, c := range h.connectors.All() {
+	for slot, c := range h.connectors.All() {
 		sn, ok := connector.As[connector.Snapshot](c)
 		if !ok || connector.StatusOf(ctx, c).State != connector.StateOK {
 			continue
@@ -101,7 +107,7 @@ func (h *Manager) connectorSnapshots(ctx context.Context, tz string) []connector
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			d, err := sn.Snapshot(ctx, tz)
+			d, err := h.readConnectorSnapshot(ctx, sn, tz, slot)
 			if err != nil {
 				return
 			}
@@ -112,6 +118,223 @@ func (h *Manager) connectorSnapshots(ctx context.Context, tz string) []connector
 	}
 	wg.Wait()
 	return out
+}
+
+const (
+	connectorFresh     = 45 * time.Second
+	connectorExpiry    = 5 * time.Minute
+	connectorRetry     = 5 * time.Second
+	connectorFirstWait = 100 * time.Millisecond
+	connectorTimeout   = 3 * time.Second
+)
+
+// The manager owns the only copy across turns. Refreshes are demand driven,
+// independent of both the caller's lifetime and other connectors' deadlines.
+type snapshotCache struct {
+	mu      sync.Mutex
+	seq     uint64
+	entries map[string]*snapshotEntry
+}
+
+type snapshotEntry struct {
+	source             connector.Connector
+	account, via, zone string
+	seq                uint64
+	done               chan struct{}
+	cancel             context.CancelFunc
+	data               connector.SnapshotData
+	at, retry          time.Time
+}
+
+func (c *snapshotCache) dropLocked(id string) {
+	if e := c.entries[id]; e != nil && e.cancel != nil {
+		e.cancel()
+	}
+	delete(c.entries, id)
+}
+
+func (c *snapshotCache) forget(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dropLocked(id)
+}
+
+func (c *snapshotCache) forgetExtension(extension string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id, e := range c.entries {
+		src, ok := e.source.(connector.IdentifiedConnector)
+		if !ok {
+			continue
+		}
+		if identity, ok := src.ExtensionIdentity(); ok && identity.Extension == extension {
+			c.dropLocked(id)
+		}
+	}
+}
+
+func (e *snapshotEntry) matches(src connector.Connector, st connector.Status, zone string) bool {
+	return e != nil && reflect.ValueOf(e.source) == reflect.ValueOf(src) &&
+		e.account == st.Account && e.via == st.Via && e.zone == zone && !st.LoginRefused &&
+		(st.State == connector.StateOK || st.State == connector.StateRateLimited || st.State == connector.StateError)
+}
+
+func (h *Manager) cachedConnectorSnapshots(ctx context.Context, zone string) map[string]any {
+	if zone == "" {
+		zone = h.userLocation().String()
+	}
+	cache := &h.snapshots
+	cache.mu.Lock()
+	cold := cache.entries == nil
+	if cold {
+		cache.entries = make(map[string]*snapshotEntry)
+	}
+	var first []<-chan struct{}
+	var order []string
+	seen := make(map[string]bool)
+	// The registry and program status are in memory. Only Snapshot calls
+	// cross into connector programs and those always run outside the lock.
+	for slot, src := range h.connectors.All() {
+		sn, ok := connector.As[connector.Snapshot](src)
+		if !ok {
+			continue
+		}
+		id, st := src.ID(), connector.StatusOf(ctx, src)
+		e := cache.entries[id]
+		if !e.matches(src, st, zone) {
+			cache.dropLocked(id)
+			if st.State != connector.StateOK || st.LoginRefused {
+				continue
+			}
+			e = &snapshotEntry{source: src, account: st.Account, via: st.Via, zone: zone}
+			cache.entries[id] = e
+		}
+		order = append(order, id)
+		seen[id] = true
+		if st.State != connector.StateOK || e.done != nil || time.Since(e.at) < connectorFresh || time.Now().Before(e.retry) {
+			continue
+		}
+		parent := h.ctx
+		if parent == nil {
+			parent = context.Background()
+		}
+		read, cancel := context.WithTimeout(parent, connectorTimeout)
+		cache.seq++
+		e.seq, e.done, e.cancel = cache.seq, make(chan struct{}), cancel
+		if cold {
+			first = append(first, e.done)
+		}
+		go h.refreshSnapshot(read, cancel, id, sn, zone, slot, e.seq, e.done)
+	}
+	for id := range cache.entries {
+		if !seen[id] {
+			cache.dropLocked(id)
+		}
+	}
+	if len(first) != 0 {
+		cache.mu.Unlock()
+		wait, cancel := context.WithTimeout(ctx, connectorFirstWait)
+	waitFirst:
+		for _, done := range first {
+			select {
+			case <-done:
+			case <-wait.Done():
+				break waitFirst
+			}
+		}
+		cancel()
+		cache.mu.Lock()
+	}
+	defer cache.mu.Unlock()
+
+	out := []connector.SnapshotData{}
+	result := map[string]any{}
+	now := time.Now()
+	for _, id := range order {
+		e := cache.entries[id]
+		if e == nil || e.zone != zone {
+			continue
+		}
+		if cold {
+			// Account or switch may have changed during the first wait.
+			src := h.connectors.Get(id)
+			if src == nil || !e.matches(src, connector.StatusOf(ctx, src), zone) {
+				cache.dropLocked(id)
+				continue
+			}
+		}
+		age := now.Sub(e.at)
+		if age >= connectorExpiry {
+			e.data = connector.SnapshotData{}
+			result["pending"] = true
+			continue
+		}
+		out = append(out, e.data)
+		if age >= connectorFresh {
+			// Merged sections carry the oldest contributing update.
+			for key, used := range map[string]bool{"chats_as_of": e.data.Chats != nil, "calendar_as_of": e.data.Meetings != nil} {
+				if old, ok := result[key].(time.Time); used && (!ok || e.at.Before(old)) {
+					result[key] = e.at
+				}
+			}
+		}
+	}
+	result["snapshots"] = out
+	return result
+}
+
+func (h *Manager) refreshSnapshot(ctx context.Context, cancel context.CancelFunc, id string, sn connector.Snapshot, zone string, slot int, seq uint64, done chan struct{}) {
+	defer close(done)
+	defer cancel()
+	data, err := h.readConnectorSnapshot(ctx, sn, zone, slot)
+	cache := &h.snapshots
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	e := cache.entries[id]
+	if e == nil || e.seq != seq {
+		return
+	}
+	e.done, e.cancel = nil, nil
+	src := h.connectors.Get(id)
+	if src == nil || !e.matches(src, connector.StatusOf(ctx, src), zone) {
+		cache.dropLocked(id)
+		return
+	}
+	if err != nil {
+		e.retry = time.Now().Add(connectorRetry)
+		return
+	}
+	// Empty is authoritative too. Never merge an earlier successful list.
+	e.data, e.at, e.retry = data, time.Now(), time.Time{}
+}
+
+// Never log connector payloads, identities or error text here.
+func (h *Manager) readConnectorSnapshot(ctx context.Context, sn connector.Snapshot, tz string, slot int) (connector.SnapshotData, error) {
+	start := time.Now()
+	type reply struct {
+		data connector.SnapshotData
+		err  error
+	}
+	result := make(chan reply, 1)
+	go func() {
+		data, err := sn.Snapshot(ctx, tz)
+		result <- reply{data, err}
+	}()
+	var r reply
+	select {
+	case r = <-result:
+	case <-ctx.Done():
+	}
+	// A reply and its deadline may become ready at the same instant.
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		r.err = context.DeadlineExceeded
+	} else if ctx.Err() != nil {
+		r.err = ctx.Err()
+	}
+	if h.opts.Logf != nil {
+		h.logf("assistant: live snapshot source=connector[%d] elapsed=%s ok=%t timeout=%t", slot, time.Since(start).Round(time.Millisecond), r.err == nil, errors.Is(r.err, context.DeadlineExceeded))
+	}
+	return r.data, r.err
 }
 
 // githubLogin is the GitHub connector's account (the persona tiers' level); known false while it has not said yet. It

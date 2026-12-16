@@ -1594,9 +1594,13 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	var live string
 	commit := func() {}
 	if hasInput {
+		started := time.Now()
 		answer := <-snapc
 		if n.contextOlder(id, answer) { // an overlapping send went first with a newer read (assistant_context.go)
 			answer = n.assistantContextForCwd(id, cwd, text)
+		}
+		if answer.requested {
+			n.logger.Printf("assistant: live snapshot wait=%s available=%t", time.Since(started).Round(time.Microsecond), answer.Text != "")
 		}
 		live, commit = n.turnContext(id, answer)
 	}

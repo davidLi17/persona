@@ -190,6 +190,7 @@ type Manager struct {
 
 	mail                     Mail
 	connectors               *connector.Registry
+	snapshots                snapshotCache
 	connectorChanges         sync.Map // connector ID -> *connectorChange
 	connectorSettingsPending atomic.Bool
 	larkCLIRefreshMu         sync.Mutex

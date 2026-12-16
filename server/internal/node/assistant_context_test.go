@@ -353,3 +353,35 @@ func TestContextDeltaRecentlyNotifiedUnavailableIsNotGone(t *testing.T) {
 		t.Errorf("an empty window is not told as gone:\n%s", block)
 	}
 }
+
+func TestSplitSnapshotWaitLog(t *testing.T) {
+	n := codexTestNode(t)
+	var logs bytes.Buffer
+	n.logger = log.New(&logs, "", 0)
+	fh := withFakeHub(t, n)
+	hubAnswers(fh, map[string]any{"text": snapA + "\n- private-calendar", "revision": 100,
+		"view_errors": viewErrorsAnswer["view_errors"], "view_error_receipts": viewErrorsAnswer["view_error_receipts"]})
+	in := &stdinBuf{}
+	p := viewErrorsClaude(t, n, in)
+	if _, err := n.assistantSend(t.Context(), testThread, p.cwd, "claude", "private-query", nil, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the snapshot receipt", func() bool { return fh.ackCount() == 1 })
+	n.logger.SetOutput(io.Discard)
+	if !strings.Contains(in.String(), "private-calendar") || !strings.Contains(in.String(), "private-query") {
+		t.Fatal("missing snapshot or input")
+	}
+	for _, want := range []string{"live snapshot wait=", "source=hub elapsed="} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("missing %s", want)
+		}
+	}
+	for line := range strings.SplitSeq(logs.String(), "\n") {
+		if strings.Contains(line, "live snapshot") {
+			if strings.Contains(line, "private-") {
+				t.Fatal("snapshot timing included private text")
+			}
+			t.Log(line)
+		}
+	}
+}

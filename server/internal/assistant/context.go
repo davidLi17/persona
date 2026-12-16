@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -148,6 +149,7 @@ type contextState struct {
 	snap       *prompts.Snapshot
 	at         time.Time
 	took       time.Duration // how long the read snap came from took
+	generation uint64
 	snapping   chan struct{} // closed when the snapshot being taken is in
 	rev        contextRevisions
 	turnRecall memrecall.TurnRecallLedger
@@ -179,16 +181,28 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	cs := &s.live
 	cs.mu.Lock()
 	snap, at, took := cs.snap, cs.at, cs.took
+	source := "cache"
 	var wait chan struct{}
 	if snap == nil || time.Since(at) >= snapshotFresh {
 		if wait = cs.snapping; wait == nil {
 			wait = make(chan struct{})
 			cs.snapping = wait
-			go s.takeSnapshot(wait)
+			go s.readSnapshot(wait, cs.generation)
 		}
 	}
 	cs.mu.Unlock()
+	// The extension manager owns the only copy across turns. Check its
+	// current view even on a core hit, in parallel with the core read.
+	var external <-chan connectorView
+	var lookupDone <-chan struct{}
+	if !aggregateSnapshots() {
+		read, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer cancel()
+		lookupDone = read.Done()
+		external = s.requestConnectorView(read)
+	}
 	if wait != nil {
+		source = "fallback"
 		limit := snapshotWait
 		switch {
 		case snap == nil || time.Since(at) > snapshotStale:
@@ -199,20 +213,23 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 		if limit > 0 {
 			select {
 			case <-wait:
+				source = "refresh"
 			case <-time.After(limit):
 			case <-ctx.Done():
 			}
 		}
 		cs.mu.Lock()
-		snap = cs.snap
+		snap, at = cs.snap, cs.at
 		cs.mu.Unlock()
 	}
 	if snap == nil {
+		s.logf("assistant: live snapshot source=%s result=missing", source)
 		return "", 0
 	}
 	cfg := s.settings(ctx)
 	out := *snap
 	out.Now = time.Now().In(zoneOf(cfg.Timezone))
+	out.Zone = out.Now.Location().String()
 	out.TasksKernel = cfg.tasksKernelOn()
 	if main && !background {
 		s.addSourceSyncToSnapshot(ctx, &out)
@@ -221,6 +238,32 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 		out.ModelProfile.Lookup = lookup()
 	}
 	out.DefaultCodingAgent = s.defaultCodingAgentSummary(ctx)
+	var notice string
+	if external != nil {
+		var view connectorView
+		select {
+		case view = <-external:
+		case <-lookupDone:
+			// The core might have taken longer than the entire cache lookup.
+			// Prefer an answer already in the channel over the elapsed deadline.
+			select {
+			case view = <-external:
+			default:
+				view = connectorView{Pending: true, zone: out.Zone}
+			}
+		}
+		out.Chats, out.Calendar = nil, nil
+		if view.zone == out.Zone {
+			out.Chats, out.Calendar = snapshotChats(view.Snapshots), snapshotCalendar(view.Snapshots, out.Now)
+			notice = view.notice(out.Now.Location(), background)
+		}
+	}
+	// at is also the invalidation flag. Now records when the sources were actually read.
+	readAt := snap.Now
+	if readAt.IsZero() {
+		readAt = at
+	}
+	s.logf("assistant: live snapshot source=%s result=ok age=%s", source, time.Since(readAt).Round(time.Millisecond))
 	// The recently notified list is read live (the cached snapshot may be 45 s behind), from the log's in-memory view
 	// (never waiting for its lock), and numbered with the read: overlapping sends to one conversation may arrive out of
 	// order, and the node drops the older answer (node/assistant_context.go).
@@ -239,7 +282,7 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 	if background {
 		out = backgroundSnapshot(out)
 	}
-	return fitSnapshot(out), rev
+	return fitSnapshotWithNotice(out, notice), rev
 }
 
 // defaultCodingAgentSummary describes the configured Coding (agent.new) default for the snapshot line using stored
@@ -429,13 +472,17 @@ var snapshotOmits = []func(*prompts.SnapshotOmit){
 // changes nothing but s.Omit: s shares its lists with the cached snapshot other messages render at the same time,
 // and the free text in them was clipped where the snapshot was taken.
 func fitSnapshot(s prompts.Snapshot) string {
-	text := prompts.RenderSnapshot(s)
+	return fitSnapshotWithNotice(s, "")
+}
+
+func fitSnapshotWithNotice(s prompts.Snapshot, notice string) string {
+	text := notice + prompts.RenderSnapshot(s)
 	for _, omit := range snapshotOmits {
 		if utf8.RuneCountInString(text) <= snapshotBudget {
 			return text
 		}
 		omit(&s.Omit)
-		text = prompts.RenderSnapshot(s)
+		text = notice + prompts.RenderSnapshot(s)
 	}
 	if utf8.RuneCountInString(text) <= snapshotBudget {
 		return text
@@ -457,6 +504,17 @@ func cutSnapshot(text string) string {
 
 // takeSnapshot reads the sources and keeps the result for contextSnapshot; done is closed when it is in.
 func (s *Service) takeSnapshot(done chan struct{}) {
+	s.live.mu.Lock()
+	generation := s.live.generation
+	s.live.mu.Unlock()
+	s.readSnapshot(done, generation)
+}
+
+func aggregateSnapshots() bool {
+	return os.Getenv("PERSONA_ASSISTANT_AGGREGATE_SNAPSHOT") == "1"
+}
+
+func (s *Service) readSnapshot(done chan struct{}, generation uint64) {
 	ctx, cancel := context.WithTimeout(context.Background(), snapshotSlowest)
 	defer cancel()
 	start := time.Now()
@@ -466,14 +524,16 @@ func (s *Service) takeSnapshot(done chan struct{}) {
 	snap := prompts.Snapshot{Now: now, Zone: loc.String(), PhoneOnline: phone, Apps: snapshotApps(apps)}
 	var wg sync.WaitGroup
 	var connectors time.Duration
-	wg.Add(1)
-	go func() { // one ask for both sections: each connector builds its chats and meetings in one answer
-		defer wg.Done()
-		t := time.Now()
-		live := s.connectorSnapshots(ctx)
-		snap.Chats, snap.Calendar = snapshotChats(live), snapshotCalendar(live, now)
-		connectors = time.Since(t)
-	}()
+	if aggregateSnapshots() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			t := time.Now()
+			live := s.connectorSnapshots(ctx)
+			snap.Chats, snap.Calendar = snapshotChats(live), snapshotCalendar(live, now)
+			connectors = time.Since(t)
+		}()
+	}
 	for _, m := range devices {
 		snap.Machines = append(snap.Machines, prompts.SnapshotMachine{Name: m.Name, ID: m.ID, Online: m.Online})
 	}
@@ -494,6 +554,7 @@ func (s *Service) takeSnapshot(done chan struct{}) {
 		snap.Following, snap.FollowingTotal = s.snapshotFollowing(ctx, loc)
 	}
 	snap.Followups, snap.FollowupsTotal, snap.Routines, snap.RoutinesTotal, snap.Missed, snap.MissedTotal = s.snapshotSchedule(ctx, loc, now)
+	s.logf("assistant: live snapshot source=core elapsed=%s", time.Since(start).Round(time.Millisecond))
 	wg.Wait()
 	took := time.Since(start)
 	if took > snapshotWait {
@@ -505,15 +566,25 @@ func (s *Service) takeSnapshot(done chan struct{}) {
 
 	cs := &s.live
 	cs.mu.Lock()
-	cs.snap, cs.at, cs.took, cs.snapping = &snap, time.Now(), took, nil
+	if generation == cs.generation {
+		cs.snap, cs.at, cs.took, cs.snapping = &snap, time.Now(), took, nil
+	}
 	cs.mu.Unlock()
 	close(done)
+}
+
+// Invalidation can race the read itself. A later message must be able to
+// start a new read and a superseded reader may only wake its own waiters.
+func (cs *contextState) invalidateRead() {
+	cs.generation++
+	cs.snapping = nil
 }
 
 // snapshotStale makes the next message take a new snapshot (what it holds just changed).
 func (s *Service) snapshotStale() {
 	cs := &s.live
 	cs.mu.Lock()
+	cs.invalidateRead()
 	cs.at = time.Time{}
 	cs.mu.Unlock()
 }
@@ -523,6 +594,7 @@ func (s *Service) snapshotStale() {
 func (s *Service) snapshotOld() {
 	cs := &s.live
 	cs.mu.Lock()
+	cs.invalidateRead()
 	if old := time.Now().Add(-snapshotFresh); cs.at.After(old) {
 		cs.at = old
 	}
@@ -535,6 +607,7 @@ func (s *Service) ProfileChanged(context.Context) {
 	s.mcpChanges.Notify() // language/settings changes invalidate the model's tool descriptions too
 	cs := &s.live
 	cs.mu.Lock()
+	cs.invalidateRead()
 	cs.snap, cs.at = nil, time.Time{}
 	cs.mu.Unlock()
 	s.prefs.mu.Lock()
@@ -659,6 +732,49 @@ func runningWorkflows(c proto.Session, now time.Time) []prompts.SnapshotWorkflow
 		out = append(out, sw)
 	}
 	return out
+}
+
+// The optional fields travel only in the internal app.call envelope. The
+// connector payload and the node's context and revision are unchanged.
+type connectorView struct {
+	Snapshots    []connector.SnapshotData `json:"snapshots"`
+	ChatsAsOf    time.Time                `json:"chats_as_of"`
+	CalendarAsOf time.Time                `json:"calendar_as_of"`
+	Pending      bool                     `json:"pending"`
+	zone         string
+}
+
+func (v connectorView) notice(loc *time.Location, background bool) string {
+	var notes []string
+	if !background && !v.ChatsAsOf.IsZero() {
+		notes = append(notes, "未读消息上次更新 "+v.ChatsAsOf.In(loc).Format("01-02 15:04:05"))
+	}
+	if !v.CalendarAsOf.IsZero() {
+		notes = append(notes, "日历上次更新 "+v.CalendarAsOf.In(loc).Format("01-02 15:04:05"))
+	}
+	if v.Pending {
+		notes = append(notes, "部分数据待刷新")
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	return "- 外部数据：" + strings.Join(notes, "，") + "；需要最新信息时请实时查询。\n"
+}
+
+// Overlap the cache lookup with core reads. Bound the hop too, including
+// during rolling upgrades when the other end still waits for all plugins.
+func (s *Service) requestConnectorView(ctx context.Context) <-chan connectorView {
+	ch := make(chan connectorView, 1)
+	go func() {
+		zone := s.location(ctx).String()
+		var v connectorView
+		if err := s.appCall(ctx, AppConnectors, ConnectorsSnapshots, map[string]any{"tz": zone, "cached": true}, &v); err != nil {
+			v = connectorView{Pending: true}
+		}
+		v.zone = zone
+		ch <- v
+	}()
+	return ch
 }
 
 // connectorSnapshots are the live states of the hub's signed-in connectors that keep one (connector.Snapshot: a chat

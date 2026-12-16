@@ -367,6 +367,9 @@ func (ps *extensions) askAuth(ctx context.Context, id string) (*ExtensionAuth, e
 
 func (ps *extensions) keepAuthAt(p *extension.Extension, epoch uint64, st authStatus, bump bool) {
 	stored, changed := ps.auth.putIfEpoch(p.Record.ID, epoch, st, bump)
+	if stored && (changed || bump) && ps.h != nil {
+		ps.h.snapshots.forgetExtension(p.Record.ID)
+	}
 	if !stored || !changed || ps.h == nil {
 		return
 	}
@@ -376,6 +379,9 @@ func (ps *extensions) keepAuthAt(p *extension.Extension, epoch uint64, st authSt
 
 // forgetAuth drops what is known of id's sign-in (its program stopped, it was removed) and tells the apps.
 func (ps *extensions) forgetAuth(id string) {
+	if ps.h != nil {
+		ps.h.snapshots.forgetExtension(id)
+	}
 	ps.loopback.dropExtension(id)
 	if !ps.auth.drop(id) {
 		return

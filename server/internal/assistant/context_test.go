@@ -18,6 +18,7 @@ import (
 // The snapshot goes with every message now: it says the time of the message, and a slow source doesn't hold the
 // message up once there is an earlier snapshot to go on.
 func TestSnapshotIsNowAndDoesNotWait(t *testing.T) {
+	t.Setenv("PERSONA_ASSISTANT_AGGREGATE_SNAPSHOT", "1")
 	f := newFakeHub()
 	f.settings = &Settings{Timezone: "Asia/Shanghai"}
 	f.slowSnapshots = 4 * time.Second
@@ -88,21 +89,15 @@ func TestSnapshotAsksTheConnectorsOnce(t *testing.T) {
 	}}
 	s := newStorelessService(t, f)
 
-	done := make(chan struct{})
-	s.takeSnapshot(done)
-	<-done
+	got := s.contextSnapshot(t.Context(), "", false, nil)
 	f.mu.Lock()
 	asks := f.snapshotAsks
 	f.mu.Unlock()
 	if asks != 1 {
 		t.Fatalf("asked the connectors %d times for one snapshot, want 1", asks)
 	}
-	snap := s.live.snap
-	if snap.Chats == nil || len(snap.Chats.AtMe) != 1 || snap.Chats.AtMe[0].Name != "发布群" || snap.Chats.AtMe[0].Preview != "明天上线" {
-		t.Fatalf("chats: %+v", snap.Chats)
-	}
-	if snap.Calendar == nil || len(snap.Calendar.Events) != 1 || snap.Calendar.Events[0].Title != "周会" {
-		t.Fatalf("calendar (the meeting that is over left out): %+v", snap.Calendar)
+	if !strings.Contains(got, "发布群（2 条）：明天上线") || !strings.Contains(got, "周会") || strings.Contains(got, "早会") {
+		t.Fatalf("expected unread chat and only the upcoming meeting: %s", got)
 	}
 }
 
@@ -200,5 +195,102 @@ func TestContextSnapshotIncludesDefaultCodingAgent(t *testing.T) {
 	wantCodex := "默认编程 Agent：Codex · gpt-5（launcher 留空即走这里）"
 	if !strings.Contains(got, wantCodex) {
 		t.Fatalf("snapshot missing configured Codex Coding default %q:\n%s", wantCodex, got)
+	}
+}
+
+func TestSplitSnapshotConcurrentTurns(t *testing.T) {
+	t.Setenv("PERSONA_ASSISTANT_AGGREGATE_SNAPSHOT", "")
+	f := newFakeHub().withMachine()
+	f.settings = &Settings{Timezone: "UTC", Main: "main", TasksKernel: tasksKernelSetting{state: tasksKernelDisabled}}
+	s := newStorelessService(t, f)
+	ctx := t.Context()
+	f.liveStates = []any{connector.SnapshotData{Chats: &connector.SnapshotChats{AtMe: []connector.SnapshotChat{{Name: "before", Unread: 2}}}}}
+	if got := s.contextSnapshot(ctx, "", false, nil); !strings.Contains(got, "before") {
+		t.Fatal(got)
+	}
+	now := time.Now()
+	f.setSessions("server", proto.Session{MachineID: "server", SessionID: "agent12345", Title: "agent-changed", State: proto.StateNeedsYou, UpdatedAt: now})
+	putTodo(s, Todo{ID: "todo_new", Title: "new-todo", CreatedAt: now, UpdatedAt: now})
+	putTodo(s, Todo{ID: "todo_approval", Title: "approval", Origin: "main", CreatedAt: now, UpdatedAt: now, Delivery: &TodoDelivery{At: now, State: deliveryPR, Gate: "new-approval", Unblock: unblockUser}})
+	putTodo(s, Todo{ID: "todo_side", Title: "side-task", Origin: "side", CreatedAt: now, UpdatedAt: now})
+	s.snapshotStale()
+	f.mu.Lock()
+	f.liveDelay = 3 * time.Second
+	f.mu.Unlock()
+	start := time.Now()
+	answers := make(chan ContextResult, 2)
+	for _, session := range []string{"main", "side"} {
+		go func() {
+			answers <- s.Context(ctx, ContextParams{SessionID: session, MachineID: "server", Query: "private-query"})
+		}()
+	}
+	a, b := <-answers, <-answers
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("slow external call blocked both turns for %s", d)
+	} else {
+		t.Logf("two concurrent turns: %s", d)
+	}
+	if a.Revision == 0 || b.Revision == 0 || a.Revision == b.Revision {
+		t.Fatal(a.Revision, b.Revision)
+	}
+	if strings.Contains(b.Text, "new-todo") {
+		a, b = b, a
+	}
+	for _, want := range []string{"agent-changed", "new-todo", "new-approval", "todo_list", "server", "部分数据待刷新"} {
+		if !strings.Contains(a.Text, want) {
+			t.Fatalf("missing %q: %s", want, a.Text)
+		}
+	}
+	if strings.Contains(b.Text, "new-todo") || strings.Contains(b.Text, "new-approval") || !strings.Contains(b.Text, "side-task") {
+		t.Fatal(b.Text)
+	}
+	s.live.mu.Lock()
+	core := s.live.snap
+	s.live.mu.Unlock()
+	if core.Chats != nil || core.Calendar != nil || len(core.Approvals) != 1 || len(core.Needs) != 1 || len(core.OpenTodos) != 3 {
+		t.Fatalf("incomplete core: %+v", core)
+	}
+	f.mu.Lock()
+	f.liveDelay = 20 * time.Millisecond
+	f.liveStates = []any{connector.SnapshotData{Chats: &connector.SnapshotChats{AtMe: []connector.SnapshotChat{{Name: "after", Unread: 1}}}}}
+	f.mu.Unlock()
+	if got := s.contextSnapshot(ctx, "", false, nil); !strings.Contains(got, "after") || strings.Contains(got, "before") || !strings.Contains(got, "new-approval") {
+		t.Fatal(got)
+	}
+	if s.live.snap != core {
+		t.Fatal("external update reread the core")
+	}
+	f.mu.Lock()
+	f.liveStates = nil
+	f.mu.Unlock()
+	if got := s.contextSnapshot(ctx, "", false, nil); strings.Contains(got, "after") {
+		t.Fatal("cached core restored removed data")
+	}
+}
+
+func TestSplitSnapshotFreshnessNotice(t *testing.T) {
+	var v connectorView
+	if err := json.Unmarshal([]byte(`{"chats_as_of":"2026-01-02T03:04:05Z","calendar_as_of":"2026-01-02T03:05:06Z","pending":true}`), &v); err != nil {
+		t.Fatal(err)
+	}
+	note := v.notice(time.FixedZone("east", 8*3600), false)
+	if !strings.Contains(note, "11:04:05") || !strings.Contains(note, "11:05:06") || !strings.Contains(note, "待刷新") || strings.Contains(v.notice(time.UTC, true), "未读消息") {
+		t.Fatal(note)
+	}
+	text := fitSnapshotWithNotice(prompts.Snapshot{Now: time.Now(), DefaultCodingAgent: strings.Repeat("x", snapshotBudget)}, note)
+	if len([]rune(text)) > snapshotBudget || !strings.Contains(text, note) {
+		t.Fatal("notice lost or over budget")
+	}
+}
+
+func TestSplitSnapshotSupersededCore(t *testing.T) {
+	s := newStorelessService(t, newFakeHub().withMachine())
+	previous := s.live.generation
+	s.snapshotStale()
+	s.takeSnapshot(make(chan struct{}))
+	current := s.live.snap
+	s.readSnapshot(make(chan struct{}), previous)
+	if current == nil || s.live.snap != current {
+		t.Fatal("superseded core replaced the latest read")
 	}
 }

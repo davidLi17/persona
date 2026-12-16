@@ -100,6 +100,7 @@ func (h *Manager) connectorLogout(ctx context.Context, id string, l connector.Lo
 // connectorChannelsUnbound waits for the assistant to forget every channel backed by this connector. An event
 // queued for later could let the first message after rebinding answer a question from the previous binding.
 func (h *Manager) connectorChannelsUnbound(ctx context.Context, id string) error {
+	h.snapshots.forget(id)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	var errs []error

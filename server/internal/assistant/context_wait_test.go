@@ -16,6 +16,7 @@ import (
 // answer with chat after delay.
 func snapshotWaitTest(t *testing.T, took, lastRead, delay time.Duration, chat string) (*Service, *fakeHub) {
 	t.Helper()
+	t.Setenv("PERSONA_ASSISTANT_AGGREGATE_SNAPSHOT", "1")
 	f := newFakeHub()
 	f.settings = &Settings{Timezone: "Asia/Shanghai"}
 	f.liveStates = []any{connector.SnapshotData{Chats: &connector.SnapshotChats{AtMe: []connector.SnapshotChat{{Name: chat, Unread: 1}}}}}

@@ -392,6 +392,9 @@ func (h *Manager) commitConnectorPreferences(ctx context.Context, id string, pat
 			h.kbPostsMu.Unlock()
 			return false, err
 		}
+		if !on {
+			h.snapshots.forget(id)
+		}
 	}
 	if batchesChange {
 		h.kbPostsMu.Unlock()
