@@ -306,6 +306,7 @@ go server/internal/node/machdiag core
 go server/internal/node/nodekit core
 go server/internal/node/screenport core
 go server/internal/node/transcripttail core
+go server/internal/node/vizguard core
 go server/internal/nodeclient core
 go server/internal/nodecmd core
 go server/internal/nodecmd/commandport core
