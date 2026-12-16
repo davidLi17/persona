@@ -16,6 +16,21 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.filter
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal suspend fun Flow<ServerEvent>.deliverTo(delivery: NotificationDelivery, failed: (Exception) -> Unit) =
+    notificationEvents().collect { event ->
+        try { delivery.accept(event) } catch (failure: Exception) {
+            if (failure is CancellationException) currentCoroutineContext().ensureActive()
+            failed(failure)
+        }
+    }
+
 
 /**
  * The events [NotificationDelivery.accept] acts on, taken off the hub's event flow at once and handed on in order (#4038).
@@ -46,12 +61,26 @@ internal class NotificationDelivery(
     private val showing: () -> Set<String> = notified,
     private val retractOccurrence: ((String, String) -> Unit)? = null,
     private val notifiedOccurrences: () -> Map<String, String?> = { emptyMap() },
+    private val postWithPreferences: (NotifyEvent, DeviceNotificationPreferences) -> Unit = { event, _ -> postNotify(event) },
 ) {
     private fun retractCard(id: String, createdAt: String?) {
         if (createdAt != null && retractOccurrence != null) retractOccurrence.invoke(id, createdAt) else retract(id)
     }
 
     suspend fun accept(event: ServerEvent) {
+        if (event !is NotifyEvent) { withTimeout(8_000) { acceptOnce(event) }; return }
+        for (attempt in 0..3) {
+            if (attempt > 0) delay(250L shl (attempt - 1))
+            try {
+                if (withTimeoutOrNull(8_000) { acceptOnce(event); true } == true) return
+            } catch (failure: Exception) {
+                if (failure is CancellationException) currentCoroutineContext().ensureActive()
+                if (attempt == 3) throw failure
+            }
+        }
+    }
+
+    private suspend fun acceptOnce(event: ServerEvent) {
         when (event) {
             is InteractionResolvedEvent -> retractCard(event.id, event.createdAt)
             is InteractionEvent -> {
@@ -68,7 +97,7 @@ internal class NotificationDelivery(
                 val session = NotificationPolicy.session(event)
                 if (session != null && (suppressed(session) || quiet(session))) return
                 if (event.kind != "interaction" && NotificationPolicy.channel(event) == null) return
-                val settings = preferences() ?: return
+                val settings = checkNotNull(preferences()) { "Notification preferences are not ready" }
                 if ((event.kind == "interaction" || event.kind == "alert" || event.kind == "reply") && !settings.input) return
                 if (event.kind == "done" && settings.done == DoneNotification.Off) return
                 // Long/Always and session mute/seen suppression remain the hub's decision.
@@ -83,7 +112,7 @@ internal class NotificationDelivery(
                     if (ix.isDisplayMirror) return
                     if (NotificationPolicy.expired(ix)) { retractCard(id, ix.createdAt); return }
                     if (session == null || !suppressed(session)) postInteraction(ix, event.quiet, null)
-                } else if (session == null || !suppressed(session)) postNotify(event)
+                } else if (session == null || !suppressed(session)) postWithPreferences(event, settings)
             }
             else -> Unit
         }

@@ -257,18 +257,19 @@ class Notifier @Inject constructor(
             }.build()
     }
 
-    fun postNotify(event: NotifyEvent) {
+    fun postNotify(event: NotifyEvent) = postNotify(event, preferences.preferences.value ?: return)
+
+    fun postNotify(event: NotifyEvent, settings: DeviceNotificationPreferences) {
         val channel = NotificationPolicy.channel(event) ?: return
-        val settings = preferences.preferences.value ?: return
         if (channel == CH_DONE && settings.done == DoneNotification.Off) return
-        if (channel == CH_ALERT && !settings.input) return
+        if (event.kind == "alert" && !settings.input) return
         // #13402: a categorized extension alert posts on its own channel ext.<extension>.<category> inside the
         // extension's group, lazily created with a temporary name until the connect sync names it from the server
         // list. The CH_ALERT input gate above still applies; uncategorized, missing or malformed categories stay
         // on the shared alert channel, and a channel failure falls back to it so the alert is never dropped.
         val extensionPayload = event.extensionNotification
         val categoryId = extensionPayload?.category?.raw
-        val postChannel = if (channel == CH_ALERT && extensionPayload != null && categoryId != null &&
+        val postChannel = if (event.kind == "alert" && extensionPayload != null && categoryId != null &&
             ExtensionNotificationChannels.isSafeSegment(extensionPayload.extension) &&
             ExtensionNotificationChannels.isSafeSegment(categoryId)
         ) {
@@ -281,7 +282,7 @@ class Notifier @Inject constructor(
         val session = NotificationPolicy.session(event)
         val tag = NotificationPolicy.tag(event)
         val extension = prepareExtensionNotification(context, event, tag)
-        val title = event.title.ifBlank { when (channel) { CH_DONE -> context.getString(R.string.notify_title_done); CH_ALERT -> context.getString(R.string.notify_title_alert); else -> "Persona" } }
+        val title = event.title.ifBlank { when (channel) { CH_DONE -> context.getString(R.string.notify_title_done); CH_ALERT -> if (event.kind == "alert") context.getString(R.string.notify_title_alert) else "Persona"; else -> "Persona" } }
         post(tag, EVENT_ID, base(postChannel).forSession(session)
             .setContentTitle(title)
             .setContentText(event.body.ifBlank { event.subtitle })
