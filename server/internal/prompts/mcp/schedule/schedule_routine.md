@@ -1,3 +1,5 @@
+Set `catch_up_window_minutes` on an owner request such as “早报错过后 12 小时内补跑一次”: use 720. Omit to keep the saved value; 0 restores the existing 30-minute grace. Only daily/cron; at most the latest missed run is replayed.
+
 Create or edit (`id` from list_followups). Local `time` (+ `weekdays`) or 5-field `cron` (>=5m apart; aliases, 0/7=Sun, Vixie day OR; no seconds/@every/TZ=; check next runs).
 
 Defaults to Main launcher/model/effort; user sets permissions. `fresh_each_run`: new chat with state note. `todo_id` links a supervised to-do (omit keeps; "" clears; checks progress from run 2, asks on stalls). `page_id` refreshes a dashboard page (1/page, immutable, >=60m, no push/inbox/report/todo_id; held on draft until Keep, data-only on kept). Auto-save only on explicit owner request this turn (`user_requested: true`, server-verified); otherwise confirm by phone (75s wait, stays pending). No card for `enabled: false` alone or `delete_routine`.{{template "shared/mcp_language" .}}
@@ -76,6 +78,10 @@ Defaults to Main launcher/model/effort; user sets permissions. `fresh_each_run`:
       },
       "required": ["command"],
       "additionalProperties": false
+    },
+    "catch_up_window_minutes": {
+      "type": "integer", "minimum": 0, "maximum": 1440,
+      "description": "daily/cron only: max late minutes; 0=existing 30m grace, 30-1440=opt in; latest missed run only; omit=keep"
     },
     "until": {
       "type": ["string", "null"],

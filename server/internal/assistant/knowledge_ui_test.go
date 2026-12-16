@@ -349,3 +349,30 @@ func TestModulesRowKnowledgeUIAlsoSwitchesOffTheHistoryImport(t *testing.T) {
 		}
 	}
 }
+
+func TestKnowledgeOutageNotice(t *testing.T) {
+	s, hub := newQuietServiceOn(t, &memStore{})
+	hub.notifyResult = NotifyResult{OK: true, Held: true, Reason: "ln_p1_held"}
+	const id = "kb-outage-example"
+	for range 2 {
+		if err := (knowledgeHost{s}).OutageNotice(t.Context(), id, "Knowledge base processing is delayed", "kb.compress failed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range hub.pushed() {
+		if n.ID != id || n.Kind != NotifyPush || !n.Asked || n.Level != "P1" || n.RelatedKey != "kb-outage:"+id || n.Link != "/kb" {
+			t.Fatalf("outage push: %+v", n)
+		}
+	}
+	var saved struct {
+		Items []assistantwire.NotificationRecord
+	}
+	if ok, err := s.store().Setting(t.Context(), notificationsKey, &saved); !ok || err != nil {
+		t.Fatalf("saved outage notice: found %v, error %v", ok, err)
+	}
+	if pushes, records := hub.pushed(), saved.Items; len(pushes) != 2 || len(records) != 1 || string(records[0].ID) != id ||
+		records[0].Source != "kb_outage" || records[0].PushLevel != "P1" || records[0].Kind != assistantwire.NotificationKindNotifyUser ||
+		!records[0].Held || records[0].HeldReason != "ln_p1_held" {
+		t.Fatalf("outage pushes: %+v, records: %+v", pushes, records)
+	}
+}

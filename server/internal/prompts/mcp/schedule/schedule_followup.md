@@ -1,3 +1,5 @@
+Set `catch_up_window_minutes` on an owner request such as “早报错过后 12 小时内补跑一次”: use 720. Omit to keep the saved value; 0 restores the existing 30-minute grace. Only daily/cron; at most the latest missed run is replayed.
+
 Wake yourself later with `prompt`; `new_conversation: true` uses its own chat. Wakes reset message hops <=1/10m. `at`: RFC3339 or 30m/2h/1d. For repeats set `every` (5m-7d) once (never chain) or 5-field `cron` in user's zone (>=5m; @hourly/@daily/@weekly/@monthly/@yearly; 0/7=Sun, day OR; check next runs). `until` cannot be a bare clock time.
 
 Inherits Main launcher/model/effort; overrides need own chat; permission mode stays user's. `fresh_each_run: true` starts a new chat each run with state note.
@@ -66,6 +68,10 @@ For recurring work on a supervised to-do, pass `todo_id` (don't guess; omit keep
       "type": "string",
       "enum": ["off", "worthy", "every"],
       "description": "Inbox rows if asked: off (default), worthy (inbox_post), every. Omit keeps"
+    },
+    "catch_up_window_minutes": {
+      "type": "integer", "minimum": 0, "maximum": 1440,
+      "description": "daily/cron only: max late minutes; 0=existing 30m grace, 30-1440=opt in; latest missed run only; omit=keep"
     },
     "until": {
       "type": ["string", "null"],

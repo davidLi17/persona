@@ -184,7 +184,7 @@ func (s *Service) scheduledDispatchDecision(ctx context.Context, w delayedWait, 
 	}
 	switch cur.Repeat {
 	case repeatDaily, repeatCron:
-		if now.Sub(d.Due) >= dailyCatchUp {
+		if !cur.withinCatchUp(d.Due, now) {
 			return scheduledDispatchPlan{skip: true, skipReason: i18n.T(s.lang(ctx), "assistant-schedule.missed"), task: cur}, nil
 		}
 		if next := cur.next(d.StartedAt, loc); !next.IsZero() && !next.After(now) {
