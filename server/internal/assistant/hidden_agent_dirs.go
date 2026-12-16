@@ -122,7 +122,7 @@ func (s *Service) hiddenDirSetting() ownSetting {
 			"(agents_list, snapshots, tasks, notifications); active supervised tasks stay visible. A rule switched off keeps its place and does nothing. " +
 			"get lists each machine's rules, their action, and how many of its listed sessions each matches now (a blocking rule's are 0 " +
 			"once that computer's node keeps them out; an older node's are only hidden)",
-		Value: `add: {"machine": machine id, "pattern": a path or glob starting with / or ~/ (~ is that machine's home), or a folder name glob ` +
+		Value: `add: {"machine": machine id, "pattern": a path or glob starting with / or ~/ (~ is that machine's home) or a Windows drive or share, or a folder name glob ` +
 			`starting with *, e.g. "~/.automation/workspaces/*", "action": "block" (default for a new rule) or "hide" (an existing rule keeps ` +
 			`its action unless given), "enabled": true (default) or false to switch an existing rule off}; remove: "<machine id>:<pattern>"`},
 		get: s.getHiddenAgentDirs, change: s.changeHiddenAgentDirs}
@@ -212,7 +212,7 @@ func (s *Service) changeHiddenAgentDirs(ctx context.Context, action string, v js
 	}
 	p, ok := proto.CleanDirPattern(pattern)
 	if !ok || !proto.ValidDirPattern(p) {
-		return nil, fmt.Errorf("bad pattern %q: a path or glob starting with / or ~/, or a folder name glob starting with *", pattern)
+		return nil, fmt.Errorf("bad pattern %q: a path or glob starting with / or ~/, a Windows drive or share, or a folder name glob starting with *", pattern)
 	}
 	rules, _, err := s.agentDirs.HiddenAgentDirs(ctx, m.ID)
 	if err != nil {

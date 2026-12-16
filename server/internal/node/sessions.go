@@ -654,8 +654,11 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		// Every lookup by title above has read the whole one already.
 		s.Title = transcript.ListTitle(s.Title)
 		if pass == nil || !pass.unavailable[s.SessionID] {
-			s.WorkspaceCwd = n.sessionWorkspaceCwd(s.Cwd)
-			fillGitPlace(s)            // project, worktree and branch for the apps' tree (gitplace.go)
+			_, live := agents[s.SessionID]
+			n.enrichListedWorkspace(s, live, func() {
+				s.WorkspaceCwd = n.sessionWorkspaceCwd(s.Cwd)
+				fillGitPlace(s)
+			})
 			s.CanFork = n.forkable(*s) // "Branch to New Chat" (fork.go)
 			n.claudeTakeoverRow(s)
 		}
@@ -688,7 +691,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	linkHostChildren(out, agents)              // herdr's sub-agent terminals and Orca's workers under the pane that started them
 	linkOrcaBotRuns(out, n.orcaBotHomes())     // an Orca bot's own runs under its Home Chat (orcabots.go, #16891)
 	placeClaudeDesktop(out, origins, n.home)   // and in their projects (#8521)
-	n.joinFolderSpaces(out)                    // one folder, one space, whichever app placed a session there (folderspace.go)
+	n.joinFolderSpaces(out, agents)            // one folder, one space, whichever app placed a session there (folderspace.go)
 	if n.peer != nil {
 		n.noteCheckpointEnds(out)
 	}

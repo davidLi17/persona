@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -76,7 +77,7 @@ func cleanHiddenAgentDirs(rules []proto.HiddenAgentDir) ([]proto.HiddenAgentDir,
 	for _, r := range rules {
 		p, ok := proto.CleanDirPattern(r.Pattern)
 		if !ok || !proto.ValidDirPattern(p) {
-			return nil, fmt.Errorf("%w %q: a path or glob starting with / or ~/, or a folder name glob starting with *", errBadPattern, r.Pattern)
+			return nil, fmt.Errorf("%w %q: a path or glob starting with / or ~/ (on Windows also a drive or share: C:\\…, \\\\server\\share\\…), or a folder name glob starting with *", errBadPattern, r.Pattern)
 		}
 		if slices.ContainsFunc(out, func(o proto.HiddenAgentDir) bool { return o.Pattern == p }) {
 			return nil, fmt.Errorf("%w %q: listed twice", errBadPattern, p)
@@ -115,6 +116,16 @@ func (m *Machine) editHiddenAgentDirs(ctx context.Context, edit func([]proto.Hid
 		c.mu.Unlock()
 		return next, nil
 	}
+	patterns := make([]string, 0, len(next))
+	for _, rule := range next {
+		if rule.Enabled {
+			patterns = append(patterns, rule.Pattern)
+		}
+	}
+	if err := m.checkWindowsDirPatterns(patterns); err != nil {
+		c.mu.Unlock()
+		return nil, err
+	}
 	if err := st.PutSetting(ctx, hiddenAgentDirsKey(m.cfg.ID), next); err != nil {
 		c.mu.Unlock()
 		return nil, err
@@ -131,6 +142,20 @@ func (m *Machine) editHiddenAgentDirs(ctx context.Context, edit func([]proto.Hid
 		f(m.cfg.ID)
 	}
 	return next, nil
+}
+
+// A saved rule must not claim a format that the target node would silently drop.
+// Only Windows patterns need the new announcement; existing Mac rules stay unchanged.
+func (m *Machine) checkWindowsDirPatterns(patterns []string) error {
+	m.mu.Lock()
+	supported := slices.Contains(m.info.Capabilities, nodeproto.WindowsDirPatterns)
+	m.mu.Unlock()
+	for _, pattern := range patterns {
+		if proto.WindowsPath(pattern) && !supported {
+			return fmt.Errorf("%w: update this computer's node before saving Windows drive or share folder rules", errBadPattern)
+		}
+	}
+	return nil
 }
 
 // HiddenAgentDirs are machine id's hidden folder rules and its home (for "~"); an unknown machine has none.

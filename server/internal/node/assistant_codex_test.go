@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -947,8 +948,10 @@ func TestCodexSharesTheAssistantMemory(t *testing.T) {
 		return d
 	}
 	n.noteModes(testThread, "default", "")
+	// The command is read as a POSIX shell line, which drops an unquoted backslash: the path goes in quoted and with
+	// forward slashes, as a shell on Windows takes it too, so the steps below run there as well (#32626).
 	res := f.request(9, "item/commandExecution/requestApproval", map[string]any{"kind": "command", "threadId": testThread,
-		"turnId": "turn-1", "itemId": "rd", "command": "/bin/zsh -lc 'timeout 20 head -n 50 " + filepath.Join(mem, "MEMORY.md") + "'", "cwd": cwd})
+		"turnId": "turn-1", "itemId": "rd", "command": "/bin/zsh -lc 'timeout 20 head -n 50 \"" + filepath.ToSlash(filepath.Join(mem, "MEMORY.md")) + "\"'", "cwd": cwd})
 	if res["decision"] != "accept" || len(fh.interactions()) != 0 {
 		t.Fatalf("reading the memory: %v, asked %d", res, len(fh.interactions()))
 	}
@@ -985,8 +988,11 @@ func TestCodexAssistantStartsWithoutChatGPTApps(t *testing.T) {
 }
 
 func TestReadsOnlyMemory(t *testing.T) {
-	const mem = "/home/me/.claude/projects/-home-me--persona-assistant/memory"
-	const cwd = "/home/me/.persona/assistant"
+	// Absolute on every system: on Windows the same folders sit on the temp directory's drive (C:/home/me/…), so a
+	// path that climbs out of the memory is measured with Windows separators (#32626).
+	root := filepath.VolumeName(os.TempDir())
+	mem := root + "/home/me/.claude/projects/-home-me--persona-assistant/memory"
+	cwd := root + "/home/me/.persona/assistant"
 	for cmd, want := range map[string]bool{
 		"cat " + mem + "/MEMORY.md":                                     true,
 		"timeout 20 head -n 100 " + mem + "/a.md " + mem + "/MEMORY.md": true,
@@ -1009,6 +1015,38 @@ func TestReadsOnlyMemory(t *testing.T) {
 	} {
 		if got := readsOnlyMemory(cmd, cwd, mem); got != want {
 			t.Errorf("readsOnlyMemory(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+}
+
+// allUnder measures a path against the memory in the system's own separators: on Windows filepath.Rel answers ..\x
+// for a path outside it, which a "../" test let through, so Codex's edits anywhere on that drive went unasked (#32626).
+func TestAllUnderKeepsToTheMemory(t *testing.T) {
+	root := t.TempDir()
+	mem := filepath.Join(root, ".claude", "projects", "assistant", "memory")
+	cwd := filepath.Join(root, ".persona", "assistant")
+	for _, d := range []string{filepath.Join(mem, "sub"), cwd, filepath.Join(root, "project")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		paths []string
+		want  bool
+	}{
+		{[]string{filepath.Join(mem, "a.md")}, true},
+		{[]string{filepath.Join(mem, "sub", "b.md"), filepath.Join(mem, "MEMORY.md")}, true},
+		{[]string{filepath.Join(mem, "..", "memory", "a.md")}, true},
+		{[]string{mem}, false},
+		{[]string{filepath.Join(mem, "..", "evil.md")}, false},
+		{[]string{filepath.Join(root, "project", "main.go")}, false},
+		{[]string{filepath.Join(mem, "a.md"), filepath.Join(cwd, "notes.md")}, false},
+		{[]string{filepath.Join("..", "memory", "a.md")}, false}, // from cwd: the assistant's folder, not the memory
+		{[]string{filepath.Join("..", "..", ".claude", "projects", "assistant", "memory", "a.md")}, true},
+		{nil, false},
+	} {
+		if got := allUnder(tc.paths, cwd, mem); got != tc.want {
+			t.Errorf("allUnder(%q) = %v, want %v", tc.paths, got, tc.want)
 		}
 	}
 }
@@ -1039,6 +1077,9 @@ func TestCodexGetsRealWritableRoots(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := os.Symlink("state", filepath.Join(home, ".persona")); err != nil {
+					if errors.Is(err, syscall.Errno(1314)) {
+						t.Skipf("Windows symlink privilege unavailable: %v", err)
+					}
 					t.Fatal(err)
 				}
 				cwd = filepath.Join(home, ".persona", "assistant")
@@ -1070,7 +1111,8 @@ func TestCodexGetsRealWritableRoots(t *testing.T) {
 				t.Fatalf("memory %s, want %s", mem, want)
 			}
 			// A path written through the link (an older turn's) is still inside the memory, and nothing climbs out.
-			if !readsOnlyMemory("cat "+filepath.Join(shown, "MEMORY.md"), root, mem) || !allUnder([]string{filepath.Join(shown, "new.md")}, root, mem) ||
+			// The command is a POSIX shell line: the path goes in quoted and with forward slashes, as on Windows too (#32626).
+			if !readsOnlyMemory("cat \""+filepath.ToSlash(filepath.Join(shown, "MEMORY.md"))+"\"", root, mem) || !allUnder([]string{filepath.Join(shown, "new.md")}, root, mem) ||
 				allUnder([]string{filepath.Join(shown, "..", "evil.md")}, root, mem) {
 				t.Fatalf("memory paths through %s are not matched against %s", shown, mem)
 			}

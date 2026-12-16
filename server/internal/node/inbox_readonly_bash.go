@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/shellcmd"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -3426,7 +3427,7 @@ func (n *Node) inboxCheckGo(args []string, baseCwd string) bool {
 // isInboxExtraForbiddenReadPath.
 func (n *Node) inboxReadOnlyPathAllowed(arg, baseCwd string, recursive bool) bool {
 	trimmed := strings.TrimSpace(arg)
-	if trimmed == "" || strings.ContainsRune(trimmed, 0) || truncatedCommandNoteRe.MatchString(trimmed) {
+	if trimmed == "" || strings.ContainsRune(trimmed, 0) || truncatedCommandNoteRe.MatchString(trimmed) || shellcmd.HostMisreads(trimmed) {
 		return false
 	}
 	// Reject @response-file operands (e.g. GNU binutils strings @list) and file: URIs fail-closed.

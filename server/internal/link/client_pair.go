@@ -181,7 +181,7 @@ func PairWithSSH(ctx context.Context, raw, machine, name, path string, ssh *SSH,
 			actx, acancel := context.WithTimeout(ctx, dialTimeout)
 			got, err := redeemOne(actx, client, tunnelBaseURL(&c, *c.SSH))
 			acancel()
-			retryBind := err != nil && attempt == 0 && t.isDone() && t.localBindBusy()
+			retryBind := err != nil && attempt == 0 && t.localBindBusy()
 			client.CloseIdleConnections()
 			t.close()
 			if retryBind {

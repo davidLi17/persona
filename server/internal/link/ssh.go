@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -449,6 +450,15 @@ type sshTunnel struct {
 }
 
 func pickLoopbackPort() (int, error) {
+	for range 16 {
+		port := 49152 + rand.N(65535-49152+1)
+		ln, err := osproc.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			continue
+		}
+		_ = ln.Close()
+		return port, nil
+	}
 	ln, err := osproc.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, err
@@ -560,7 +570,7 @@ func (t *sshTunnel) close() {
 
 func (t *sshTunnel) localBindBusy() bool {
 	low := strings.ToLower(t.stderr.String())
-	return strings.Contains(low, "address already in use")
+	return strings.Contains(low, "address already in use") || strings.Contains(low, "only one usage of each socket address")
 }
 
 // dialTCP connects to ssh's local -L listener, waiting briefly while ssh finishes authenticating and binds the port.
@@ -769,7 +779,7 @@ func dialSSH(ctx context.Context, c *Config, sshBin string) (*link, error) {
 		}, "control", KindSSH, attempt+1)
 		acancel()
 		if err != nil {
-			retryBind := attempt == 0 && t.isDone() && t.localBindBusy()
+			retryBind := attempt == 0 && t.localBindBusy()
 			client.CloseIdleConnections()
 			t.close()
 			if retryBind {
@@ -841,7 +851,7 @@ func TestSSH(ctx context.Context, sshCfg SSH, rawLink string, c *Config, sshBin 
 				_ = resp.Body.Close()
 			}
 		}
-		retryBind := doErr != nil && attempt == 0 && t.isDone() && t.localBindBusy()
+		retryBind := doErr != nil && attempt == 0 && t.localBindBusy()
 		client.CloseIdleConnections()
 		t.close()
 		if retryBind {

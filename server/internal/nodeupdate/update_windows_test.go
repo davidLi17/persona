@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/update/updatetest"
 )
 
 // On Windows a node takes updates only when persona-link's supervisor says it restarts it (node --attach --supervised);
@@ -91,6 +92,58 @@ func TestReplaceFileMovesARunningProgramAside(t *testing.T) {
 		_, err := os.Stat(retired[0])
 		return os.IsNotExist(err)
 	})
+}
+
+// ReplaceProgram, a tailcat upload's install (#32712), first deletes what earlier replacements retired, then replaces a
+// running program's file by moving it aside.
+func TestReplaceProgramSweepsRetiredFilesAndReplacesARunningProgram(t *testing.T) {
+	program := func(version string) string {
+		source := "package main\nimport (\"fmt\"; \"io\"; \"os\")\nfunc main() { fmt.Println(\"" + version + "\"); io.Copy(io.Discard, os.Stdin) }\n"
+		return updatetest.ProgramSource(t, "personad", "", "", source)
+	}
+	old, next := program("old"), program("next")
+	dir := t.TempDir()
+	earlier := filepath.Join(dir, retiredPrefix+"0123456789abcdef")
+	if err := os.WriteFile(earlier, []byte("an earlier node's file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "node.exe")
+	if err := copyFile(old, exe); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "fixture-hold")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	if _, err := bufio.NewReader(stdout).ReadString('\n'); err != nil { // "ready": it runs from exe now
+		t.Fatal(err)
+	}
+	upload := filepath.Join(dir, "node.exe.upload-1.exe")
+	if err := copyFile(next, upload); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplaceProgram(upload, exe); err != nil {
+		t.Fatalf("the running program's file was not replaced: %v", err)
+	}
+	if hash(t, exe) != hash(t, next) {
+		t.Fatal("the new file is not in place")
+	}
+	if _, err := os.Stat(earlier); !os.IsNotExist(err) {
+		t.Fatalf("an earlier retired file was kept: %v", err)
+	}
+	retired, _ := filepath.Glob(filepath.Join(dir, retiredPrefix+"*"))
+	if len(retired) != 1 || hash(t, retired[0]) != hash(t, old) {
+		t.Fatalf("the running program's file was not moved aside: %v", retired)
+	}
 }
 
 // discard moves aside a backup the watchdog still runs from, so a confirmed update does not leave it behind for good.

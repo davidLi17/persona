@@ -244,7 +244,7 @@ func branchCheckedOutAt(ctx context.Context, dir, branch string) (string, error)
 	var at string
 	for _, line := range strings.Split(out, "\n") {
 		if p, ok := strings.CutPrefix(line, "worktree "); ok {
-			at = p
+			at = filepath.Clean(filepath.FromSlash(strings.TrimSpace(p)))
 		} else if line == "branch refs/heads/"+branch {
 			return at, nil
 		}
