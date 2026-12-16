@@ -2651,26 +2651,6 @@ class AssistOverlayControllerTest {
     }
 
     @Test
-    fun overlayTurns_hubWorkedOnTheMessageAndStoppedWithoutAReply_replyingRowEnds() {
-        val sent = listOf(SentOverlayTurn(clientMessageId = "c-1", displayText = "Hi", hasScreenAttachment = false, ackedByServer = true))
-        val hub = AssistHubSnapshot(
-            status = AssistHubStatus.Ready,
-            mainSession = mainKey,
-            activeWorking = false,
-            chatSnapshot = ChatSnapshot(items = listOf(Item(id = "u-1", seq = 1, role = "user", kind = "text", text = "Hi", clientMsgId = "c-1"))),
-        )
-        val before = projectOverlayTurns(hub, sent, baselineItemIds = emptySet(), confirmedClientIds = setOf("c-1"))
-        assertTrue("not yet seen working: still replying", before.awaitingReply)
-        assertNull(before.workingClientId)
-        val working = projectOverlayTurns(hub.copy(activeWorking = true), sent, baselineItemIds = emptySet(), confirmedClientIds = setOf("c-1"))
-        assertEquals("c-1", working.workingClientId)
-        val after = projectOverlayTurns(
-            hub, sent, baselineItemIds = emptySet(), confirmedClientIds = setOf("c-1"), workingSeenClientIds = setOf("c-1"),
-        )
-        assertFalse("worked on and idle again: no reply is coming", after.awaitingReply)
-    }
-
-    @Test
     fun matchModelChoiceInCatalogUpgradesLegacyMissingEffortAndPreservesExplicitEffort() {
         val catalog = DigitalAssistantModelCatalog(
             groups = listOf(

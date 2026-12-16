@@ -114,13 +114,9 @@ fun JModelPanel(
     JSheet(onDismiss = onDismiss, showDragHandle = true, contentPadding = Tokens.Space.flush) {
         val open = customizing?.let { key -> rows.firstOrNull { it.key == key } }
         if (open != null) {
-            val effortNote = if (state.note == PanelNote.NextStart && onApplyCurrent != null && open.current) {
-                words.note(PanelNote.NextStart)
-            } else null
             SetupPage(open, state, prefs, onPrefs, words, live = onApplyCurrent != null && open.current,
                 picking = picking,
                 starting = state.starting,
-                effortNote = effortNote,
                 onPick = onPick,
                 onApplyCurrent = onApplyCurrent,
                 onApplySpeed = if (open.current) onApplySpeed else null, speedApplying = speedApplying,

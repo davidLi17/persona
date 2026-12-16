@@ -42,6 +42,8 @@ internal fun Flow<ServerEvent>.notificationEvents(): Flow<ServerEvent> =
     filter { it is NotifyEvent || it is InteractionEvent || it is InteractionResolvedEvent }.buffer(Channel.UNLIMITED)
 
 /** Live alerts require hub-approved notify events; [catchUp] is the bounded fallback when no live service can run. */
+private class NotificationPreferencesNotReady : Exception()
+
 internal class NotificationDelivery(
     private val interactions: InteractionCenter,
     private val sessions: SessionsRepository,
@@ -75,7 +77,7 @@ internal class NotificationDelivery(
                 if (withTimeoutOrNull(8_000) { acceptOnce(event); true } == true) return
             } catch (failure: Exception) {
                 if (failure is CancellationException) currentCoroutineContext().ensureActive()
-                if (attempt == 3) throw failure
+                if (attempt == 3 && failure !is NotificationPreferencesNotReady) throw failure
             }
         }
     }
@@ -97,7 +99,7 @@ internal class NotificationDelivery(
                 val session = NotificationPolicy.session(event)
                 if (session != null && (suppressed(session) || quiet(session))) return
                 if (event.kind != "interaction" && NotificationPolicy.channel(event) == null) return
-                val settings = checkNotNull(preferences()) { "Notification preferences are not ready" }
+                val settings = preferences() ?: throw NotificationPreferencesNotReady()
                 if ((event.kind == "interaction" || event.kind == "alert" || event.kind == "reply") && !settings.input) return
                 if (event.kind == "done" && settings.done == DoneNotification.Off) return
                 // Long/Always and session mute/seen suppression remain the hub's decision.

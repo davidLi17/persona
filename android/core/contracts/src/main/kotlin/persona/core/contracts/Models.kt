@@ -1209,6 +1209,7 @@ data class Item(
     @SerialName("retired_segment") val retiredSegment: Boolean = false,
     /** Prior edited/rewound versions anchored at this user message (#18238); absent on unedited items and older hubs. */
     @SerialName("branch_group") val branchGroup: BranchGroup? = null,
+    @SerialName("withdrawn") val withdrawn: Boolean = false,
 )
 
 /** One selectable entry inside a [BranchGroup] version switcher (`‹ 1/2 ›`, #18238). */

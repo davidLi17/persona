@@ -168,7 +168,7 @@ internal fun buildAssistModelEffortCatalog(
                 )
                 continue
             }
-            val efforts = model.efforts
+            val efforts = model.selectableEfforts
                 .mapNotNull(ModelPanel::normalizeEffort)
                 .distinct()
             val effortModels = buildMap {

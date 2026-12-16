@@ -13,6 +13,8 @@ import persona.core.contracts.api.modelName
 import persona.core.designsystem.icons.PhIcons
 import persona.core.domain.models.ModelVariantGroups
 
+internal const val LauncherDefaultModelId = "default"
+
 /**
  * A launcher's /model list to pick from (#794, #943): "Default" first, then every model the agent offers, searchable by name,
  * id, the model an alias stands for and description. Picking one closes it; "Refresh" asks the CLI again. [custom] also takes

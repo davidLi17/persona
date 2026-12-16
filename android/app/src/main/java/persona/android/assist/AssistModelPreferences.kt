@@ -293,6 +293,8 @@ internal fun formatCompactAssistModelLabel(
         label = label.replaceFirst(Regex("""^claude\s+""", RegexOption.IGNORE_CASE), "")
     }
 
+    label = persona.core.contracts.api.modelName(choice.pick?.model, label)
+
     if (effort.isNotEmpty()) {
         if (effortLabel != null) {
             label = ModelVariantGroups.withoutEffortQualifier(label)

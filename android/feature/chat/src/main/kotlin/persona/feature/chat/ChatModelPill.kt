@@ -565,7 +565,7 @@ internal fun EngineSwitchConfirmation(onDismiss: () -> Unit, confirmEnabled: Boo
 
 /** Whether [session] is an active running chat whose effort carry-over notice applies (#26575 #5). */
 internal fun isRunningSession(session: Session?): Boolean =
-    session != null && session.isLive && !session.isArchivedAgent && (!session.assistant || !session.agent.isNullOrBlank())
+    session != null && session.isLive && !session.archived && (!session.assistant || !session.agent.isNullOrBlank())
 
 /** Localized effort-not-kept notice for an actually applied switch on a running chat; null otherwise. */
 private fun effortNotKeptMessage(

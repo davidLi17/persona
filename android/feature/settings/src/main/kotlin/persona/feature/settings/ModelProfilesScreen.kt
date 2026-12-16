@@ -1124,7 +1124,7 @@ private fun ModelProfilePickerSheets(
             val effectiveModelId = current.model.trim().ifEmpty {
                 resolvedBinding?.model ?: catalogPurpose?.effective?.model.orEmpty()
             }
-            val resolvedEfforts = resolvedBinding?.takeIf { it.provider == providerId && it.model == effectiveModelId }?.modelEfforts
+            val resolvedEfforts = resolvedBinding?.takeIf { it.model == effectiveModelId }?.modelEfforts
             val binding = ModelVariantGroups.launcherBindingState(
                 models = list?.models.orEmpty(),
                 model = current.model,
@@ -1137,14 +1137,11 @@ private fun ModelProfilePickerSheets(
             val efforts = if (binding.folded) {
                 binding.choices
             } else {
-                profilePickerEffortLevels(
-                    providerId = providerId,
-                    providers = providers,
+                filteredEffortLevels(
                     modelId = effectiveModelId,
                     models = list?.models.orEmpty(),
                     resolvedEfforts = resolvedEfforts,
                     currentEffort = current.effort,
-                    purposeKind = profilePurposeKind(purposeId, catalogPurpose),
                 )
             }
             val savedEffortBlank = profile?.purposes?.get(purposeId)?.effort.isNullOrBlank()
@@ -1239,7 +1236,7 @@ private fun ModelProfilePickerSheets(
             val effectiveModelId = current?.model?.trim().orEmpty().ifEmpty {
                 resolvedBinding?.model.orEmpty()
             }
-            val resolvedEfforts = resolvedBinding?.takeIf { it.provider == providerId && it.model == effectiveModelId }?.modelEfforts
+            val resolvedEfforts = resolvedBinding?.takeIf { it.model == effectiveModelId }?.modelEfforts
             val binding = ModelVariantGroups.launcherBindingState(
                 models = list?.models.orEmpty(),
                 model = current?.model.orEmpty(),
@@ -1252,9 +1249,7 @@ private fun ModelProfilePickerSheets(
             val efforts = if (binding.folded) {
                 binding.choices
             } else {
-                profilePickerEffortLevels(
-                    providerId = providerId,
-                    providers = providers,
+                filteredEffortLevels(
                     modelId = effectiveModelId,
                     models = list?.models.orEmpty(),
                     resolvedEfforts = resolvedEfforts,

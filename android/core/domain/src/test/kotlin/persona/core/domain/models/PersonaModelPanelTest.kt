@@ -36,7 +36,7 @@ class PersonaModelPanelTest {
     )
     private val lists = mapOf(
         "claude" to LauncherModels("claude", listOf(AgentModel("default", "Default", resolved = "claude-opus-5-5", isDefault = true),
-            AgentModel("opus", "Opus 5.5", resolved = "claude-opus-5-5"), AgentModel("sonnet", "Sonnet 4.5"))),
+            AgentModel("opus", "Opus5.5", resolved = "claude-opus-5-5"), AgentModel("sonnet", "Sonnet 4.5"))),
         "team" to LauncherModels("claude", emptyList()),
     )
     private fun read(name: String) = ModelList(read = true, list = lists[name])
@@ -189,19 +189,19 @@ class PersonaModelPanelTest {
     @Test fun thePillSaysWhatTheNextMessageRunsOn() {
         val defaults = chat.copy(model = null, modelPick = ModelPick("claude"))
         val page = of(defaults)
-        assertEquals("Opus 5.5", PersonaModelPanel.pill(page, PersonaModelPanel.setup(page, info), info, read("claude")).setup.model)
-        assertEquals("Opus 5.5", AgentModelPanel.pill(defaults, read("claude"), null).setup.model)
+        assertEquals("Opus5.5", PersonaModelPanel.pill(page, PersonaModelPanel.setup(page, info), info, read("claude")).setup.model)
+        assertEquals("Opus5.5", AgentModelPanel.pill(defaults, read("claude"), null).setup.model)
         val picked = chat.copy(modelPick = ModelPick("team"))
         val setup = PersonaModelPanel.setup(of(picked), info)
         val pill = PersonaModelPanel.pill(of(picked), setup, info, read("team"))
         // no list names it: the model it is set up with, formatted friendly
         assertEquals(PillSetup("claude", "Team API", "Sonnet", "high"), pill.setup)
         val main = PersonaModelPanel.pill(of(chat, main = true), PersonaModelPanel.setup(of(chat, main = true), info), info, read("claude"))
-        assertEquals(PillSetup("claude", "Claude Code", "Opus 5.5", "high"), main.setup)
+        assertEquals(PillSetup("claude", "Claude Code", "Opus5.5", "high"), main.setup)
     }
 
     @Test fun aSavedAliasSelectsTheFoldedRowWithoutADuplicatePick() {
-        val folded = AgentModel("claude-opus-5-5", "Opus 5.5", aliases = listOf("opus", "fable", "sonnet", "haiku"),
+        val folded = AgentModel("claude-opus-5-5", "Opus5.5", aliases = listOf("opus", "fable", "sonnet", "haiku"),
             efforts = listOf("low", "high"))
         val foldedList = LauncherModels("claude", listOf(folded, AgentModel("claude-sonnet-4-5", "Sonnet 4.5")))
         val picked = chat.copy(modelPick = ModelPick("claude", "opus", "high"))
@@ -216,7 +216,7 @@ class PersonaModelPanelTest {
         assertEquals(1, rows.count { it.current })
         assertEquals("claude-opus-5-5", rows.single { it.current }.model.id)
         assertNull(PersonaModelPanel.pickOf(rows.single { it.current }.setup, foldedList, panel.state.current))
-        assertEquals("Opus 5.5", PersonaModelPanel.pill(page, setup, info, ModelList(read = true, list = foldedList)).setup.model)
+        assertEquals("Opus5.5", PersonaModelPanel.pill(page, setup, info, ModelList(read = true, list = foldedList)).setup.model)
     }
 
     @Test fun sharedFixtureOffersTheSameEligibleChoicesForMainAndNewChats() {

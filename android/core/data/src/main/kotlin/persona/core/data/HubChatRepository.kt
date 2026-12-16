@@ -504,7 +504,9 @@ class HubChatRepository(
                     entry.release?.cancel()
                     entry.release = null
                     entry.lingering = false
-                    if (!warm && entry.opening?.isActive != true) entry.opening = entry.scope.launch {
+                    // A failed opening may still be finishing when the observer remounts.
+                    // Start the retry now; the requests mutex keeps the HTTP reads serialized.
+                    if (!warm && (entry.opening?.isActive != true || entry.pageError != null || entry.partial)) entry.opening = entry.scope.launch {
                         entry.ready.await()
                         // Cold opens always verify against a folded latest page, including when cache exists.
                         entry.lock.withLock {

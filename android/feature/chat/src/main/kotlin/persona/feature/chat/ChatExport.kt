@@ -12,6 +12,7 @@ import persona.core.contracts.parseTime
 import persona.core.designsystem.AgentMarkSpec
 import persona.core.designsystem.agentMark
 import persona.core.domain.WithdrawnMessages
+import persona.core.domain.ShareRedact
 import persona.core.domain.injectedOf
 import persona.core.domain.lines.ChatRow
 import persona.core.domain.lines.ChatTurn
@@ -358,7 +359,7 @@ internal object ExportText {
         limit: Int = ForwardMessage.LIMIT,
     ): String {
         val rawBody = ForwardMessage.body(raw, machine, user, resources, limit = limit)
-        return sanitizeMessageCopyOrShareText(rawBody)
+        return ShareRedact.stripHubCredentialsInText(rawBody)
             .replace("\r\n", "\n")
             .replace('\r', '\n')
             .replace(excessBlankLines, "\n\n")

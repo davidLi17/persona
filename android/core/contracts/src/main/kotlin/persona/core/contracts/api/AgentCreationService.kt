@@ -188,8 +188,10 @@ data class LocalCLIDefault(
 
 /** What a launcher's agent lists in its /model menu (`GET …/launchers/{name}/models`). No [models]: it has no list. */
 @Serializable
+data class ModelEffortOption(val id: String, val model: String? = null)
+
+@Serializable
 data class LauncherModels(
-    @SerialName("effort_rule") val effortRule: String? = null,
     /** What the launcher runs: claude, codex, traex, a runtime's. */
     val agent: String = "",
     val models: List<AgentModel> = emptyList(),
@@ -199,6 +201,7 @@ data class LauncherModels(
     @SerialName("supports_start_model") val supportsStartModel: Boolean = false,
     /** Local CLI config default and warning summary for unmanaged launchers. */
     @SerialName("local_default") val localDefault: LocalCLIDefault? = null,
+    @SerialName("effort_rule") val effortRule: String? = null,
 )
 
 @Serializable
@@ -223,8 +226,14 @@ data class AgentModel(
     @SerialName("effort_models") val effortModels: Map<String, String>? = null,
     @SerialName("orchestrator") val orchestrator: OrchestratorSpec? = null,
     @SerialName("context_window") val contextWindow: Int? = null,
+    @SerialName("effort_options") val effortOptions: List<ModelEffortOption>? = null,
 ) {
     val label: String get() = modelName(id, name)
+    val selectableEfforts: List<String> get() = effortOptions?.map { it.id } ?: efforts
+    fun modelForEffort(effort: String): String =
+        effortOptions?.firstOrNull { it.id == effort }?.model?.takeIf(String::isNotBlank)
+            ?: effortModels?.get(effort)?.takeIf(String::isNotBlank) ?: id
+
 }
 
 /**
@@ -236,7 +245,8 @@ fun modelName(id: String?, name: String? = null): String {
     val raw = id.orEmpty()
     val explicit = name?.trim()?.takeIf(String::isNotEmpty)
     if (explicit != null && !explicit.equals(raw, ignoreCase = true)) {
-        return ModelNames.withoutContextQualifier(explicit).first
+        val label = ModelNames.withoutContextQualifier(explicit).first
+        return if (Regex("^(?:claude[- ]*)?(?:opus|sonnet|haiku|fable)(?:[- 0-9.]*|$)|^gpt[- ]", RegexOption.IGNORE_CASE).containsMatchIn(label)) ModelNames.display(label) else label
     }
     return ModelNames.display(raw).ifEmpty { explicit ?: raw }
 }

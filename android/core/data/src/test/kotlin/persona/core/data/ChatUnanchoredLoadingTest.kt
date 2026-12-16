@@ -1,6 +1,7 @@
 package persona.core.data
 
 import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
@@ -248,6 +249,7 @@ class ChatUnanchoredLoadingTest {
 
             assertTrue(latest.get().hasOlder)
             assertEquals(listOf(1, 50), latest.get().items.map { it.seq })
+            awaitUntil { cache.saved.items.map { it.seq } == listOf(1, 50) }
             assertEquals(listOf(1, 50), cache.saved.items.map { it.seq })
         } finally {
             observer.cancelAndJoin()
@@ -260,11 +262,13 @@ class ChatUnanchoredLoadingTest {
         val job = SupervisorJob()
         val scope = CoroutineScope(job + Dispatchers.Default)
         val attempts = AtomicInteger(0)
+        val allowSuccess = AtomicBoolean(false)
         val connection = FakeConnection()
         val history = listOf(userItem(1, "Prompt"), assistantItem(2, "Reply"))
         val transport = FakeChatTransport().apply {
             fetch = {
-                if (attempts.incrementAndGet() == 1) throw SocketTimeoutException("initial timeout")
+                attempts.incrementAndGet()
+                if (!allowSuccess.get()) throw SocketTimeoutException("initial timeout")
                 else ItemsResponse(items = history, history = "h1", toSeq = 2, hasMore = false)
             }
         }
@@ -282,9 +286,10 @@ class ChatUnanchoredLoadingTest {
         val firstObserver = observeAfterStartup(scope, connection, repo, latest)
         try {
             // Initial attempt fails; observeStructure still subscribes, so entry is subscribed=true & anchored=false.
-            awaitUntil { attempts.get() == 1 && !latest.get().anchored && latest.get().pageError != null }
+            awaitUntil { attempts.get() >= 1 && !latest.get().anchored && latest.get().pageError != null }
             // Close observer -> entry stays lingering (releaseAfterMillis = 60s) and subscribed, still unanchored.
             firstObserver.cancelAndJoin()
+            allowSuccess.set(true)
 
             // Reopen within the lingering window -> must NOT skip latest() as warm!
             val reopened = AtomicReference(ChatSnapshot())

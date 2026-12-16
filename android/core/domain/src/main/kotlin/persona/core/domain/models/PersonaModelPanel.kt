@@ -304,7 +304,7 @@ object PersonaModelPanel {
             efforts = if (engine == "agy" && ModelVariantGroups.effortVariantBase(m.id, m.defaultEffort) != null) {
                 emptyList()
             } else {
-                m.efforts.ifEmpty { if (m.custom && engine == "claude") AgentModelPanel.CLAUDE_EFFORTS else emptyList() }
+                m.selectableEfforts.ifEmpty { if (m.custom && engine == "claude") AgentModelPanel.CLAUDE_EFFORTS else emptyList() }
             },
             defaultEffort = m.defaultEffort?.takeIf(String::isNotBlank),
             speeds = if (starting && engine == "codex") SessionSpeed.startOptions(m.serviceTiers) else emptyList(),

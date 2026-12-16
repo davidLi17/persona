@@ -57,6 +57,8 @@ object ModelNames {
             val t = s.trim('/')
             return if (t.isNotEmpty() && t != s) display(t) else ""
         }
+        val tierName = Regex("^(?:claude[- ]+)?(opus|sonnet|haiku|fable)(?:[- ]*([0-9.]+))?$", RegexOption.IGNORE_CASE).matchEntire(base)
+        if (tierName != null) return cap(tierName.groupValues[1].lowercase(Locale.ROOT)) + tierName.groupValues[2]
         claude(base)?.let { return it.replace(Regex("^(Opus|Sonnet|Haiku|Fable) +"), "$1") }
         gpt(base)?.let { return it }
         // A name, not an id (ids have no spaces): title-case its lower-case words ("seed Lite" -> "Seed Lite").
@@ -179,7 +181,7 @@ object ModelNames {
     private fun gpt(s: String): String? {
         val l = s.lowercase(Locale.ROOT)
         if (!l.startsWith("gpt-")) return null
-        val parts = l.removePrefix("gpt-").split('-')
+        val parts = l.removePrefix("gpt-").split(Regex("[-\\s]+"))
         if (parts.isEmpty() || parts.any(String::isEmpty)) return null
         return "GPT " + parts.mapIndexed { i, p -> if (p == "astra") p else if (i > 0) cap(p) else p }.joinToString(" ")
     }

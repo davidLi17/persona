@@ -295,7 +295,7 @@ object AgentModelPanel {
             efforts = when {
                 engine == "agy" && ModelVariantGroups.effortVariantBase(m.id, m.defaultEffort) != null -> emptyList()
                 current && s.efforts.isNotEmpty() -> s.efforts
-                listed && !m.custom -> m.efforts
+                listed && !m.custom -> m.selectableEfforts
                 engine == "claude" -> CLAUDE_EFFORTS
                 else -> emptyList()
             },
@@ -455,9 +455,9 @@ object AgentModelPanel {
     /** What the pill says: the engine, the launcher and the requested/running model (never a gateway echo), the effort. */
     fun pill(s: Session, own: ModelList, launchers: List<AgentLauncher>?): PillView {
         val active = sessionDisplayModel(s)
-        val row = if (active == null) null else currentModelRow(own.list?.models.orEmpty(), active)
+        val row = currentModelRow(own.list?.models.orEmpty(), active)
         val fixed = launchers.orEmpty().firstOrNull { it.name == launcher(s) }?.let(::launcherExplicitModel)
-        val runs = if (active == "" && row?.id == LAUNCHER_DEFAULT_MODEL_ID) {
+        val runs = if (active.isNullOrEmpty() && row?.id == LAUNCHER_DEFAULT_MODEL_ID) {
             defaultRunsName(own.list, fixed = fixed).takeIf(String::isNotEmpty)
         } else null
         val eng = engine(s)

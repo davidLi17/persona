@@ -128,6 +128,7 @@ internal fun ChatPageReaderContent(
     val inPlaceEdit = LocalInPlaceEdit.current
     val showsBranchBanner = branchView?.banner != null || branchHistory?.loadingBranchId != null || branchHistory?.error != null
     val showsItemsErrorBanner = snapshot.showsItemsErrorBanner()
+    val loadingInitialHistory = snapshot.loading && !snapshot.anchored && !showsItemsErrorBanner && lines.isNotEmpty()
     val detachedEdit = inPlaceEdit?.active?.takeIf { inPlaceEdit.hasDetachedOverlay(snapshot.items) }
     val tailDisclosure = branchView?.tailDisclosure
     // The closeout card, branch banner, or /items error banner takes the room under the top bar; the list starts below it.
