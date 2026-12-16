@@ -24,7 +24,7 @@ import { useStore } from "../../lib/store";
 import { openPanel, type GitSpot } from "../../lib/panel";
 import { REVIEW_FEATURE } from "../../lib/session-review";
 import { useFsLive } from "../../lib/use-fs-live";
-import { Button, copyText, cx, IconButton, Loading, Spinner, toast } from "../../ui/atoms";
+import { Button, copyText, cx, Dialog, IconButton, Loading, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { PanelHeader } from "../../ui/PanelHeader";
 import { CompareView, compareKind } from "./files/CompareView";
@@ -32,6 +32,7 @@ import { DiffLines } from "./files/DiffLines";
 import { BackHeader, Empty, GitBadge, Segmented } from "./files/parts";
 import { formatDate, t } from "../../i18n";
 import { BranchesView, CommitBox, PullButton, PushButton, StageAll, StageBox, StashesView, useGitWrite, type GitWriter } from "./GitWrite";
+import { gitHunkBody, gitHunkPatches, type GitHunkOp } from "../../lib/git-write";
 import { PRCard, PRCreateView, PRView, useGitPR } from "./GitPR";
 
 // `at`: a line to show and mark when the view opens (a comment card's click, lib/open-comment-spot.ts)
@@ -208,7 +209,7 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
         </div>
       </div>
       {top?.kind === "diff" && (
-        <DiffView key={`${top.file.path}:${top.at?.line ?? ""}`} mid={mid} sid={sid} root={status?.root ?? cwd} base={base} cwd={cwd} file={top.file} staged={top.staged} at={top.at} refreshed={live} onStaged={(staged) => setViews((vs) => [...vs.slice(0, -1), { ...top, staged, at: undefined }])} onBack={back} onClose={onClose} />
+        <DiffView key={`${top.file.path}:${top.at?.line ?? ""}`} mid={mid} sid={sid} root={status?.root ?? cwd} base={base} cwd={cwd} file={status?.files.find((f) => f.path === top.file.path) ?? top.file} writer={writable ? writer : undefined} staged={top.staged} at={top.at} refreshed={live} onStaged={(staged) => setViews((vs) => [...vs.slice(0, -1), { ...top, staged, at: undefined }])} onBack={back} onClose={onClose} />
       )}
       {top?.kind === "branches" && status && <BranchesView base={base} cwd={cwd} s={status} writer={writer} onBack={back} onClose={onClose} />}
       {top?.kind === "stashes" && status && <StashesView s={status} writer={writer} onBack={back} onClose={onClose} />}
@@ -398,6 +399,7 @@ function DiffView({
   staged,
   at,
   refreshed,
+  writer,
   onStaged,
   onBack,
   onClose,
@@ -412,6 +414,7 @@ function DiffView({
   at?: GitSpot;
   /** Counts the Git changes seen on the computer: the diff is read again, in place, when it moves. */
   refreshed: number;
+  writer?: GitWriter;
   onStaged: (staged: boolean) => void;
   onBack: () => void;
   onClose: () => void;
@@ -442,6 +445,23 @@ function DiffView({
     load(ac.signal, true);
     return () => ac.abort();
   }, [refreshed, load]);
+  const supportsHunks = useStore((s) => s.machines.find((m) => m.id === mid)?.git_hunks === true);
+  const [discarding, setDiscarding] = useState<string | null>(null);
+  const patches = diff && !diff.truncated ? gitHunkPatches(diff.diff, file.path) : [];
+  const applyHunk = async (patch: string, op: GitHunkOp) => {
+    const body = gitHunkBody(supportsHunks, file.path, patch, op);
+    if (!writer || !body) return;
+    setDiscarding(null);
+    const result = await writer.run(`hunk:${file.path}`, "stage", body);
+    if (result) load(undefined, true);
+  };
+  const hunkActions = writer && supportsHunks && patches.length ? (hunk: number) => (
+    <span className="sticky right-0 ml-auto flex shrink-0 items-center gap-2 bg-field px-2 font-sans">
+      <button type="button" className="whitespace-nowrap text-accent-ink disabled:opacity-50" disabled={staged || writer.busy !== null} onClick={() => void applyHunk(patches[hunk], "stage")}>{t("session-gitwrite.stage_hunk")}</button>
+      <button type="button" className="whitespace-nowrap text-accent-ink disabled:opacity-50" disabled={!staged || writer.busy !== null} onClick={() => void applyHunk(patches[hunk], "unstage")}>{t("session-gitwrite.unstage_hunk")}</button>
+      <button type="button" className="whitespace-nowrap text-red disabled:opacity-50" disabled={staged || writer.busy !== null} onClick={() => setDiscarding(patches[hunk])}>{t("session-gitwrite.discard_hunk")}</button>
+    </span>
+  ) : undefined;
   const both = isStaged(file) && hasUnstaged(file);
   return (
     <>
@@ -461,7 +481,7 @@ function DiffView({
         // documents and pictures: the two versions themselves (unstaged: index → disk; staged: HEAD → index)
         <CompareView key={staged ? "s" : "w"} mid={mid} cwd={cwd} root={root} path={file.path} before={staged ? "HEAD" : "INDEX"} after={staged ? "INDEX" : "WORKTREE"} deleted={!staged && file.worktree === "D"} />
       ) : diff ? (
-        <DiffLines diff={diff.diff} truncated={diff.truncated} comment={{ mid, sid, cwd, path: file.path, diff: { kind: staged ? "staged" : "unstaged" }, at: at && { line: at.line, to: at.to, old: at.old } }} />
+        <DiffLines diff={diff.diff} truncated={diff.truncated} hunkActions={hunkActions} comment={{ mid, sid, cwd, path: file.path, diff: { kind: staged ? "staged" : "unstaged" }, at: at && { line: at.line, to: at.to, old: at.old } }} />
       ) : error ? (
         <Empty icon="info" title={t("session-gitpanel.diff_failed")} detail={error} action={<Button icon="retry" onClick={() => load()}>{t("session-gitpanel.retry")}</Button>} />
       ) : (
@@ -469,6 +489,14 @@ function DiffView({
           <Loading label={t("session-gitpanel.reading")} />
         </div>
       )}
+      <Dialog open={discarding !== null} onClose={() => setDiscarding(null)} title={t("session-gitwrite.discard_hunk")}>
+        <p className="text-ink-2">{t("session-gitwrite.discard_hunk_confirm", { name: file.path })}</p>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button tone="secondary" onClick={() => setDiscarding(null)}>{t("common.cancel")}</Button>
+          <Button tone="danger" disabled={!supportsHunks || writer?.busy !== null} onClick={() => discarding && void applyHunk(discarding, "discard")}>{t("session-gitwrite.discard_hunk")}</Button>
+        </div>
+      </Dialog>
+      {writer?.dialog}
     </>
   );
 }

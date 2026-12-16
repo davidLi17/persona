@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -68,6 +69,41 @@ func TestGitWriteRoutes(t *testing.T) {
 		}
 		if code, _ := call(t, handler, c.verb, base+c.path, watch["token"].(string), c.body); code != http.StatusForbidden {
 			t.Fatalf("a watch's token %s %s: %d", c.verb, c.path, code)
+		}
+	}
+
+	// Old nodes ignore unknown fields and might stage the whole file. Refuse before forwarding.
+	for _, supported := range []bool{false, true} {
+		m.mu.Lock()
+		m.info.Protocol = 1
+		m.info.Capabilities = nil
+		if supported {
+			m.info.Capabilities = []string{nodeproto.GitHunks}
+		}
+		m.mu.Unlock()
+		if m.snapshot().GitHunks != supported {
+			t.Fatal("machine hunk availability does not match its node")
+		}
+		for _, body := range []string{
+			`{"cwd":"/work/web","paths":["a.txt"],"patch":"selected hunk"}`,
+			`{"cwd":"/work/web","paths":["a.txt"],"discard":true}`,
+			`{"cwd":"/work/web","paths":["a.txt"],"patch":"selected hunk","unstage":true}`,
+			`{"cwd":"/work/web","paths":["a.txt"],"patch":"selected hunk","backend_workspace_id":"ws","repo_id":"repo"}`,
+		} {
+			mu.Lock()
+			clear(got)
+			mu.Unlock()
+			code, res := call(t, handler, "POST", base+"stage", h.cfg.Token, body)
+			mu.Lock()
+			count := len(got)
+			mu.Unlock()
+			if supported {
+				if code != http.StatusOK || count != 1 {
+					t.Fatalf("capable node: %d %v forwarded=%d", code, res, count)
+				}
+			} else if code != http.StatusConflict || res["code"] != "node_outdated" || count != 0 {
+				t.Fatalf("legacy node received a hunk write: %d %v forwarded=%d", code, res, count)
+			}
 		}
 	}
 	code, res := call(t, handler, "POST", base+"switch", h.cfg.Token, `{"cwd":"/work/web","branch":"busy"}`)

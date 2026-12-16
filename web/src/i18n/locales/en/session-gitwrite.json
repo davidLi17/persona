@@ -1,4 +1,8 @@
 {
+  "stage_hunk": "Stage",
+  "unstage_hunk": "Unstage",
+  "discard_hunk": "Discard",
+  "discard_hunk_confirm": "Discard this hunk from {name}? This changes the working file and cannot be undone.",
   "ok": "OK",
   "stage_file": "Stage {name}",
   "unstage_file": "Unstage {name}",

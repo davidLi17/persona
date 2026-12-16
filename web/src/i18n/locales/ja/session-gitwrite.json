@@ -1,4 +1,8 @@
 {
+  "stage_hunk": "ステージ",
+  "unstage_hunk": "ステージ解除",
+  "discard_hunk": "破棄",
+  "discard_hunk_confirm": "{name} のこの変更を破棄しますか？作業ファイルが変更され、元に戻せません。",
   "ok": "OK",
   "stage_file": "{name} をステージ",
   "unstage_file": "{name} のステージを解除",

@@ -1,4 +1,5 @@
 {
+  "node_no_git_hunks": "请先升级这台电脑上的 Persona，再按代码片段操作。",
   "deploy_local": "hub 所在的机器跟着 hub 一起更新",
   "deploy_upgrade_first": "请先在这台电脑上升级一次 node 服务，之后即可在这里远程更新",
   "deploy_offline": "这台电脑不在线，连上以后再更新",

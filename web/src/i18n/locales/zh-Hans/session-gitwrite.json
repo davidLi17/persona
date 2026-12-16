@@ -1,4 +1,8 @@
 {
+  "stage_hunk": "暂存",
+  "unstage_hunk": "取消暂存",
+  "discard_hunk": "丢弃",
+  "discard_hunk_confirm": "丢弃 {name} 的这个代码片段？这会修改工作文件，无法撤回。",
   "ok": "知道了",
   "stage_file": "暂存 {name}",
   "unstage_file": "取消暂存 {name}",

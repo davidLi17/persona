@@ -3,6 +3,7 @@
 import { api, ApiError, enc, errorText } from "./api";
 import type { GitCommit, GitStatus } from "./files";
 import { t } from "../i18n";
+export { gitHunkBody, gitHunkPatches, type GitHunkOp } from "./git-hunks";
 
 export interface GitBranch {
   name: string;

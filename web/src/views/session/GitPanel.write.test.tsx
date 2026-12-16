@@ -17,6 +17,7 @@ type Pending = { path: string; body: unknown; answer: (value: unknown, status?: 
 let pending: Pending[];
 let host: HTMLDivElement;
 let root: Root;
+const machines = getState().machines;
 const features = getState().features;
 const setFeatures = (list: string[]) => Object.assign(getState() as unknown as Record<string, unknown>, { features: list });
 
@@ -45,6 +46,7 @@ function mount(writes: boolean) {
 
 beforeEach(() => {
   pending = [];
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal(
     "fetch",
     vi.fn(
@@ -67,10 +69,41 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   setFeatures(features);
+  Object.assign(getState(), { machines });
   vi.unstubAllGlobals();
 });
 
 describe("GitPanel writes", () => {
+  for (const capable of [false, true]) {
+    it(`hunk buttons require the node capability (${capable}) and discard confirms first`, async () => {
+      Object.assign(getState(), { machines: [{ id: "computer", name: "Computer", online: true, git_hunks: capable }] });
+      mount(true);
+      await act(async () => last().answer(status()));
+      act(() => [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("login.ts"))!.click());
+      const patch = "diff --git a/src/login.ts b/src/login.ts\n--- a/src/login.ts\n+++ b/src/login.ts\n@@ -1 +1 @@\n-old\n+new\n";
+      await act(async () => last().answer({ diff: patch }));
+      const stage = button(t("session-gitwrite.stage_hunk"));
+      if (!capable) {
+        expect(stage).toBeUndefined();
+        expect(button(t("session-gitwrite.discard_hunk"))).toBeUndefined();
+        expect(pending.filter((p) => p.path.endsWith("/stage"))).toHaveLength(0);
+        return;
+      }
+      expect(stage).toBeDefined();
+      expect(button(t("session-gitwrite.unstage_hunk"))!.disabled).toBe(true);
+      act(() => stage!.click());
+      expect(last().body).toMatchObject({ paths: ["src/login.ts"], patch: expect.stringContaining("@@ -1 +1 @@"), unstage: false, discard: false });
+      await act(async () => last().answer({ status: status() }));
+      await act(async () => last().answer({ diff: patch }));
+      const before = pending.length;
+      act(() => button(t("session-gitwrite.discard_hunk"))!.click());
+      expect(pending).toHaveLength(before);
+      expect(document.querySelector("[role=dialog]")!.textContent).toContain(t("session-gitwrite.discard_hunk_confirm", { name: "src/login.ts" }));
+      act(() => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((b) => b.textContent?.trim() === t("session-gitwrite.discard_hunk"))!.click());
+      expect(last().body).toMatchObject({ patch: expect.stringContaining("@@ -1 +1 @@"), discard: true, unstage: false });
+    });
+  }
+
   it("shows nothing to write on a hub without them", async () => {
     mount(false);
     await act(async () => last().answer(status()));

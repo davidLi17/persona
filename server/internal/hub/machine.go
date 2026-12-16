@@ -246,6 +246,7 @@ func (m *Machine) snapshot() proto.Machine {
 		can, why := m.canDeployLocked()
 		s.CanDeploy, s.DeployReason = &can, why
 	}
+	s.GitHunks = m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.GitHunks)
 	s.Online, s.Error = m.online || warm, m.err
 	if m.lastSeen.After(s.LastSeen) { // the session lists the hub got since the manager's last report
 		s.LastSeen = m.lastSeen
@@ -308,6 +309,21 @@ func (m *Machine) call(ctx context.Context, method string, params any, out any) 
 	p := m.peer
 	info := m.info
 	m.mu.Unlock()
+	if method == "git.stage" || method == "git.backend.stage" {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			return err
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return err
+		}
+		_, patch := fields["patch"]
+		_, discard := fields["discard"]
+		if (patch || discard) && (info.Protocol == 0 || !slices.Contains(info.Capabilities, nodeproto.GitHunks)) {
+			return &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(m.hub.contextLang(ctx), "hub-machine.node_no_git_hunks")}
+		}
+	}
 	if info.Version != "" && info.EngineHosts == nil && devicewire.IsSessionStart(method) && proto.StartHost(params) != "" {
 		// An older node ignores host and would start in its engine instead (#2576): refused, nothing started.
 		return &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(m.hub.contextLang(ctx), "hub-machine.node_no_engine_hosts")}

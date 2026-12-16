@@ -298,6 +298,7 @@ go server/internal/node/clipshare core
 go server/internal/node/codexrewrite core
 go server/internal/node/diskmap core
 go server/internal/node/engineport core
+go server/internal/node/githunk core
 go server/internal/node/imessageport core
 go server/internal/node/iphoneport core
 go server/internal/node/larkgateport core
