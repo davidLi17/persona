@@ -110,6 +110,9 @@ class GroupStacks @Inject constructor(application: Application, private val runt
                 continuityFactory = app.continuityFactory)
         }
         val names = GroupNames(group.namespace)
+        group.canSteer = { id ->
+            current() && repositories.sessions.machines.value.firstOrNull { it.id == id }?.sessionSteer == true
+        }
         group.adoptSession = { previous, session -> if (current()) repositories.sessions.adoptThread(previous, session) }
         group.showUndelivered = { session, kept -> if (current()) repositories.sessions.showHeld(session, kept) }
         group.heldActions = { session ->

@@ -33,6 +33,7 @@ class HttpMessageTransport(
     private val onSessionStarted: suspend (SessionKey, Session) -> Unit = { _, _ -> },
     /** A kept or held message (`delivered == "later"`) is surfaced on its session row before outbox hides it. */
     private val onUndelivered: suspend (SessionKey, HeldAgentMessage) -> Unit = { _, _ -> },
+    private val canSteer: (String) -> Boolean = { false },
     private val onPairingExpired: () -> Unit = {},
 ) : MessageTransport {
     /** Credentials always come from the live connection, including in compatibility tests. */
@@ -40,6 +41,8 @@ class HttpMessageTransport(
         hubScope: HubScope, connection: OkHttpHubConnection, @Suppress("UNUSED_PARAMETER") token: String,
         scope: CoroutineScope, onPairingExpired: () -> Unit = {},
     ) : this(hubScope, connection, scope, onPairingExpired = onPairingExpired)
+
+    override fun supportsSteer(machineId: String) = canSteer(machineId)
 
     private class ReadyRoute(val route: HubRoute?)
     private val caughtUp = MutableStateFlow<ReadyRoute?>(null)
@@ -202,6 +205,7 @@ class HttpMessageTransport(
             request.model?.let { put("model", it) }
             if (request.applySwitch) put("apply_switch", true)
             request.via?.let { put("via", it) }
+            request.steer?.takeIf { supportsSteer(request.session.machineId) }?.let { put("steer", it) }
         }.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
         return try {
             // Non-2xx replies throw HubFailure (handled below); a 2xx body may still be a pending receipt.

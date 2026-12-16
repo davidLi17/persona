@@ -210,4 +210,10 @@
     <string name="assistant_settings_orchestration_policy_guided">标准引导（默认）</string>
     <string name="assistant_settings_orchestration_policy_model_led">原则优先</string>
     <string name="assistant_settings_orchestration_policy_unconfirmed">助手未能确认任务编排方式设置，请重新加载后再试。</string>
+    <string name="assistant_settings_follow_up_behavior">回复中追发消息</string>
+    <string name="assistant_settings_follow_up_behavior_legacy">沿用原策略</string>
+    <string name="assistant_settings_follow_up_behavior_queue">排队</string>
+    <string name="assistant_settings_follow_up_behavior_immediate">插话</string>
+    <string name="assistant_settings_follow_up_behavior_caption">适用于支持此功能的机器上的助手和 Agent。等待审批时始终排队。</string>
+    <string name="assistant_settings_follow_up_behavior_unconfirmed">未能确认追发设置。</string>
 </resources>

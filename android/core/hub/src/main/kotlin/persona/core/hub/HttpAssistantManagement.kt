@@ -52,6 +52,7 @@ class HttpAssistantManagement private constructor(
             pinnedManager?.let { setQueryParameter(ManagerQuery, it) }
         }.build().withRequestManager()
         val payload = body?.toString()?.toRequestBody("application/json".toMediaType())
+            ?: if (method == "POST") ByteArray(0).toRequestBody() else null
         val request = Request.Builder().url(url).header("Authorization", "Bearer $token")
             .apply { pinnedManager?.takeIf(String::isNotBlank)?.let { header(ManagerHeader, it) } }
             .method(method, payload).build()
@@ -320,6 +321,17 @@ class HttpAssistantManagement private constructor(
         require(session.sessionId.isNotBlank())
         assistant("POST", "directions", session.sessionId, "make", body = buildJsonObject { })
     }
+    override suspend fun pinConversation(session: SessionKey, pinned: Boolean) {
+        require(session.sessionId.isNotBlank())
+        assistant(if (pinned) "POST" else "DELETE", "conversations", session.sessionId, "pin")
+    }
+
+    override suspend fun fileSessionToDirection(session: SessionKey, direction: String?) {
+        require(session.machineId.isNotBlank() && session.sessionId.isNotBlank())
+        assistant("PUT", "sessions", session.machineId, session.sessionId, "direction",
+            body = buildJsonObject { put("direction", direction) })
+    }
+
     override suspend fun endDirection(session: SessionKey) {
         require(session.sessionId.isNotBlank())
         assistant("POST", "directions", session.sessionId, "end", body = buildJsonObject { })

@@ -34,7 +34,7 @@ class OutboxRefusalReasonPersistenceTest {
 
     private fun open(file: File): PersistentDatabase = Room.databaseBuilder(
         RuntimeEnvironment.getApplication(), PersistentDatabase::class.java, file.absolutePath,
-    ).allowMainThreadQueries().build().also { database = it }
+    ).addMigrations(PersistentDatabase.MIGRATION_8_9).allowMainThreadQueries().build().also { database = it }
 
     @Test fun theHubsWordsSurviveAReopenAndGoWithTheNextTransition() = runBlocking {
         val file = folder.newFile("outbox.db")
@@ -86,7 +86,7 @@ class OutboxRefusalReasonPersistenceTest {
             sqlite.close()
         }
         val db = open(file)
-        assertEquals(8, db.openHelper.readableDatabase.version)
+        assertEquals(9, db.openHelper.readableDatabase.version)
         val restored = RoomOutboxStore(db, scope).entries.first().single()
         assertEquals("agy_in_terminal", restored.error)
         assertNull(restored.reason)

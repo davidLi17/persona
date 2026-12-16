@@ -312,7 +312,8 @@ class HubDataStore(
             File(context.noBackupFilesDir, "hub-data/${storage.path}/inbox-replies"), storage.path)
         val handOffs = replies.read(storage.path).agentHandOffs
         if (!file.exists()) return@withLock UnsentData(emptyList(), emptyList(), handOffs, storage.path)
-        val database = Room.databaseBuilder(context, PersistentDatabase::class.java, file.absolutePath).build()
+        val database = Room.databaseBuilder(context, PersistentDatabase::class.java, file.absolutePath)
+            .addMigrations(PersistentDatabase.MIGRATION_8_9).build()
         try {
             val dao = database.records()
             unsentOf(dao.outbox(storage.path), dao.drafts(storage.path), handOffs, storage.path)
@@ -411,7 +412,8 @@ class HubDataStore(
             val endpoints = EndpointOverridesStore.open(encrypted.endpoints(home.path, coroutineScope))
             val persistentPath = File(context.filesDir, "hub-data/${storage.path}/data.db").apply { parentFile!!.mkdirs() }
             val cachePath = File(context.cacheDir, "hub-data/${storage.path}/items.db").apply { parentFile!!.mkdirs() }
-            persistent = Room.databaseBuilder(context, PersistentDatabase::class.java, persistentPath.absolutePath).build()
+            persistent = Room.databaseBuilder(context, PersistentDatabase::class.java, persistentPath.absolutePath)
+                .addMigrations(PersistentDatabase.MIGRATION_8_9).build()
             // Force schema validation before returning a writable scope. Never destructively migrate persistent data.
             persistent.openHelper.writableDatabase
             cache = openItemsDatabase(context, cachePath)

@@ -74,6 +74,7 @@ class GroupRuntime internal constructor(
     private val reconciling = MutableStateFlow(false)
     private var reconciliationJob: Job? = null
     /** Installed by this group's repositories before exposing its chat services. */
+    @Volatile internal var canSteer: (String) -> Boolean = { false }
     internal var adoptSession: (suspend (SessionKey, Session) -> Unit)? = null
     internal var showUndelivered: (suspend (SessionKey, HeldAgentMessage) -> Unit)? = null
     internal var heldActions: ((SessionKey) -> HeldAgentActions)? = null
@@ -155,7 +156,7 @@ class GroupRuntime internal constructor(
         )
         live = connection
         connection.setForeground(foreground)
-        transport = HttpMessageTransport(storage, connection, scope, onSessionStarted = { previous, session ->
+        transport = HttpMessageTransport(storage, connection, scope, canSteer = { canSteer(it) }, onSessionStarted = { previous, session ->
             if (live === connection) {
                 adoptSession?.invoke(previous, session)
             }

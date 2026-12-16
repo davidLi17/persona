@@ -28,7 +28,7 @@ import java.util.UUID
 
 /**
  * The drawer's Persona chats (#4331): [main] the main conversation (its own row, above the search), [directions] the
- * leader conversations and explicitly outside directions under their [names] ("常驻", in the hub's order), and [others] every other conversation, which
+ * pinned chats (legacy hubs: leaders) and explicitly outside directions in hub order, and [others] every other conversation, which
  * "All chats" lists and a search narrows. [counts] each leader's open tasks, by session id. [recent] the newest eligible
  * chats between 常驻 and All chats (#4922, #5196), none while searching. [background] the built-in background supervisor's
  * conversation id (#4927): it is one of [others], under its own name, and its row has no pin, archive or end.
@@ -47,6 +47,8 @@ internal data class ConversationGroups(
     val externalDirections: Map<String, ExternalDirection> = emptyMap(),
     /** Active leader session ids before query filtering on [directions], so search rows know leader state too. */
     val leaderIds: Set<String> = directions.mapTo(HashSet()) { it.sessionId },
+    val orthogonalPins: Boolean = false,
+    val pinnedKeys: Set<SessionKey> = emptySet(),
     val conversationTreeEnabled: Boolean = false,
     val mainSession: SessionKey? = main?.key,
 ) {
@@ -94,14 +96,15 @@ internal fun AssistantConversationOrigin.accessibilityLabel(resources: android.c
 
 /**
  * The drawer's Recent (#4922, #5196; web `recentConversations`, iOS `AssistantSidebarGroups.recent`): every conversation
- * that is not the main one, not a leader, not archived, not the built-in background supervisor and not a scheduled
+ * that is not the main one, not pinned (legacy hubs: not a leader), not archived, not the built-in background supervisor and not a scheduled
  * task's own chat (#6228: the Scheduled Tasks entry and All chats keep those), newest first, equal times by session id,
  * at most [limit]. The other automatic chats carry their source's mark; only the supervisor stays in All chats.
  */
 internal fun recentConversations(snapshot: AssistantSnapshot, limit: Int = RECENT_LIMIT, conversationTreeEnabled: Boolean = false): List<Session> {
-    val leaders = snapshot.leaders.toSet()
+    val leaders = if (snapshot.conversationPinsOrthogonal) emptySet() else snapshot.leaders.toSet()
+    val pinned = orthogonalPinnedConversations(snapshot).mapTo(HashSet()) { it.key }
     return snapshot.conversations.distinctBy { it.key }
-        .filter { it.key != snapshot.mainSession && it.sessionId !in leaders && !it.archived &&
+        .filter { it.key != snapshot.mainSession && it.sessionId !in leaders && it.key !in pinned && !it.archived &&
             (snapshot.recentTaskChats == true || (it.sessionId != snapshot.backgroundSupervisor &&
                 automaticConversationOrigin(it.origin) != AssistantConversationOrigin.Task)) }
         .map { it to it.updated }
@@ -110,10 +113,12 @@ internal fun recentConversations(snapshot: AssistantSnapshot, limit: Int = RECEN
         .let { orderConversations(it, snapshot.conversationOrder) }
         .let { ordered ->
             val tree = snapshot.directionTree?.takeIf { conversationTreeEnabled && it.conversationHomes }
-            if (tree == null) ordered.take(limit)
+            val active = if (snapshot.conversationPinsOrthogonal)
+                snapshot.leaderCounts.filterValues { it.running || it.needsYou > 0 }.keys else emptySet()
+            if (tree == null && active.isEmpty()) ordered.take(limit)
             else {
-                val running = tree.conversations.filter { it.running }.mapTo(HashSet()) { it.id }
-                ordered.filterIndexed { index, session -> index < limit || session.sessionId in running }
+                val running = tree?.conversations.orEmpty().filter { it.running }.mapTo(HashSet()) { it.id }
+                ordered.filterIndexed { index, session -> index < limit || session.sessionId in running || session.sessionId in active }
             }
         }
 }
@@ -141,14 +146,15 @@ internal fun conversationGroups(
     // by its name too, and never a direction whatever the leaders say.
     val background = filtered.backgroundSupervisor?.takeIf(String::isNotBlank)
     val matches = filtered.conversations.distinctBy { it.key }.filter {
-        !it.archived && (query.isBlank() || it.conversationTitle(words).contains(query.trim(), ignoreCase = true) ||
+        !it.archived && (query.isBlank() || (filtered.conversationPinsOrthogonal &&
+                filtered.directionNames[it.sessionId].orEmpty().contains(query.trim(), ignoreCase = true)) || it.conversationTitle(words).contains(query.trim(), ignoreCase = true) ||
                 it.lastText.orEmpty().contains(query.trim(), ignoreCase = true) ||
                 (it.sessionId == background && words.background.contains(query.trim(), ignoreCase = true)))
     }.map { it to it.updated } // each time parsed once, not on every comparison
         .sortedWith(compareByDescending<Pair<Session, java.time.Instant?>> { it.second }.thenBy { it.first.key.path }).map { it.first }
-    // The leaders are the drawer's 常驻 group, under their names; a search matches the name too. Every other
+    // Legacy hubs list all leaders here. New hubs keep external targets and list real chats by pin order. Every other
     // conversation waits under one "All chats" row (there is no all-conversations page on this app): main and the
-    // leaders are not listed twice.
+    // top rows are not listed twice.
     val names = filtered.directionNames
     val externalDirections = mutableMapOf<String, ExternalDirection>()
     val directions = filtered.leaders.filter { it != background }.mapNotNull { id ->
@@ -171,13 +177,19 @@ internal fun conversationGroups(
     }
     val shownExternal = externalDirections.filterKeys { id -> directions.any { it.sessionId == id } }
     val leaderIds = filtered.leaders.filterTo(HashSet()) { it != background }
-    val listed = directions.mapTo(HashSet()) { it.key }
+    val pins = orthogonalPinnedConversations(filtered)
+    val topRows = if (filtered.conversationPinsOrthogonal) {
+        pins.filter { it in matches } + directions.filter { it.sessionId in shownExternal }
+    } else directions
+    val listed = topRows.mapTo(HashSet()) { it.key }
     val others = orderConversations(
         matches.filter { it.key != filtered.mainSession && it.key !in listed }, filtered.conversationOrder,
     )
     return ConversationGroups(
         filtered.conversations.firstOrNull { it.key == filtered.mainSession && !it.archived },
-        directions, others, names, filtered.leaderCounts,
+        topRows, others, names, filtered.leaderCounts,
+        orthogonalPins = filtered.conversationPinsOrthogonal,
+        pinnedKeys = pins.mapTo(HashSet()) { it.key },
         tree = filtered.directionTree,
         recent = if (query.isBlank()) recentConversations(filtered, conversationTreeEnabled = conversationTreeEnabled) else emptyList(),
         background = background,

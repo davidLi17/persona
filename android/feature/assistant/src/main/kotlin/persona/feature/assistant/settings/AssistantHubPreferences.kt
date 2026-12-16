@@ -179,3 +179,25 @@ internal fun AssistantStandingMemorySection(
         }
     }
 }
+
+@Composable
+internal fun FollowUpModeRow(mode: String, enabled: Boolean, onPick: (String) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    val choices = listOf(
+        "legacy" to R.string.assistant_settings_follow_up_behavior_legacy,
+        "queue" to R.string.assistant_settings_follow_up_behavior_queue,
+        "steer" to R.string.assistant_settings_follow_up_behavior_immediate,
+    )
+    val title = stringResource(R.string.assistant_settings_follow_up_behavior)
+    JRow(title = title, titleLines = 3, modifier = Modifier.testTag("assistant-follow-up-behavior"),
+        subtitle = stringResource((choices.find { it.first == mode } ?: choices.first()).second),
+        enabled = enabled, onClick = { choosing = true })
+    if (choosing && enabled) JSheet(onDismiss = { choosing = false }, title = title) {
+        choices.forEachIndexed { index, (key, label) ->
+            JGroupItem(GroupPosition.of(index, choices.size)) {
+                JRow(title = stringResource(label), leading = { JRadio(mode == key, null) },
+                    chevron = false, onClick = { choosing = false; onPick(key) })
+            }
+        }
+    }
+}

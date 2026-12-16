@@ -51,6 +51,11 @@ interface MessageSender : MessageSendReceiptSource {
         require(via == null) { "Message provenance is not supported" }
         send(session, text, clientMessageId, clearDraft, launcher, model)
     }
+    suspend fun send(
+        session: SessionKey, text: String, clientMessageId: String, clearDraft: String?,
+        launcher: String?, model: String?, via: String?, steer: Boolean?,
+    ) = send(session, text, clientMessageId, clearDraft, launcher, model, via)
+
     /**
      * [send] for the user's own message from a chat whose session shows a launcher switch waiting
      * (`pending_switch`, docs/protocol/protocol.md "Switching a running Agent to another provider"): it goes with

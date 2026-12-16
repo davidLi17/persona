@@ -206,6 +206,7 @@ data class Machine(
      * and from older hubs. Read through [orcaChatSwitch].
      */
     @SerialName("orca_chat_starts") val orcaChatStarts: String? = null,
+    @SerialName("session_steer") val sessionSteer: Boolean = false,
 ) {
     /** The switch: on or off where the hub sends it; null (no switch) where it does not, and for a value this app does not know. */
     val orcaChatSwitch: Boolean? get() = OrcaChatStarts.of(orcaChatStarts)?.on
@@ -461,6 +462,8 @@ data class SessionCapabilities(
     @SerialName("permission_modes") val permissionModes: List<String>? = null,
     /** Reply to asynchronous questions without granting general approval support. */
     @SerialName("answer_questions") val answerQuestions: Boolean = false,
+    @SerialName("queue_edit") val queueEdit: Boolean? = null,
+    @SerialName("queue_send_now") val queueSendNow: Boolean? = null,
 )
 
 /**

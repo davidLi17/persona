@@ -65,6 +65,8 @@ data class AssistantSnapshot(
     /** Chat timeline highlights flag (`timeline_highlights` on `GET /api/v1/assistant`, #18813); null when omitted by an older hub. */
     val timelineHighlights: Boolean? = null,
     /** Agents Highlights tab flag (`agents_highlights` on `GET /api/v1/assistant`, #18803); null when omitted by an older hub. */
+    val conversationPinsOrthogonal: Boolean = false,
+    val pinnedConversations: List<ConversationPin> = emptyList(),
     val agentsHighlights: Boolean? = null,
 ) {
     /**

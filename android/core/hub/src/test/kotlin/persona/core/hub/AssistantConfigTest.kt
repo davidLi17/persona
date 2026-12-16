@@ -18,6 +18,39 @@ import org.junit.Test
 
 /** Settings › Assistant: where the assistant runs, read and written through GET / PUT /api/v1/assistant. */
 class AssistantConfigTest {
+    @Test fun selfHostedFollowUpAndPinRoutes() = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient())
+            val key = persona.core.contracts.SessionKey("mac", "chat")
+            server.enqueue(MockResponse().setBody("""{"follow_up_mode":"legacy","conversation_pins_supported":true,
+                "conversation_pins_orthogonal":true,"pinned_conversations":[{"conversation_id":"chat","machine_id":"mac"}]}"""))
+            val config = api.config()
+            server.takeRequest()
+            assertEquals("legacy", config.followUpMode)
+            assertTrue(config.conversationPinsSupported && config.conversationPinsOrthogonal)
+            assertEquals("chat", config.pinnedConversations.single().conversationId)
+            server.enqueue(MockResponse().setBody("""{"follow_up_mode":"steer"}"""))
+            assertEquals("steer", api.updateConfig(AssistantConfigUpdate(followUpMode = "steer")).followUpMode)
+            val put = server.takeRequest()
+            assertEquals("PUT", put.method)
+            assertEquals("""{"follow_up_mode":"steer"}""", put.body.readUtf8())
+            for (pinned in listOf(true, false)) {
+                server.enqueue(MockResponse().setBody("""{"conversation_id":"chat","pinned":$pinned,"changed":true}"""))
+                api.pinConversation(key, pinned)
+                val call = server.takeRequest()
+                assertEquals(if (pinned) "POST" else "DELETE", call.method)
+                assertEquals("/api/v1/assistant/conversations/chat/pin", call.path)
+                assertEquals(0L, call.bodySize)
+            }
+            server.enqueue(MockResponse().setBody("{}"))
+            api.fileSessionToDirection(key, "dir")
+            val file = server.takeRequest()
+            assertEquals("PUT", file.method)
+            assertEquals("/api/v1/assistant/sessions/mac/chat/direction", file.path)
+            assertEquals("""{"direction":"dir"}""", file.body.readUtf8())
+        }
+    }
+
     @Test fun readsWhereTheAssistantRunsAndIgnoresTheConversations() = runBlocking {
         MockWebServer().use { server ->
             val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient())

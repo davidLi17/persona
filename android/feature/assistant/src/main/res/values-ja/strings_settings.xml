@@ -210,4 +210,10 @@
     <string name="assistant_settings_orchestration_policy_guided">ガイド付き（既定）</string>
     <string name="assistant_settings_orchestration_policy_model_led">原則ベース</string>
     <string name="assistant_settings_orchestration_policy_unconfirmed">タスク編成スタイルの設定を確認できませんでした。再読み込みして再試行してください。</string>
+    <string name="assistant_settings_follow_up_behavior">返信中のメッセージ</string>
+    <string name="assistant_settings_follow_up_behavior_legacy">従来の動作</string>
+    <string name="assistant_settings_follow_up_behavior_queue">順番待ち</string>
+    <string name="assistant_settings_follow_up_behavior_immediate">すぐ送信</string>
+    <string name="assistant_settings_follow_up_behavior_caption">対応端末のアシスタントとエージェントに適用します。承認待ちの間は順番待ちになります。</string>
+    <string name="assistant_settings_follow_up_behavior_unconfirmed">設定を確認できませんでした。</string>
 </resources>

@@ -48,6 +48,24 @@ internal class AssistantConversationMutations(
         }
     }
 
+    fun pin(session: Session, pinned: Boolean) = change { pinConversation(session.key, pinned) }
+
+    fun file(session: Session, id: String) = change { fileSessionToDirection(session.key, id.ifBlank { null }) }
+
+    private fun change(action: suspend AssistantManagement.() -> Unit) {
+        val api = management ?: return
+        scope.launch {
+            try {
+                api.action()
+                repository.refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                failed(error)
+            }
+        }
+    }
+
     fun setLeader(session: Session, leaders: List<String>) {
         val api = management ?: return
         val leader = session.sessionId in leaders

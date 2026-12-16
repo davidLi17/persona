@@ -335,4 +335,24 @@
     <string name="assistant_sidebar_more_collapse">收起更多页面</string>
     <string name="assistant_recent_about">关于最近</string>
     <string name="assistant_recent_help">按最近活跃时间排列。主对话、常驻对话、已归档对话，以及定时任务与后台工作产生的对话不在此处显示。</string>
+    <string name="assistant_direction_membership_menu">方向归属…</string>
+    <string name="assistant_direction_membership_title">方向归属</string>
+    <string name="assistant_direction_assign_standalone">独立对话</string>
+    <string name="assistant_direction_assign_standalone_desc">保持普通独立对话，不作为方向，也不归入任何方向。</string>
+    <string name="assistant_direction_assign_filed">归入已有方向</string>
+    <string name="assistant_direction_assign_filed_desc">将对话归入已有方向下整理，并防止被自动归档。</string>
+    <string name="assistant_direction_assign_search">筛选方向</string>
+    <string name="assistant_direction_assign_direction">设为独立方向</string>
+    <string name="assistant_direction_assign_direction_desc">升级为独立方向，单独跟进它安排的任务与关联会话。</string>
+    <string name="assistant_direction_assign_direction_confirm_detail">设为方向后，这个对话会单独跟进它安排的任务并默认置顶；之后可随时取消置顶，不影响方向运行。</string>
+    <string name="assistant_direction_assign_active_title">当前为独立方向</string>
+    <string name="assistant_direction_assign_active_desc">正在独立跟进其下属任务与关联会话。置顶或取消置顶不会影响方向状态。</string>
+    <string name="assistant_direction_assign_end_confirm_detail">结束方向后，进行中的任务会尝试交回主对话跟进，对话与任务不会被关闭或删除，当前的置顶状态也会保持不变。</string>
+    <string name="assistant_direction_none_available">暂无进行中的方向</string>
+    <string name="assistant_pinned_chats">置顶</string>
+    <string name="assistant_pin_chat">置顶</string>
+    <string name="assistant_unpin_chat">取消置顶</string>
+    <string name="assistant_make_leader_confirm">设为方向</string>
+    <string name="assistant_end_leader_confirm">结束方向</string>
+    <string name="assistant_directions_only">方向</string>
 </resources>

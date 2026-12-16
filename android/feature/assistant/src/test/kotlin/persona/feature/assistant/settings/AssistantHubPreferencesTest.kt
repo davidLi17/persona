@@ -59,6 +59,7 @@ class AssistantHubPreferencesTest {
                 autoSupervisionMessages = true,
                 memoryExtensionStandingBytes = StandingMemoryBytes.Kb4,
                 orchestrationPolicy = OrchestrationPolicy.Guided,
+                followUpMode = "legacy",
             ),
         )
         var style by mutableStateOf(AppStyle.Glass)
@@ -118,6 +119,13 @@ class AssistantHubPreferencesTest {
         rule.waitForIdle()
         assertEquals(OrchestrationPolicy.ModelLed, values.getValue("assistant").orchestrationPolicy)
         rule.onNodeWithText("Model-led").assertExists()
+        val label = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            .getString(persona.feature.assistant.R.string.assistant_settings_follow_up_behavior_immediate)
+        rule.onNodeWithTag("assistant-follow-up-behavior").performScrollTo().performClick()
+        rule.onNodeWithText(label).performClick()
+        rule.waitForIdle()
+        assertEquals("steer", values.getValue("assistant").followUpMode)
+        rule.onNodeWithText(label).assertExists()
     }
 
     @Test fun legacyHubOffersTwoSupervisionChoicesAndHidesStandingMemory() {
@@ -165,6 +173,7 @@ class AssistantHubPreferencesTest {
         rule.onNodeWithTag("assistant-supervision-mode").assertDoesNotExist()
         rule.onNodeWithTag("assistant-standing-memory").assertDoesNotExist()
         rule.onNodeWithTag("assistant-orchestration-policy").assertDoesNotExist()
+        rule.onNodeWithTag("assistant-follow-up-behavior").assertDoesNotExist()
     }
 
     @Test fun unknownFutureValuesStayVisibleWithoutCoercionAndAllowSwitchingToKnownOptions() {

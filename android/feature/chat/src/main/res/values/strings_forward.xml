@@ -40,4 +40,5 @@
     <string name="chat_forward_group_line">%1$s: %2$s</string>
     <string name="chat_forward_group_more">%1$d more</string>
     <string name="chat_forward_several_no_note">Please look at the forwarded messages above.</string>
+    <string name="chat_forward_pinned">Pinned</string>
 </resources>

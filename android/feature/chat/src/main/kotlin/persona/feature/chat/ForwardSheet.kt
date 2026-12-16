@@ -68,7 +68,13 @@ internal fun ForwardSheet(
     val held = remember(drafts) {
         val persona = forwarding.personaGroupOf(from)
         ForwardHeld(forwarding.agents.value, forwarding.assistant.value.conversations.filterNot { it.archived }, forwarding.machines.value,
-            forwarding.assistant.value.mainSession?.takeIf { persona }, persona)
+            forwarding.assistant.value.mainSession?.takeIf { persona }, persona,
+            forwarding.assistant.value.let { snapshot ->
+                if (persona && snapshot.conversationPinsOrthogonal) snapshot.pinnedConversations.mapNotNull { pin ->
+                    snapshot.conversations.firstOrNull { it.sessionId == pin.conversationId &&
+                        it.sessionId != snapshot.backgroundSupervisor && (pin.machineId.isBlank() || pin.machineId == it.machineId) }?.key
+                } else emptyList()
+            })
     }
     val memory = remember(drafts) { forwarding.memory(from) }
     var recents by remember(drafts) { mutableStateOf(emptyList<SessionKey>()) }
@@ -83,7 +89,7 @@ internal fun ForwardSheet(
     val online: (String) -> Boolean = { id -> held.machines.firstOrNull { it.id == id }?.online == true }
     val sections = remember(held, recents, query) {
         ForwardTargets.sections(held.agents, held.conversations, from, recents, held.main, held.machines, query, online,
-            forwarding.conversationTitle)
+            forwarding.conversationTitle, held.pinned)
     }
     val machineName: (String) -> String = { id -> held.machines.firstOrNull { it.id == id }?.displayName ?: id }
 
@@ -139,6 +145,7 @@ internal fun ForwardSheet(
             }
             sections.forEach { section ->
                 when (section.kind) {
+                    ForwardTargets.Kind.Pinned -> item("head:${section.id}") { JSectionHeader(stringResource(R.string.chat_forward_pinned)) }
                     ForwardTargets.Kind.Recent -> item("head:${section.id}") { JSectionHeader(stringResource(R.string.chat_forward_recent)) }
                     ForwardTargets.Kind.Machine -> item("head:${section.id}") { JSectionHeader(section.title) }
                     ForwardTargets.Kind.Results -> Unit
@@ -170,6 +177,7 @@ private data class ForwardHeld(
     val agents: List<Session>, val conversations: List<Session>, val machines: List<persona.core.contracts.Machine>, val main: SessionKey?,
     /** Persona's page shows this chat's hub group. */
     val persona: Boolean,
+    val pinned: List<SessionKey>,
 )
 
 /**

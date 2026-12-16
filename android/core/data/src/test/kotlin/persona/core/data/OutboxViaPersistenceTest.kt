@@ -43,7 +43,7 @@ class OutboxViaPersistenceTest {
 
     private fun open(file: File): PersistentDatabase = Room.databaseBuilder(
         RuntimeEnvironment.getApplication(), PersistentDatabase::class.java, file.absolutePath,
-    ).allowMainThreadQueries().build().also { database = it }
+    ).addMigrations(PersistentDatabase.MIGRATION_8_9).allowMainThreadQueries().build().also { database = it }
 
     private class Hub : MessageTransport {
         override val readyToSend = MutableStateFlow(false)
@@ -102,7 +102,7 @@ class OutboxViaPersistenceTest {
         val db = open(file)
         val row = db.records().message(scope.path, "old")!!
         assertNull(row.via)
-        assertEquals(8, db.openHelper.readableDatabase.version)
+        assertEquals(9, db.openHelper.readableDatabase.version)
         assertEquals("typed", row.text)
     }
 }

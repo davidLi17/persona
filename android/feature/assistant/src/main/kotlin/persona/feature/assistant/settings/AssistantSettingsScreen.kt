@@ -196,6 +196,7 @@ private fun AssistantSettingsDetails(
             showDashboards = dashboardsShown(LocalHubFeatures.current, owner, LocalManagerRoster.current?.defaultManagerId),
             superviseOwn = { scope.launch { controller.setMainSupervisesOwnTasks(it) } },
             orchestrationPolicy = { scope.launch { controller.setOrchestrationPolicy(it) } },
+            followUp = { scope.launch { controller.setFollowUpMode(it) } },
             autoSupervisionMode = { scope.launch { controller.setAutoSupervisionMode(it) } },
             standingMemory = { scope.launch { controller.setStandingMemoryBytes(it) } },
             closeEndedTerminals = { scope.launch { controller.setCloseEndedTerminals(it) } },
@@ -316,6 +317,7 @@ private fun SettingsHome(
     showDashboards: Boolean = false,
     superviseOwn: (Boolean) -> Unit = {},
     orchestrationPolicy: (OrchestrationPolicy) -> Unit = {},
+    followUp: (String) -> Unit = {},
     autoSupervisionMode: (AutoSupervisionMode) -> Unit = {},
     standingMemory: (StandingMemoryBytes) -> Unit = {},
     closeEndedTerminals: (Boolean) -> Unit = {},
@@ -500,6 +502,10 @@ private fun SettingsHome(
             }
 
             // #4927 / #5084 / #16475 / #18766: task follow-up (main supervises own tasks, orchestration policy, automatic supervision mode, background supervisor model).
+            config.followUpMode?.let { mode ->
+                rows("follow-up", listOf({ FollowUpModeRow(mode, ownerReady, followUp) }))
+                item("follow-up-caption") { Caption(stringResource(R.string.assistant_settings_follow_up_behavior_caption)) }
+            }
             val supervisionMode = config.effectiveSupervisionMode
             val policy = config.effectiveOrchestrationPolicy
             if (config.mainSupervisesOwnTasks != null || supervisionMode != null || policy != null) {

@@ -117,6 +117,7 @@ fun ChatComposer(
     dictate: DictationControl? = rememberComposerDictation(session, state, visible && enabled, onNotice),
     /** The hub's picture limits for this session's agent (docs/protocol/protocol.md "Pictures in a message"). */
     imageLimits: ImageLimits = LocalHubImageLimits.current.forAgent(null),
+    willQueue: Boolean = working,
 ) {
     val context = LocalContext.current
     val currentImageLimits by rememberUpdatedState(imageLimits)
@@ -594,7 +595,7 @@ fun ChatComposer(
                 modeHint = modeHint,
                 onPermissions = onPermissions,
                 accessory = accessory,
-                working = working,
+                working = willQueue,
                 hasContent = hasContent,
                 slashItems = slashItems,
                 saved = saved,
@@ -618,7 +619,7 @@ fun ChatComposer(
                 blocked = blockedLabel != null,
                 offersExpand = offersExpand,
                 growLines = growLines,
-                placeholder = if (working && enabled && !homeAssistant) stringResource(R.string.chat_composer_placeholder_working) else composerPlaceholder,
+                placeholder = if (willQueue && enabled && !homeAssistant) stringResource(R.string.chat_composer_placeholder_working) else composerPlaceholder,
                 placeholderMaxLines = if (wrapPlaceholder) growLines else if (compactShell) 1 else 2,
                 adaptiveProbePage = adaptiveProbePage,
                 focusRequester = focusRequester,
