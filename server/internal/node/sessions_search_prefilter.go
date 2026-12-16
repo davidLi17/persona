@@ -1,6 +1,10 @@
 package node
 
 import (
+	"bufio"
+	"context"
+	"io"
+	"os"
 	"strconv"
 	"strings"
 	"unicode"
@@ -11,23 +15,40 @@ import (
 )
 
 // A sessions.search scan reads every candidate transcript's raw bytes before it ever asks transcript.File to parse
-// one (docs/plans/plan-session-search.md "The prefilter"): parsing and chatsearch.IndexText-ing every candidate
+// one (docs/plans/plan-session-search.md "The prefilter"): parsing every candidate and calling chatsearch.IndexText
 // line by line, on every search, would cost far more than the budget allows. prefilterLineHolds is the one check
 // that stands between a raw line and that full parse: it may only say a line *cannot* hold every word of the
 // query, never that it does. A line it cannot clear that way is read and matched for real; one it clears is
 // skipped without ever reaching transcript.File.
 //
 // The danger is false exclusion. chatsearch.IndexText shows a reply's Markdown the way the chat does, with its
-// markup gone (searchPlain, chatsearch/text.go): "foo**bar**" reads as "foobar", so a byte-for-byte search for
+// markup gone (searchPlain in searchtext): "foo**bar**" reads as "foobar", so a byte-for-byte search for
 // "foobar" against the raw line would miss it. The same reduction has to apply to the raw line and to the query's
 // words alike, or the prefilter would rule out matches the real index would still find.
 
-// prefilterLineHolds reports whether raw, one line of a transcript file as written on disk (still JSON: the whole
-// line is one JSON object, and a message's text is a JSON string inside it, backslash escapes and all), might hold
-// every word in words after the same reduction a real match uses. A nil or empty words always holds (nothing to
-// rule out).
-func prefilterLineHolds(raw string, words []string) bool {
+// searchPrefilter holds pre-reduced query words so scanning thousands of lines across many candidate files does not
+// re-run NFKC folding and punctuation stripping on the query for every line.
+type searchPrefilter struct {
+	reduced []string
+}
+
+// newSearchPrefilter prepares words once for repeated LineHolds and searchFileMayMatch checks.
+func newSearchPrefilter(words []string) *searchPrefilter {
 	if len(words) == 0 {
+		return &searchPrefilter{}
+	}
+	reduced := make([]string, 0, len(words))
+	for _, w := range words {
+		if rw := reduceForPrefilter(w); rw != "" {
+			reduced = append(reduced, rw)
+		}
+	}
+	return &searchPrefilter{reduced: reduced}
+}
+
+// LineHolds reports whether raw, one line of a transcript file as written on disk, might hold every word in p.
+func (p *searchPrefilter) LineHolds(raw string) bool {
+	if p == nil || len(p.reduced) == 0 {
 		return true
 	}
 	unescaped := jsonUnescapeLoose(raw)
@@ -40,16 +61,62 @@ func prefilterLineHolds(raw string, words []string) bool {
 		return true
 	}
 	reduced := reduceForPrefilter(unescaped)
-	for _, w := range words {
-		rw := reduceForPrefilter(w)
-		if rw == "" {
-			continue // a word that reduces to nothing (all punctuation) rules nothing out
-		}
+	for _, rw := range p.reduced {
 		if !strings.Contains(reduced, rw) {
 			return false
 		}
 	}
 	return true
+}
+
+// searchFileMayMatch streams path line-by-line (decompressing .zst files transparently) and reports whether any line
+// might hold every word in pf. Returns true on open/read errors so the real transcript reader reports the error
+// once instead of silently treating it as a miss, and stops promptly when ctx is cancelled.
+func searchFileMayMatch(ctx context.Context, path string, pf *searchPrefilter) bool {
+	if pf == nil || len(pf.reduced) == 0 {
+		return true
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	r, closeReader, err := codexRolloutReader(f)
+	if err != nil {
+		return true
+	}
+	defer closeReader()
+	br := bufio.NewReaderSize(r, 64<<10)
+	for lines := 0; ; lines++ {
+		if ctx != nil && lines&255 == 0 && ctx.Err() != nil {
+			return false
+		}
+		line, err := br.ReadString('\n')
+		if len(line) > 0 {
+			line = strings.TrimSuffix(line, "\n")
+			line = strings.TrimSuffix(line, "\r")
+			if len(line) > 0 && pf.LineHolds(line) {
+				return true
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				return false
+			}
+			return true
+		}
+	}
+}
+
+// prefilterLineHolds reports whether raw, one line of a transcript file as written on disk (still JSON: the whole
+// line is one JSON object, and a message's text is a JSON string inside it, backslash escapes and all), might hold
+// every word in words after the same reduction a real match uses. A nil or empty words always holds (nothing to
+// rule out).
+func prefilterLineHolds(raw string, words []string) bool {
+	return newSearchPrefilter(words).LineHolds(raw)
 }
 
 // hasMarkupStart reports whether s holds "<" or "&" immediately followed by a letter, digit, "/" or "#": an HTML

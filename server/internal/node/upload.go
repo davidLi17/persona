@@ -347,8 +347,7 @@ func errNotAFolder(name string) error {
 
 // expandTarget is a target path as an upload names it ("~", "~/…" or absolute) with ~ the home, clean.
 func (n *Node) expandTarget(target string) (string, error) {
-	target = strings.TrimSpace(target)
-	if target != "~" && !strings.HasPrefix(target, "~/") && !filepath.IsAbs(target) {
+	if strings.TrimSpace(target) == "" || (target != "~" && !strings.HasPrefix(target, "~/") && !filepath.IsAbs(target)) {
 		return "", fmt.Errorf("the path must be absolute or start with ~/: %q", target)
 	}
 	if n.home == "" {
@@ -436,7 +435,7 @@ func (n *Node) beginAt(target, name, conflict string, size int64, makeDirs, unpa
 		return "", err
 	}
 	want = absPath(want)
-	folder := strings.HasSuffix(strings.TrimSpace(target), "/") || strings.TrimSpace(target) == "~"
+	folder := strings.HasSuffix(target, "/") || target == "~"
 	if real, err := n.realPath(want); err == nil {
 		if st, err := os.Stat(real); err == nil && st.IsDir() {
 			folder = true
@@ -465,8 +464,7 @@ func (n *Node) beginInbox(dir, name string, size int64, unpack bool) (string, er
 	if strings.TrimSpace(dir) == "" {
 		dir = proto.DefaultInboxDir
 	}
-	dir = strings.TrimSpace(dir)
-	if dir != "~" && !strings.HasPrefix(dir, "~/") && !filepath.IsAbs(dir) {
+	if strings.TrimSpace(dir) == "" || (dir != "~" && !strings.HasPrefix(dir, "~/") && !filepath.IsAbs(dir)) {
 		return "", fmt.Errorf("the receive folder must be absolute or start with ~/: %q", dir)
 	}
 	if n.home == "" {
