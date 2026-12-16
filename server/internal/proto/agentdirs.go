@@ -16,6 +16,9 @@ import (
 // ValidDirPattern: a pattern filepath.Match understands, rooted at /, ~/ (that computer's home), or starting with *
 // (a folder name or name glob anywhere in the path).
 func ValidDirPattern(p string) bool {
+	if root, rest, ok := windowsRoot(p); ok {
+		return validWindowsDirPattern(root, rest)
+	}
 	if !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "~/") && !strings.HasPrefix(p, "*") {
 		return false
 	}
@@ -23,11 +26,37 @@ func ValidDirPattern(p string) bool {
 	return err == nil
 }
 
+// validWindowsDirPattern checks a drive- or share-rooted pattern on its slash form with path.Match, the glob syntax
+// the Windows matcher uses (dirGlobMatchSlash), whichever system the hub runs on: there a backslash is a separator,
+// never an escape. The drive or share itself is a name, not a glob.
+func validWindowsDirPattern(root, rest string) bool {
+	if strings.ContainsAny(root, "*?[]") {
+		return false
+	}
+	for seg := range strings.SplitSeq(strings.ReplaceAll(rest, `\`, "/"), "/") {
+		if seg == "**" {
+			continue
+		}
+		if _, err := path.Match(seg, ""); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // CleanDirPattern trims spaces and trailing slashes; false when nothing is left or the pattern would cover
 // everything (home, the root, or above home, however it is spelled, or a glob every folder matches: "*", "**", or
 // "/*", which matches the top folder of every path).
 func CleanDirPattern(p string) (string, bool) {
 	p = strings.TrimSpace(p)
+	if _, _, ok := windowsRoot(p); ok {
+		_, rest, _ := windowsRoot(NodeClean(p))
+		bare := strings.ReplaceAll(rest, `\`, "/")
+		if strings.Trim(bare, "*") == "" || (strings.Contains(bare, "**") && strings.Trim(bare, "/*") == "") {
+			return "", false
+		}
+		return strings.TrimRight(p, `/\`), true
+	}
 	if blocksEverything(p) || strings.Trim(strings.TrimPrefix(path.Clean(p), "/"), "*") == "" {
 		return "", false
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
 const (
@@ -515,6 +516,9 @@ func (n *Node) inboxSecretPathDeniedWithMode(rawPath, baseCwd string, recursive 
 		p = decoded
 	}
 	p = proto.ExpandHome(p, n.home)
+	if shellcmd.HostMisreads(p) {
+		return true // Git Bash roots must not be interpreted as paths under baseCwd.
+	}
 	uncleaned := p
 	if !filepath.IsAbs(uncleaned) {
 		if baseCwd != "" {
@@ -713,6 +717,9 @@ func (n *Node) resolveInboxBaseDir(raw, fallbackBase string) ([]string, bool) {
 		p = decoded
 	}
 	p = proto.ExpandHome(p, n.home)
+	if shellcmd.HostMisreads(p) {
+		return nil, true
+	}
 	uncleaned := p
 	if !filepath.IsAbs(uncleaned) {
 		if strings.TrimSpace(fallbackBase) != "" {

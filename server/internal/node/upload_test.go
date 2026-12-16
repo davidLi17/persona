@@ -134,11 +134,11 @@ func TestUploadNames(t *testing.T) {
 	for in, want := range cases {
 		dir := t.TempDir()
 		p, err := reserveName(dir, in, uploadNow)
-		if err != nil || filepath.Dir(p) != dir || filepath.Base(p) != want {
+		if err != nil || filepath.Dir(p) != realPath(dir) || filepath.Base(p) != want {
 			t.Errorf("%q -> %q %v, want %q", in, filepath.Base(p), err, want)
 		}
 	}
-	long := strings.Repeat("长", 200) + ".txt"
+	long := strings.Repeat("长", 300) + ".txt"
 	p, err := reserveName(t.TempDir(), long, uploadNow)
 	if err != nil || len(filepath.Base(p)) > 255 || !strings.HasSuffix(p, ".txt") {
 		t.Fatalf("long: %d %v", len(filepath.Base(p)), err)

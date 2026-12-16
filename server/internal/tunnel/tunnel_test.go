@@ -8,7 +8,10 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -148,6 +151,49 @@ func TestUploadReplacesTheBinary(t *testing.T) {
 	if _, err := os.Stat(exe + ".new"); !os.IsNotExist(err) {
 		t.Fatal("left the .new file behind")
 	}
+}
+
+// The file a tailcat upload replaces is the running node's own. Windows refuses a rename over a running program's
+// file, so the upload failed there at its last step with "Access is denied" (#32712).
+func TestUploadReplacesTheRunningNode(t *testing.T) {
+	exe := runnableNode(t, t.TempDir(), "tunnel-test-node-v1")
+	node := exec.Command(exe)
+	if err := node.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = node.Process.Kill()
+		_ = node.Wait()
+	})
+	err, restarted := uploadOver(t, exe, runnableNode(t, t.TempDir(), "tunnel-test-node-v2"))
+	if err != nil || !restarted {
+		t.Fatalf("upload over the running node: %v, restarted %v", err, restarted)
+	}
+	if b, err := os.ReadFile(exe); err != nil || !bytes.Contains(b, []byte("tunnel-test-node-v2")) {
+		t.Fatalf("the running node's file was not replaced by v2: %v", err)
+	}
+}
+
+// runnableNode is a real program at dir/personad (personad.exe on Windows, which runs no other name from a path): it
+// prints version when the upload's check runs it with "version", and otherwise stays up as a node does.
+func runnableNode(t *testing.T, dir, version string) string {
+	t.Helper()
+	src := "package main\n\nimport (\n\t\"os\"\n\t\"time\"\n)\n\nfunc main() {\n" +
+		"\tif len(os.Args) > 1 && os.Args[1] == \"version\" {\n\t\tos.Stdout.WriteString(" + strconv.Quote(version+"\n") + ")\n\t\treturn\n\t}\n" +
+		"\ttime.Sleep(time.Minute)\n}\n"
+	b, err := os.ReadFile(updatetest.ProgramSource(t, "personad", "", "", src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "personad"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	exe := filepath.Join(dir, name)
+	if err := os.WriteFile(exe, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return exe
 }
 
 // A binary that does not run here (another architecture, truncated) never replaces the working one.

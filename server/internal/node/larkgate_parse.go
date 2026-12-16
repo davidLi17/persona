@@ -968,7 +968,7 @@ func safeRedirect(r string) bool {
 			continue
 		}
 		t = strings.TrimLeft(t, "0123456789&>")
-		t = filepath.Clean(t)
+		t = shellcmd.CleanPath(t)
 		if t == "/dev/null" || strings.HasPrefix(t, "/tmp/") {
 			continue
 		}
@@ -1237,7 +1237,7 @@ func larkWordMentionsConfigPath(w string, vars, assignVars map[string]string, ho
 		if larkMentionsConfigPath(candidate) {
 			return true
 		}
-		if strings.Contains(candidate, "lark-cli") && larkMentionsConfigPath(filepath.Clean(candidate)) {
+		if strings.Contains(candidate, "lark-cli") && larkMentionsConfigPath(shellcmd.CleanPath(candidate)) {
 			return true
 		}
 		return false
@@ -1285,7 +1285,7 @@ func larkSafePathInspection(cmd, rawText string, words []string, vars, assignVar
 				check = strings.ReplaceAll(check, "$HOME/", "/home/")
 				check = strings.ReplaceAll(check, "${HOME}/", "/home/")
 			}
-			if larkMentionsConfigPath(check) || larkMentionsConfigPath(filepath.Clean(check)) {
+			if larkMentionsConfigPath(check) || larkMentionsConfigPath(shellcmd.CleanPath(check)) {
 				return false, true
 			}
 			if strings.ContainsAny(check, "$`") {
@@ -1329,7 +1329,7 @@ func larkSafePlainTestSegment(rawText string, vars, assignVars map[string]string
 			return false, false
 		}
 		for _, table := range []map[string]string{vars, assignVars} {
-			if val, _, ok := literalLoopWord(arg, table); ok && (larkMentionsConfigPath(val) || larkMentionsConfigPath(filepath.Clean(val))) {
+			if val, _, ok := literalLoopWord(arg, table); ok && (larkMentionsConfigPath(val) || larkMentionsConfigPath(shellcmd.CleanPath(val))) {
 				return false, true
 			}
 		}

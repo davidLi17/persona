@@ -16,11 +16,10 @@ import (
 func CleanClaudeDirPatterns(in []string) []string {
 	var out []string
 	for _, p := range in {
-		p = strings.TrimSpace(p)
-		if blocksEverything(p) {
+		var ok bool
+		if p, ok = CleanDirPattern(p); !ok {
 			continue
 		}
-		p = strings.TrimRight(p, "/")
 		if !slices.Contains(out, p) {
 			out = append(out, p)
 		}

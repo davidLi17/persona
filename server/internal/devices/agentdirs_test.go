@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -295,5 +296,21 @@ func TestHiddenAgentDirsConditionalReplacement(t *testing.T) {
 	final := read()
 	if len(final.Rules) != 2 || !slices.Contains(final.Rules, first) || !slices.Contains(final.Rules, second) {
 		t.Fatal(final)
+	}
+}
+
+func TestWindowsDirRulesRequireNodeSupport(t *testing.T) {
+	m := &Machine{}
+	for _, caps := range [][]string{nil, {nodeproto.WindowsDirPatterns}} {
+		m.info.Capabilities = caps
+		if err := m.checkWindowsDirPatterns([]string{"~/work", "/opt/bots"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, pattern := range []string{`D:\work`, `\\server\share\bots`} {
+			err := m.checkWindowsDirPatterns([]string{pattern})
+			if (err == nil) != (len(caps) > 0) {
+				t.Fatalf("caps %v, pattern %q: %v", caps, pattern, err)
+			}
+		}
 	}
 }

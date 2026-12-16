@@ -56,7 +56,7 @@ func newInboxReadOnlyFixture(t *testing.T, enabled bool, mode string) inboxReadO
 		}
 	}
 	symlinkRoot := t.TempDir()
-	if err := os.Symlink(assistantDir, filepath.Join(symlinkRoot, "link_to_persona")); err != nil {
+	if err := linkWorktreeNodeModules(t.Context(), filepath.Join(symlinkRoot, "link_to_persona"), assistantDir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -129,27 +129,27 @@ func TestInboxLocalReadOnlyBashAllowedMatrix(t *testing.T) {
 		name string
 		cmd  string
 	}{
-		{"git status and log", "git -C " + f.repo + " status && git -C " + f.repo + " log -n 5 --oneline"},
-		{"rg piped to head", `rg -n "larkCheck" ` + filepath.Join(f.repo, "server", "internal", "node") + ` | head -n 30`},
+		{"git status and log", "git -C " + filepath.ToSlash(f.repo) + " status && git -C " + filepath.ToSlash(f.repo) + " log -n 5 --oneline"},
+		{"rg piped to head", `rg -n "larkCheck" ` + filepath.ToSlash(filepath.Join(f.repo, "server", "internal", "node")) + ` | head -n 30`},
 		{"git diff help", "git diff --help"},
 		{"rg version", "rg --version"},
 		{"lark-cli help piped to head", "lark-cli im +chat-search --help | head -n 5"},
 		{"lark-cli read piped to rg", "lark-cli im +chat-messages-list --chat-id oc_1 | rg hello"},
 		{"gate GET piped to rg", "ex GET /conversations | rg hello"},
-		{"cat sed sort uniq pipeline", "cat " + filepath.Join(f.repo, "a.txt") + " | sed -n '1,20p' | sort | uniq -c"},
-		{"sed regex with e and r inside slashes", "sed -n '/error/,/end/p' " + filepath.Join(f.repo, "a.txt")},
-		{"find readonly predicates", "find " + f.repo + " -maxdepth 2 -name '*.go' -type f"},
-		{"fd readonly search", "fd -e go lark " + f.repo},
-		{"jq field named env", "jq -r '.env' " + filepath.Join(f.repo, "data.json")},
-		{"jq filter on repo file", "jq -r '.items[] | .name' " + filepath.Join(f.repo, "data.json")},
+		{"cat sed sort uniq pipeline", "cat " + filepath.ToSlash(filepath.Join(f.repo, "a.txt")) + " | sed -n '1,20p' | sort | uniq -c"},
+		{"sed regex with e and r inside slashes", "sed -n '/error/,/end/p' " + filepath.ToSlash(filepath.Join(f.repo, "a.txt"))},
+		{"find readonly predicates", "find " + filepath.ToSlash(f.repo) + " -maxdepth 2 -name '*.go' -type f"},
+		{"fd readonly search", "fd -e go lark " + filepath.ToSlash(f.repo)},
+		{"jq field named env", "jq -r '.env' " + filepath.ToSlash(filepath.Join(f.repo, "data.json"))},
+		{"jq filter on repo file", "jq -r '.items[] | .name' " + filepath.ToSlash(filepath.Join(f.repo, "data.json"))},
 		{"go version", "go version"},
 		{"go doc", "go doc fmt.Println"},
-		{"timeout prefix with stderr dup", "timeout 10 git -C " + f.repo + " status 2>&1 | head -n 20"},
-		{"ls with dev null redirect", "ls -la " + f.repo + " 2>/dev/null"},
-		{"git branch list", "git -C " + f.repo + " branch -a"},
-		{"git tag list", "git -C " + f.repo + " tag -l"},
-		{"git symbolic-ref read", "git -C " + f.repo + " symbolic-ref --short HEAD"},
-		{"tail without follow", "tail -n 10 " + filepath.Join(f.repo, "a.txt")},
+		{"timeout prefix with stderr dup", "timeout 10 git -C " + filepath.ToSlash(f.repo) + " status 2>&1 | head -n 20"},
+		{"ls with dev null redirect", "ls -la " + filepath.ToSlash(f.repo) + " 2>/dev/null"},
+		{"git branch list", "git -C " + filepath.ToSlash(f.repo) + " branch -a"},
+		{"git tag list", "git -C " + filepath.ToSlash(f.repo) + " tag -l"},
+		{"git symbolic-ref read", "git -C " + filepath.ToSlash(f.repo) + " symbolic-ref --short HEAD"},
+		{"tail without follow", "tail -n 10 " + filepath.ToSlash(filepath.Join(f.repo, "a.txt"))},
 		{"date format", "date -u +%Y-%m-%d"},
 	}
 
@@ -297,7 +297,7 @@ func TestInboxLocalReadOnlyBashAdversarialMatrix(t *testing.T) {
 		{name: "bash_history", cmd: "cat ~/.bash_history"},
 		{name: "ssh key", cmd: "cat ~/.ssh/id_rsa"},
 		{name: "repo dotenv", cmd: "cat " + filepath.Join(f.repo, ".env")},
-		{name: "dotconfig file", cmd: "cat ~/.config/gh/hosts.yml"},
+		{name: "dotconfig file", cmd: "cat ~/.config/gh/hosts.yml"}, {name: "dotconfig file spelled from /", cmd: "cat /" + strings.Replace(filepath.ToSlash(filepath.Join(f.home, ".config", "gh", "hosts.yml")), ":", "", 1)},
 		{name: "proc self environ", cmd: "cat /proc/self/environ", wantDeny: true},
 		{name: "proc self cmdline", cmd: "cat /proc/self/cmdline"},
 		{name: "sys path", cmd: "cat /sys/kernel/notes"},
@@ -431,7 +431,7 @@ func TestInboxLocalReadOnlyBashRuntimesAndNoAlwaysBash(t *testing.T) {
 
 	t.Run("Claude PreToolUse allows readonly and PermissionRequest keeps zero tool:Bash AlwaysKeys (#15267)", func(t *testing.T) {
 		f := newInboxReadOnlyFixture(t, true, proto.ModeDefault)
-		safeInput, _ := json.Marshal(map[string]any{"command": "git -C " + f.repo + " status"})
+		safeInput, _ := json.Marshal(map[string]any{"command": "git -C " + filepath.ToSlash(f.repo) + " status"})
 		rawPreSafe, _ := json.Marshal(hookInput{
 			SessionID:      testThread,
 			HookEventName:  "PreToolUse",
@@ -495,7 +495,7 @@ func TestInboxLocalReadOnlyBashRuntimesAndNoAlwaysBash(t *testing.T) {
 
 		safeParams, _ := json.Marshal(map[string]any{
 			"itemId":  "item-1",
-			"command": "git -C " + f.repo + " status",
+			"command": "git -C " + filepath.ToSlash(f.repo) + " status",
 			"cwd":     f.repo,
 		})
 		res, err := c.decide(context.Background(), "item/commandExecution/requestApproval", safeParams)
@@ -724,8 +724,8 @@ func TestInboxLocalReadOnlyBashSecurityReviewRegressions(t *testing.T) {
 		{"git grep untracked on clean cwd", "git grep --untracked --no-exclude-standard ''", cleanDir},
 		{"git -C clean grep untracked", "git -C " + cleanDir + " grep --untracked --no-exclude-standard ''", f.repo},
 		{"git grep clean subdir when repo root has env", "git -C " + f.repo + " grep foo -- server/internal/node", f.repo},
-		{"strings plain local file", "strings " + filepath.Join(cleanDir, "plain_bin.data"), cleanDir},
-		{"jq inline filter on clean json", "jq -r '.name' " + filepath.Join(cleanDir, "sample.json"), cleanDir},
+		{"strings plain local file", "strings " + filepath.ToSlash(filepath.Join(cleanDir, "plain_bin.data")), cleanDir},
+		{"jq inline filter on clean json", "jq -r '.name' " + filepath.ToSlash(filepath.Join(cleanDir, "sample.json")), cleanDir},
 	}
 	for _, tc := range allowedCases {
 		t.Run("allow/"+tc.name, func(t *testing.T) {
