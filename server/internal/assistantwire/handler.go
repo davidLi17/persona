@@ -16,6 +16,9 @@ import (
 // header, replacing any the client sent). Absent (a test's own request) means a full device.
 const RoleHeader = "X-Persona-Role"
 
+// ConversationPinsHeader tells the manager that the relaying hub serves the pin routes.
+const ConversationPinsHeader = "X-Persona-Conversation-Pins"
+
 // ExtensionHeader carries the extension a relayed request came from when RoleHeader is "extension" (set by the hub
 // like RoleHeader; never the client's).
 const ExtensionHeader = "X-Persona-Extension"

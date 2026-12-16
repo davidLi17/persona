@@ -1397,6 +1397,9 @@ export interface AssistantInfo extends TodoReadMetadata {
   /** The current directions' opaque ids, in hub order: a conversation-backed id indexes `conversations`; an external
    *  one has no Persona conversation and gets its target from the direction tree or `/assistant/leaders` (#8236). */
   leaders?: string[];
+  conversation_pins_supported?: boolean;
+  conversation_pins_orthogonal?: boolean;
+  pinned_conversations?: { conversation_id: string; machine_id: string }[];
   /** "Fold background rounds" in effect (#4314, docs/assistant/assistant.md "Background rounds"); absent from an older hub, which means on. */
   main_background_folded?: boolean;
   /** Opt-in to fold routine relay replies and skip their finished notification in the main conversation. */

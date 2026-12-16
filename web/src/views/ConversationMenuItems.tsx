@@ -18,18 +18,17 @@ const reread = (deps: ConversationMenuDeps) => void deps.refresh().catch(() => {
 /** A running conversation can be ended (iOS `status.isLive`). */
 export const conversationLive = (s: Session) => s.status !== "offline";
 
-/** 设为常驻 / 取消常驻 for a conversation that is not the main one (`leader`: it is one now). Both ask a second time
- * before the hub call (#6214): the first choice only arms the row, the second runs it, and the detail says what moves —
- * unpinning sends the chat back to 最近 and returns its open tasks to the main chat's supervision, nothing deleted. */
-export function leaderItem(s: Session, leader: boolean, deps: ConversationMenuDeps = conversationMenuDeps): MenuItem {
+/** Direction changes require confirmation. Changing a pin never takes this path. */
+export function leaderItem(s: Session, leader: boolean, deps: ConversationMenuDeps = conversationMenuDeps, independent = false): MenuItem {
   const title = sessionTitle(s);
+  const label = leader ? t("conversation-menu.end_direction") : t("conversation-menu.make_direction");
   return {
     key: "leader",
-    label: leader ? t("conversation-menu.end_leader") : t("conversation-menu.make_leader"),
-    icon: "pin",
-    accel: "p",
-    confirm: leader ? t("conversation-menu.end_leader_confirm") : t("conversation-menu.make_leader_confirm"),
-    confirmDetail: leader
+    label: independent ? label : leader ? t("conversation-menu.end_leader") : t("conversation-menu.make_leader"),
+    icon: independent ? "target" : "pin",
+    accel: independent ? undefined : "p",
+    confirm: independent ? label : leader ? t("conversation-menu.end_leader_confirm") : t("conversation-menu.make_leader_confirm"),
+    confirmDetail: independent ? (leader ? t("conversation-menu.end_direction_detail") : t("conversation-menu.make_direction_detail")) : leader
       ? t("conversation-menu.end_leader_confirm_detail")
       : t("conversation-menu.make_leader_confirm_detail"),
     // The menu stays open while the hub call runs, shows a refusal in place, and closes only on success.
@@ -37,13 +36,33 @@ export function leaderItem(s: Session, leader: boolean, deps: ConversationMenuDe
     onSelect: async () => {
       try {
         await deps.lead(s, !leader);
-        deps.notify(leader ? t("conversation-menu.leader_ended", { title }) : t("conversation-menu.leader_made", { title }), "ok");
+        if (independent) deps.notify(leader ? t("conversation-menu.direction_ended") : t("conversation-menu.direction_made"), "ok");
+        else deps.notify(leader ? t("conversation-menu.leader_ended", { title }) : t("conversation-menu.leader_made", { title }), "ok");
       } catch (e) {
-        deps.notify(t("conversation-menu.leader_failed", { error: errorText(e) }), "error");
+        deps.notify(independent ? errorText(e) : t("conversation-menu.leader_failed", { error: errorText(e) }), "error");
       }
       reread(deps);
     },
   };
+}
+
+export function conversationPlacementItems(s: Session, leader: boolean, pinned?: boolean, deps: ConversationMenuDeps = conversationMenuDeps): MenuItem[] {
+  if (pinned === undefined) return [leaderItem(s, leader, deps)];
+  return [{
+    key: "pin",
+    icon: "pin",
+    accel: "p",
+    label: pinned ? t("sidebar.unpin") : t("sidebar.pin"),
+    inline: true,
+    onSelect: async () => {
+      try {
+        await (deps.pin ?? conversationMenuDeps.pin!)(s, !pinned);
+      } catch (e) {
+        deps.notify(errorText(e), "error");
+      }
+      reread(deps);
+    },
+  }, leaderItem(s, leader, deps, true)];
 }
 
 /** `leader`: the conversation is a direction leader now. `builtIn`: it is the background supervisor, which the hub keeps
@@ -54,7 +73,7 @@ export function conversationMenuItems(s: Session, o: ConversationMenuOptions, de
   const own: MenuItem[] = o.main
     ? assistantContextItems(s, o, true, deps)
     : [
-        leaderItem(s, !!o.leader, deps),
+        ...conversationPlacementItems(s, !!o.leader, o.pinned, deps),
         ...(!o.leader && o.onMoveToDirection
           ? [{
               key: "move-to-direction",

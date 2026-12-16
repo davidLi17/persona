@@ -1,4 +1,10 @@
 {
+  "make_direction": "设为方向",
+  "end_direction": "结束方向",
+  "make_direction_detail": "此对话将负责督办这个方向的任务。",
+  "end_direction_detail": "进行中的任务将交回主对话督办，置顶状态保持不变。",
+  "direction_made": "已设为方向",
+  "direction_ended": "已结束方向",
   "rename": "重命名…",
   "title_placeholder": "对话标题",
   "renamed": "已重命名",

@@ -1,4 +1,6 @@
 {
+  "pin_role": "无法置顶此对话。",
+  "pin_limit": "请先将置顶对话数量减至 50 个以下，再置顶新对话。",
   "inactive_direction": "只能将未归档的对话设为常驻。",
   "reporting_direction_supervisor": "此方向用于汇报进展。请选择一个 Persona 对话来督办此任务。",
   "archive_main": "主对话不能归档",

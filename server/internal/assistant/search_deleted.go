@@ -32,6 +32,15 @@ func (s *Service) dropSearchIndex(ctx context.Context, st searchStore, machine, 
 }
 
 func (s *Service) finishDeletedConversation(ctx context.Context, machine, id string) error {
+	if s.settings(ctx).hasConversationPin(id) {
+		if _, err := s.updateSettings(ctx, func(v *Settings) error {
+			v.removeConversationPin(id)
+			return nil
+		}); err != nil {
+			return err
+		}
+		s.conversationPinsChanged(ctx)
+	}
 	s.clearConversationOriginDevice(id)
 	s.logicalChanged()
 	s.historyWake()

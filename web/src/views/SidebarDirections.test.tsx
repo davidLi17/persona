@@ -49,6 +49,7 @@ const TREE: DirectionTree = {
   ],
 };
 let leaders: string[] | undefined;
+let pinFields: Record<string, unknown>;
 let tree: DirectionTree | undefined;
 
 let host: HTMLDivElement;
@@ -65,12 +66,13 @@ beforeEach(() => {
   localStorage.clear();
   screen.narrow = false;
   leaders = ["lead-a", "lead-b"];
+  pinFields = {};
   tree = TREE;
   vi.stubGlobal("fetch", vi.fn((url: string) => {
     const path = new URL(url, "http://x").pathname;
     if (path === "/api/v1/assistant/directions/tree" && !tree) return Promise.resolve(new Response(JSON.stringify({ error: "not found" }), { status: 404, headers: { "Content-Type": "application/json" } }));
     const body = path === "/api/v1/assistant"
-      ? { machine_id: "hub", main: "main", leaders, conversations: [conversation("main", "Persona"), conversation("lead-a", "Growth"), conversation("lead-b", "Payments"), conversation("other", "Trip plan")] }
+      ? { machine_id: "hub", main: "main", leaders, ...pinFields, conversations: [conversation("main", "Persona"), conversation("lead-a", "Growth"), conversation("lead-b", "Payments"), conversation("other", "Trip plan")] }
       : path === "/api/v1/assistant/directions/tree" ? tree
       : path === "/api/v1/assistant/leaders" ? { leaders: [{ id: "lead-a", name: "Product" }, { id: "lead-b", name: "Infrastructure" }] }
       : path === "/api/v1/machines" ? { machines: [{ id: "hub", name: "Hub", online: true }] } : {};
@@ -103,6 +105,26 @@ async function renderSidebar() {
 }
 
 describe("the 常驻 rows' disclosure", () => {
+  it.each([true, undefined])("partitions each chat once with orthogonal pins = %s", async (enabled) => {
+    pinFields = {
+      conversation_pins_supported: true,
+      conversation_pins_orthogonal: enabled,
+      pinned_conversations: ["other", "lead-b", "other", "main"].map((conversation_id) => ({ conversation_id, machine_id: "hub" })),
+    };
+    await renderSidebar();
+    const links = [...host.querySelectorAll<HTMLAnchorElement>('a[href^="/persona/"]')]
+      .map((a) => a.getAttribute("href")!.split("/").pop()).filter((id) => ["lead-a", "lead-b", "other"].includes(id!));
+    expect(links).toEqual(enabled ? ["other", "lead-b", "lead-a"] : ["lead-a", "lead-b", "other"]);
+    const text = host.textContent!;
+    const recent = text.indexOf(t("sidebar.recent_chats"));
+    expect(recent).toBeGreaterThan(text.indexOf("Infrastructure"));
+    expect(text.indexOf("Product") > recent).toBe(!!enabled);
+    expect(text.indexOf("Trip plan") < recent).toBe(!!enabled);
+    expect(disclosure("lead-a").getAttribute("aria-expanded")).toBe("false");
+    act(() => disclosure("lead-a").click());
+    expect(disclosure("lead-a").getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("starts folded on #4610's row, with its name and what it has going, and the main chat above the leaders", async () => {
     await renderSidebar();
     const rows = [...host.querySelectorAll<HTMLElement>("[data-direction]")].map((el) => el.dataset.direction);

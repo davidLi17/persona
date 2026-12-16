@@ -18,6 +18,12 @@ const key = (page: string) => scopedKey(feedCacheScope(), `${PREFIX}${fingerprin
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const strings = (value: unknown) => value === undefined || (Array.isArray(value) && value.every((item) => typeof item === "string"));
 
+// Only a live response from the current manager can enable writes.
+function displaySnapshot<T extends Partial<AssistantInfo>>(assistant: T) {
+  const { conversation_pins_supported, conversation_pins_orthogonal, ...display } = assistant;
+  return display;
+}
+
 /** page is the explicit manager, or "" for the default whose roster identity may not be known yet. */
 export function readAssistantSnapshot(page: string): AssistantSnapshot | null {
   try {
@@ -30,7 +36,7 @@ export function readAssistantSnapshot(page: string): AssistantSnapshot | null {
     if (!assistant.conversations.every((row) => object(row) && typeof row.machine_id === "string" && typeof row.session_id === "string")) return null;
     return {
       manager: value.manager,
-      assistant: { ...assistant, conversations: assistant.conversations.filter(availableConversation) } as unknown as AssistantInfo,
+      assistant: { ...displaySnapshot(assistant), conversations: assistant.conversations.filter(availableConversation) } as unknown as AssistantInfo,
     };
   } catch {
     return null; // unavailable storage, malformed JSON, signed out, or another credential
@@ -40,7 +46,7 @@ export function readAssistantSnapshot(page: string): AssistantSnapshot | null {
 export function writeAssistantSnapshot(page: string, manager: string, assistant: AssistantInfo): void {
   try {
     const storageKey = key(page);
-    if (storageKey) localStorage.setItem(storageKey, JSON.stringify({ version: VERSION, manager, assistant }));
+    if (storageKey) localStorage.setItem(storageKey, JSON.stringify({ version: VERSION, manager, assistant: displaySnapshot(assistant) }));
   } catch {
     // Full or disabled storage only means the next reload waits for the hub, as before.
   }

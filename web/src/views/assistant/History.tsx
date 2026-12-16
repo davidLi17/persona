@@ -18,7 +18,8 @@ import { href, navigate, onLinkClick, type Route } from "../../lib/router";
 import { onHubEvent, refreshAssistant, useStore } from "../../lib/store";
 import { isResumed } from "../../lib/reconnect";
 import type { AssistantInfo, Session } from "../../lib/types";
-import { ConversationDeleteConfirmation, leaderItem } from "../ConversationMenuItems";
+import { ConversationDeleteConfirmation, conversationPlacementItems } from "../ConversationMenuItems";
+import { conversationPinIds } from "../../lib/assistant-conversation-pins";
 import { GroupCount } from "../SidebarSection";
 import { Button, Collapse, copyText, cx, Dialog, IconButton, Loading, Menu, StatePill, toast, useMenu, useNow, type MenuItem } from "../../ui/atoms";
 import { InfoTip } from "../../ui/InfoTip";
@@ -513,7 +514,7 @@ function ConvRow({ s, main, now, said, fit, order, onRename, onArchive, onEditTa
   // opened by the hub itself (#3758, #5195): what opened it, in the channel's place, as on its sidebar row; decided as the
   // filters decide it, the background supervisor with the scheduled tasks' whatever its row says (#5082)
   const origin = autoOrigin(s, builtIn ? s.session_id : undefined);
-  // the chats outside the sidebar live here: 设为常驻 puts one in its 常驻 group (#4331)
+  const pinned = useStore((x) => conversationPinIds(x.assistant)?.includes(s.session_id));
   const leader = useStore((x) => !!x.assistant?.leaders?.includes(s.session_id));
   const own = !main && !builtIn;
   const canDelete = useCanDeleteConversation(s, main, builtIn);
@@ -532,7 +533,7 @@ function ConvRow({ s, main, now, said, fit, order, onRename, onArchive, onEditTa
     : undefined;
   const [deleting, setDeleting] = useState(false);
   const items: MenuItem[] = [
-    ...(own && !s.archived ? [leaderItem(s, leader)] : []),
+    ...(own && !s.archived ? conversationPlacementItems(s, leader, pinned) : []),
     ...(own ? [{ key: "rename", label: t("assistant-history.rename_ellipsis"), icon: "pencil" as const, onSelect: () => onRename(s) }] : []),
     // tags are user labels the main chat carries too; only the built-in supervisor keeps its copy-id-only menu
     ...(!builtIn ? [{ key: "tags", label: t("assistant-history.edit_tags_ellipsis"), icon: "tag" as const, onSelect: () => onEditTags(s) }] : []),

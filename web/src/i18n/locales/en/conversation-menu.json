@@ -1,4 +1,10 @@
 {
+  "make_direction": "Make direction",
+  "end_direction": "End direction",
+  "make_direction_detail": "This chat will supervise tasks in this direction.",
+  "end_direction_detail": "The main chat will take over open tasks. The pin stays as you set it.",
+  "direction_made": "Direction created",
+  "direction_ended": "Direction ended",
   "rename": "Rename…",
   "title_placeholder": "Chat title",
   "renamed": "Renamed",

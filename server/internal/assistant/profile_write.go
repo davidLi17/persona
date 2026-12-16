@@ -439,6 +439,11 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	saved, err := s.updateSettingsSave(ctx, func(v *Settings) error {
 		beforeTodoSettings = *v
+		if s.supportsConversationPins(r) {
+			if err := s.initializeConversationPins(ctx, v); err != nil {
+				return err
+			}
+		}
 		var err error
 		if labsSeenChanged, err = applyLabsSeen(v, labsSeen); err != nil {
 			return err
@@ -899,7 +904,10 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	apierr.WriteJSON(w, s.view(ctx, false))
+	cfg := s.settings(ctx)
+	out := s.viewWithSettings(ctx, cfg, false)
+	s.projectConversationPins(r, &out, cfg)
+	apierr.WriteJSON(w, out)
 }
 
 // checkLauncher: the assistant runs Claude Code (claude -p), Codex (codex app-server) or an agent runtime that says it
