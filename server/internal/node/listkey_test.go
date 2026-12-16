@@ -447,3 +447,58 @@ func TestListKeyQueuedEffort(t *testing.T) {
 		t.Fatal("the effort choice and its failure must each change the session list key")
 	}
 }
+
+func TestListKeyModelFallbackPointerStable(t *testing.T) {
+	t1 := time.Unix(1_700_000_000, 0).UTC()
+	t2 := time.Unix(1_700_000_000, 0).UTC()
+	t3 := time.Unix(1_700_000_600, 0).UTC()
+	a := []proto.Session{{
+		SessionID: "s1",
+		ModelFallback: &proto.ModelRefusal{
+			Subtype:           "fallback",
+			OriginalModel:     "model-a",
+			FallbackModel:     "model-b",
+			RecoveryReset:     &t1,
+			RecoveryExhausted: false,
+			RecoveryTried:     "model-a → model-b",
+		},
+		ModelRestore: &proto.ModelRestore{State: proto.ModelRestoreNextStart, To: "model-a", At: t1},
+	}}
+	b := []proto.Session{{
+		SessionID: "s1",
+		ModelFallback: &proto.ModelRefusal{
+			Subtype:           "fallback",
+			OriginalModel:     "model-a",
+			FallbackModel:     "model-b",
+			RecoveryReset:     &t2,
+			RecoveryExhausted: false,
+			RecoveryTried:     "model-a → model-b",
+		},
+		ModelRestore: &proto.ModelRestore{State: proto.ModelRestoreNextStart, To: "model-a", At: t2},
+	}}
+	if listKey(a) != listKey(b) {
+		t.Fatalf("distinct ModelFallback pointers with identical values produced different keys:\n%s\nvs\n%s", listKey(a), listKey(b))
+	}
+	b[0].ModelFallback.RecoveryReset = &t3
+	if listKey(a) == listKey(b) {
+		t.Fatal("changing ModelFallback.RecoveryReset did not change ListKey")
+	}
+}
+
+func TestRuntimeListKeepsTimestampAndOrder(t *testing.T) {
+	h := &runtimeConn{}
+	h.hello.Runtime = "example"
+	b := newRuntimeRegistry()
+	at := time.Unix(1700000000, 0).UTC()
+	rows := []proto.Session{{SessionID: "b", UpdatedAt: at}, {SessionID: "a", UpdatedAt: at}}
+	b.setSessionList(h, rows, agyRowExtras{}, nil)
+	rows[0].UpdatedAt = time.Time{}
+	got := normalizeRuntimeSessions(h, rows)
+	if len(got) != 2 || !got[0].UpdatedAt.Equal(at) {
+		t.Fatal("runtime update time changed")
+	}
+	sortNewestFirst(got)
+	if got[0].SessionID != "a" || h.sessions[0].SessionID != "b" {
+		t.Fatal("unstable ties or stored rows mutated")
+	}
+}

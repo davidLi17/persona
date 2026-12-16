@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -145,8 +146,18 @@ func normalizeRuntimeSessions(h *runtimeConn, list []proto.Session) []proto.Sess
 // the agent and its label, the space kind (the runtime's id). It works in place: the rows kept are list's first ones,
 // in list's own array, the rest cleared, so list is the caller's to give up. Rows share read-only capabilities when equal.
 func normalizeRuntimeRows(h *runtimeConn, list []proto.Session, preview func(id, text string) string) []proto.Session {
+	var prevUpdated map[string]time.Time
+	hasZeroUpdated := slices.ContainsFunc(list, func(s proto.Session) bool { return s.UpdatedAt.IsZero() })
 	h.mu.Lock()
 	rt, agent, label, caps, daemon := h.hello.Runtime, h.hello.Agent, h.hello.Name, h.hello.Caps, h.daemon != ""
+	if hasZeroUpdated && len(h.sessions) > 0 {
+		prevUpdated = make(map[string]time.Time, len(h.sessions))
+		for _, prev := range h.sessions {
+			if !prev.UpdatedAt.IsZero() {
+				prevUpdated[prev.SessionID] = prev.UpdatedAt
+			}
+		}
+	}
 	h.mu.Unlock()
 	if agent == "" {
 		agent = rt
@@ -313,7 +324,11 @@ func normalizeRuntimeRows(h *runtimeConn, list []proto.Session, preview func(id,
 			s.Title = filepath.Base(s.Cwd)
 		}
 		if s.UpdatedAt.IsZero() {
-			s.UpdatedAt = time.Now().UTC()
+			if prev := prevUpdated[s.SessionID]; !prev.IsZero() {
+				s.UpdatedAt = prev
+			} else {
+				s.UpdatedAt = time.Now().UTC()
+			}
 		}
 		s.UpdatedAt = s.UpdatedAt.UTC()
 		if bd := s.ContextBreakdown().Sanitized(); bd != nil {

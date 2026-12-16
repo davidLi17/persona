@@ -334,6 +334,7 @@ func TestSessionsHistoryListsClaudeTranscriptsOlderThanAWeek(t *testing.T) {
 // The node's own Codex rollouts are listed by the window, whatever their age, archived ones as archived; a subagent's
 // thread is not a conversation of its own.
 func TestSessionsHistoryListsCodexRolloutsOlderThanTwoWeeks(t *testing.T) {
+	t.Setenv("CODEX_HOME", "") // Only enumerate the temporary homes below.
 	n := remoteTestNode(t)
 	home := t.TempDir()
 	n.configureCodex(proto.CodexConfig{Homes: []string{home}})

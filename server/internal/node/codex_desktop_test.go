@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -508,5 +509,18 @@ func TestInterruptCodexSendsAnAppChatsStopToTheApp(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no interrupt reached the App")
+	}
+}
+
+func TestCodexTurnCacheBound(t *testing.T) {
+	var c codexTurnCache
+	for i := range 1025 {
+		c.Store(fmt.Sprint(i), codexTurnMark{})
+	}
+	if _, ok := c.Load("0"); ok {
+		t.Fatal("oldest mark retained")
+	}
+	if _, ok := c.Load("1024"); !ok {
+		t.Fatal("latest mark dropped")
 	}
 }

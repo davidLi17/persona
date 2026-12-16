@@ -304,9 +304,9 @@ func resync(t *testing.T, n *Node) {
 
 // The manager's node.info says whether it takes patches.
 func TestNodeInfoSaysTheManagerTakesPatches(t *testing.T) {
+	n, _ := testNode(t)
+	n.peer = rpc.New("n", io.Discard)
 	for _, feats := range [][]string{nil, {nodeproto.SessionListPatch}} {
-		n, _ := testNode(t)
-		n.peer = rpc.New("n", io.Discard)
 		params, _ := json.Marshal(nodeproto.NodeInfoQuery{ManagerFeatures: feats})
 		if _, err := n.handle(context.Background(), "node.info", params); err != nil {
 			t.Fatal(err)

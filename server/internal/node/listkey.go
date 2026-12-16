@@ -70,10 +70,13 @@ func listKeySized(list []proto.Session, size int) string {
 		}
 		// A completed background scan can discover a fallback without a new transcript revision or status.
 		if s.ModelFallback != nil || s.TurnErrorCode != "" {
-			fmt.Fprintf(&w.b, "model-fallback:%+v/%q\n", s.ModelFallback, s.TurnErrorCode)
+			writeModelFallbackKey(&w, s.ModelFallback, s.TurnErrorCode)
 		}
 		if s.ModelRestore != nil { // a restore asked (model_restore.go): no new revision says so
-			fmt.Fprintf(&w.b, "model-restore:%+v\n", *s.ModelRestore)
+			w.b.WriteString("model-restore:")
+			w.quote(s.ModelRestore.State, '/')
+			w.quote(s.ModelRestore.To, '/')
+			w.int(s.ModelRestore.At.UnixNano(), '\n')
 		}
 		if s.Activity != "" { // a new step shows at once, not with the next 10 s of updated_at
 			w.b.WriteString("activity:")
@@ -342,4 +345,24 @@ func writeContextBreakdownKey(w *keyWriter, bd *proto.ContextBreakdown) {
 		}
 	}
 	w.b.WriteByte('\n')
+}
+
+func writeModelFallbackKey(w *keyWriter, mf *proto.ModelRefusal, errCode string) {
+	w.b.WriteString("model-fallback:")
+	if mf != nil {
+		w.quote(mf.Subtype, '/')
+		w.quote(mf.OriginalModel, '/')
+		w.quote(mf.FallbackModel, '/')
+		w.quote(mf.Category, '/')
+		w.quote(mf.Scope, '/')
+		w.quote(mf.Explanation, '/')
+		w.quote(mf.Text, '/')
+		w.int(unixOf(mf.RecoveryReset), '/')
+		w.str(strconv.FormatBool(mf.RecoveryExhausted), '/')
+		w.str(strconv.FormatBool(mf.RecoveryReturning), '/')
+		w.quote(mf.RecoveryTried, '/')
+	} else {
+		w.b.WriteString("-/")
+	}
+	w.quote(errCode, '\n')
 }

@@ -702,7 +702,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	return out
 }
 
-// sortNewestFirst sorts list by UpdatedAt, newest first, rows that tie in the order they came (a stable sort): it sorts
+// sortNewestFirst sorts list by UpdatedAt, newest first, breaking ties by session ID: it sorts
 // the rows' positions, then moves each row once. A stable sort of the rows themselves moved each 1,520-byte row over
 // and over: 250 us of a 300-row list, against 50 us.
 func sortNewestFirst(list []proto.Session) {
@@ -710,7 +710,9 @@ func sortNewestFirst(list []proto.Session) {
 	for i := range order {
 		order[i] = int32(i)
 	}
-	slices.SortStableFunc(order, func(a, b int32) int { return list[b].UpdatedAt.Compare(list[a].UpdatedAt) })
+	slices.SortStableFunc(order, func(a, b int32) int {
+		return cmp.Or(list[b].UpdatedAt.Compare(list[a].UpdatedAt), cmp.Compare(list[a].SessionID, list[b].SessionID))
+	})
 	// Row i takes the row at order[i]: each cycle of the permutation is followed once, its first row held aside.
 	for i := range order {
 		if order[i] < 0 || int(order[i]) == i {

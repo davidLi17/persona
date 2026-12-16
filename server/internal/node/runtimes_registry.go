@@ -1483,7 +1483,7 @@ func (b *runtimeRegistry) setSessionList(h *runtimeConn, list []proto.Session, a
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	h.mu.Lock()
-	h.sessions = list
+	h.sessions = slices.Clone(list)
 	h.sessionsListed = true
 	h.agyPaneBackground = agy.background
 	h.agyNative = agy.native

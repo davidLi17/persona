@@ -27,6 +27,7 @@ import (
 // searchCodexCandidates/searchCodexAppCandidates read, as every other Codex test configures one with writeRollout).
 func searchTestNode(t *testing.T) *Node {
 	t.Helper()
+	t.Setenv("CODEX_HOME", "") // Do not search the developer's rollouts.
 	n := codexTestNode(t)
 	n.codices = newCodexRegistry()
 	n.configureCodex(proto.CodexConfig{Homes: []string{filepath.Join(n.home, ".codex")}})

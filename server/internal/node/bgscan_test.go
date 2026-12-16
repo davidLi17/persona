@@ -24,6 +24,13 @@ func TestNodeNamingMetadataIncremental(t *testing.T) {
 	if err := os.WriteFile(path, []byte(head+padding+`{"type":"ai-title","aiTitle":"Generated again"}`+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := n.metaQuick(path, st); !m.titleManual || m.title != "Claude Code" || !m.bgWait || len(n.bgScans) != 0 {
+		t.Fatalf("quick title=%q manual=%t deferred=%t scans=%d", m.title, m.titleManual, m.bgWait, len(n.bgScans))
+	}
 	read := func() quickMeta {
 		t.Helper()
 		m := n.metas[path]
@@ -552,4 +559,44 @@ func TestBackgroundTasksKeepsCodexPlans(t *testing.T) {
 			t.Fatalf("native plan_update from far back = %+v", p)
 		}
 	})
+}
+
+func TestBackgroundTasksAsyncResume(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "rollout.jsonl")
+	if err := os.WriteFile(p, []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	n := &Node{bgScans: map[string]*bgScan{}}
+	n.backgroundTasks(p)
+	sc := n.bgScans[p]
+	// A value absent on disk distinguishes continuation from a full reread.
+	sc.meta.Title, sc.meta.TitleManual = "prior", true
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size, err := f.WriteString(strings.Repeat("x", int(bgSyncLimit)) + "\n")
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, pending := n.backgroundTasks(p); !pending {
+		t.Fatal("expected async scan")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		sc.mu.Lock()
+		if !sc.pending {
+			defer sc.mu.Unlock()
+			if sc.meta.Title != "prior" || sc.off != int64(size+3) {
+				t.Fatalf("title=%q offset=%d", sc.meta.Title, sc.off)
+			}
+			return
+		}
+		sc.mu.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatal("scan timed out")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }

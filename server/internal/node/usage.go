@@ -325,20 +325,39 @@ func startOffsetFrom(path string, size int64, cutoff time.Time, small int64) (of
 	}
 	defer f.Close()
 	buf := make([]byte, 256<<10)
+	const maxLongLineSkip = 16 << 20
 	for step := small; ; step *= 2 {
 		pos := size - step
 		if pos <= 0 {
 			return 0, probed
 		}
-		nr, _ := f.ReadAt(buf, pos)
-		probed += int64(nr)
-		chunk := buf[:nr]
-		nl := bytes.IndexByte(chunk, '\n')
-		if nl < 0 {
-			continue // inside a long line: step further back
+		lineStart := int64(-1)
+		var sample []byte
+		for scan, skipped := pos, int64(0); scan < size && skipped < maxLongLineSkip; {
+			nr, _ := f.ReadAt(buf, scan)
+			if nr <= 0 {
+				break
+			}
+			probed += int64(nr)
+			chunk := buf[:nr]
+			if nl := bytes.IndexByte(chunk, '\n'); nl >= 0 {
+				lineStart = scan + int64(nl) + 1
+				sample = chunk[nl+1:]
+				if len(sample) < 256 && lineStart < size {
+					nr2, _ := f.ReadAt(buf, lineStart)
+					probed += int64(nr2)
+					sample = buf[:nr2]
+				}
+				break
+			}
+			scan += int64(nr)
+			skipped += int64(nr)
 		}
-		if ts := firstTime(chunk[nl+1:]); !ts.IsZero() && ts.Before(cutoff) {
-			return pos + int64(nl) + 1, probed
+		if lineStart < 0 || lineStart >= size {
+			continue
+		}
+		if ts := firstTime(sample); !ts.IsZero() && ts.Before(cutoff) {
+			return lineStart, probed
 		}
 	}
 }

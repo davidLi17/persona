@@ -11,56 +11,69 @@ import (
 // turned into a table, one lookup per byte. Testing each marker in turn (containsAny) read every line 28 times, and on a
 // node's first list, which scans each listed transcript whole, that was most of the CPU it spent (docs/lessons/agents.md).
 type bgMatcher struct {
-	// class numbers the bytes the markers use from 1; every other byte is class 0, which leads where any foreign byte does.
 	class  [256]int32
-	stride int
-	// next is the table: entry state+class is the state after that byte, a state being its row's offset (row*stride);
-	// bgMatched once a marker ends there.
+	stride int32
 	next   []int32
-	always bool // an empty marker: every line matches
+	hit    []uint8
+	always uint8
+	all    uint8
 }
 
 const bgMatched = -1
 
-// bgMatch is the matcher for the static markers, built on the first scan, not at start: the same binary runs as
-// `personad hook` on each Claude Code event (docs/lessons/agents.md, "Package-level work").
-var bgMatch = sync.OnceValue(func() *bgMatcher {
-	return newBGMatcher(slices.Concat(bgMarkers, transcript.GoalMarkers, transcript.UltracodeMarkers, transcript.PlanMarkers))
-})
-
+// newBGMatcher builds a compact single-group matcher whose match stops on the first hit.
 func newBGMatcher(markers [][]byte) *bgMatcher {
+	return buildBGMatcher([][][]byte{markers}, false)
+}
+
+// newBGGroups builds a multi-group matcher (up to 8 groups) whose mask reports every matched group bit in one pass.
+func newBGGroups(groups ...[][]byte) *bgMatcher {
+	return buildBGMatcher(groups, true)
+}
+
+func buildBGMatcher(groups [][][]byte, masked bool) *bgMatcher {
 	m := &bgMatcher{}
-	classes := 1
-	for _, k := range markers {
-		if len(k) == 0 {
-			m.always = true
+	classes := int32(1)
+	for g, markers := range groups {
+		if g >= 8 {
+			break
 		}
-		for _, c := range k {
-			if m.class[c] == 0 {
-				m.class[c] = int32(classes)
-				classes++
+		bit := uint8(1) << g
+		m.all |= bit
+		for _, k := range markers {
+			if len(k) == 0 {
+				m.always |= bit
+			}
+			for _, c := range k {
+				if m.class[c] == 0 {
+					m.class[c] = classes
+					classes++
+				}
 			}
 		}
 	}
 	m.stride = classes
-	// The trie of the markers: goto_[state][class], 0 for no edge (the root is never an edge's target).
 	goto_ := [][]int32{make([]int32, classes)}
-	end := []bool{false}
-	for _, k := range markers {
-		s := int32(0)
-		for _, c := range k {
-			c := m.class[c]
-			if goto_[s][c] == 0 {
-				goto_ = append(goto_, make([]int32, classes))
-				end = append(end, false)
-				goto_[s][c] = int32(len(goto_) - 1)
-			}
-			s = goto_[s][c]
+	end := []uint8{0}
+	for g, markers := range groups {
+		if g >= 8 {
+			break
 		}
-		end[s] = true
+		bit := uint8(1) << g
+		for _, k := range markers {
+			s := int32(0)
+			for _, c := range k {
+				cls := m.class[c]
+				if goto_[s][cls] == 0 {
+					goto_ = append(goto_, make([]int32, classes))
+					end = append(end, 0)
+					goto_[s][cls] = int32(len(goto_) - 1)
+				}
+				s = goto_[s][cls]
+			}
+			end[s] |= bit
+		}
 	}
-	// Breadth first, each state's missing edges follow its failure link (the longest proper suffix that is a trie
-	// state), and a state ends a marker when its failure state does.
 	delta := make([][]int32, len(goto_))
 	fail := make([]int32, len(goto_))
 	delta[0] = slices.Clone(goto_[0])
@@ -73,7 +86,7 @@ func newBGMatcher(markers [][]byte) *bgMatcher {
 	for len(queue) > 0 {
 		s := queue[0]
 		queue = queue[1:]
-		end[s] = end[s] || end[fail[s]]
+		end[s] |= end[fail[s]]
 		delta[s] = make([]int32, classes)
 		for c, t := range goto_[s] {
 			if t != 0 {
@@ -85,23 +98,37 @@ func newBGMatcher(markers [][]byte) *bgMatcher {
 			}
 		}
 	}
-	m.next = make([]int32, len(delta)*classes)
+	m.next = make([]int32, len(delta)*int(classes))
+	if masked {
+		m.hit = end
+		for s, row := range delta {
+			base := s * int(classes)
+			for c, t := range row {
+				m.next[base+c] = t
+			}
+		}
+		return m
+	}
 	for s, row := range delta {
+		base := s * int(classes)
 		for c, t := range row {
-			if end[t] {
-				m.next[s*classes+c] = bgMatched
+			if end[t] != 0 {
+				m.next[base+c] = bgMatched
 			} else {
-				m.next[s*classes+c] = t * int32(classes)
+				m.next[base+c] = t * classes
 			}
 		}
 	}
 	return m
 }
 
-// match: line holds one of the markers (what containsAny says of it with all of them).
+// match reports whether line contains any marker from a newBGMatcher matcher.
 func (m *bgMatcher) match(line []byte) bool {
-	if m.always {
+	if m.always != 0 {
 		return true
+	}
+	if m.hit != nil {
+		return m.mask(line) != 0
 	}
 	next, class := m.next, &m.class
 	s := int32(0)
@@ -113,3 +140,45 @@ func (m *bgMatcher) match(line []byte) bool {
 	}
 	return false
 }
+
+// mask returns the bitmask of groups matched in line for a newBGGroups matcher.
+func (m *bgMatcher) mask(line []byte) uint8 {
+	got := m.always
+	if got == m.all {
+		return got
+	}
+	next, class, hit, stride, all := m.next, &m.class, m.hit, m.stride, m.all
+	s := int32(0)
+	for _, c := range line {
+		s = next[s*stride+class[c]]
+		if h := hit[s]; h != 0 {
+			got |= h
+			if got == all {
+				return got
+			}
+		}
+	}
+	return got
+}
+
+// bgMatch is the matcher for the static markers, built on the first scan, not at start: the same binary runs as
+// `personad hook` on each Claude Code event (docs/lessons/agents.md, "Package-level work").
+var bgMatch = sync.OnceValue(func() *bgMatcher {
+	return newBGMatcher(slices.Concat(bgMarkers, transcript.GoalMarkers, transcript.UltracodeMarkers, transcript.PlanMarkers))
+})
+
+const (
+	bgMetaRefusal uint8 = 1 << iota
+	bgMetaNaming
+	bgMetaSpeed
+)
+
+// bgMetaMatch groups refusal, naming, and speed markers into one byte-class table so scanBackground
+// scans non-matching lines once instead of running 13 separate bytes.Contains passes.
+var bgMetaMatch = sync.OnceValue(func() *bgMatcher {
+	return newBGGroups([][]byte{[]byte("model_refusal_")}, [][]byte{
+		[]byte(`"custom-title"`), []byte(`"ai-title"`), []byte(`"usage"`), []byte(`"turn_context"`),
+		[]byte(`"compact_boundary"`), []byte(`"compacted"`), []byte(`"context_compacted"`),
+		[]byte(`"token_count"`), []byte(`"thread_settings_applied"`),
+	}, [][]byte{[]byte(`"service_tier"`), []byte("Fast mode "), []byte(`"speed"`)})
+})
