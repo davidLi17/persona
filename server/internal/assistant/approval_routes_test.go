@@ -242,6 +242,37 @@ func TestFeishuClarifyFormOmitsPrivateAndNeverCarriesFieldValues(t *testing.T) {
 	}
 }
 
+func TestFeishuOrdinaryPermissionFieldsStayChannelScoped(t *testing.T) {
+	ft := newFleetTestNoStore(t)
+	preparedTestConversation(ft)
+	var applied proto.Resolution
+	done := startPreparedInteraction(t, ft, proto.Interaction{ID: "ix_plain_fields", MachineID: "mac", SessionID: "s1",
+		Kind: proto.IxPermission, Fields: []proto.Field{{Key: "project", Label: "Project"}}}, approvalops.Operation{Apply: func(_ context.Context, r proto.Resolution) (string, error) {
+		applied = r
+		return "saved", nil
+	}})
+	ft.f.answerApp(AppInteractions, assistantwire.InteractionsOwnerAction, func(json.RawMessage) (any, error) {
+		return map[string]any{}, nil
+	})
+	allow := true
+	r := proto.Resolution{Allow: &allow, Values: map[string]string{"project": "Example", "extra": "ignored"}}
+	if _, err := ft.s.channelResolve(context.Background(), channel.LarkAgent, "ix_plain_fields", r, "oa_other"); err == nil {
+		t.Fatal("another channel accepted permission fields")
+	}
+	r.Always = true
+	if _, err := ft.s.channelResolve(context.Background(), channel.Feishu, "ix_plain_fields", r, "oa_always"); err == nil {
+		t.Fatal("field form accepted a persistent grant")
+	}
+	r.Always = false
+	if _, err := ft.s.channelResolve(context.Background(), channel.Feishu, "ix_plain_fields", r, "oa_once"); err != nil {
+		t.Fatal(err)
+	}
+	awaitPreparedTest(t, done)
+	if applied.Allow == nil || !*applied.Allow || len(applied.Values) != 1 || applied.Values["project"] != "Example" {
+		t.Fatalf("ordinary fields were not restricted to the declaration: %+v", applied)
+	}
+}
+
 func TestFeishuFieldCardCanAskButStillCannotAllowInChannel(t *testing.T) {
 	ft := newFleetTestNoStore(t)
 	preparedTestConversation(ft)

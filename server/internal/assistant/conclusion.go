@@ -389,10 +389,10 @@ func (s *Service) decisionConclusionCard(ctx context.Context, t Todo, a acceptAs
 			continue
 		}
 		if len(bs) < 3 {
-			bs = append(bs, botcard.Btn(clipWordSafe(o.Label, 20), botcard.Default, map[string]any{"a": "accept", "id": t.ID, "opt": o.Label}))
+			bs = append(bs, botcard.Btn(i18n.T(l, "assistant-reports.decision_pick_option", i18n.Args{"n": i + 1}), botcard.Default, map[string]any{"a": "accept", "id": t.ID, "opt": o.Label}))
 			continue
 		}
-		menu = append(menu, botcard.MenuItem{Label: clipWordSafe(o.Label, 20), Value: map[string]any{"opt": o.Label}})
+		menu = append(menu, botcard.MenuItem{Label: i18n.T(l, "assistant-reports.decision_pick_option", i18n.Args{"n": i + 1}), Value: map[string]any{"opt": o.Label}})
 	}
 	for _, r := range ownerResponses {
 		menu = append(menu, botcard.MenuItem{Label: i18n.T(l, "assistant-reports.decision_response_"+r), Value: map[string]any{"resp": r}})

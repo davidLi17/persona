@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"html"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,87 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func TestDecisionCardNumberedChoicesPreserveOriginalLabels(t *testing.T) {
+	options := []DecisionOption{
+		{Label: "Proceed with the proposed schedule after confirming the dependency"},
+		{Label: "Keep the schedule open while the team checks the remaining dependency"},
+		{Label: "Move the target date after everyone reviews the downstream changes"},
+		{Label: "Ask the reviewer for an updated estimate before choosing a date"},
+	}
+	for _, tc := range []struct {
+		lang   i18n.Lang
+		prefix string
+	}{{i18n.En, "Option "}, {i18n.ZhHans, "选项 "}, {i18n.Ja, "選択肢 "}} {
+		t.Run(string(tc.lang), func(t *testing.T) {
+			s, _ := newQuietService(t)
+			card := s.decisionConclusionCard(i18n.With(context.Background(), tc.lang), Todo{ID: "example-todo", Title: "Schedule"},
+				acceptAsk{Recommend: options[0].Label, Options: options})
+			var root map[string]any
+			if err := json.Unmarshal([]byte(card.JSON()), &root); err != nil {
+				t.Fatal(err)
+			}
+			seen := map[string]bool{}
+			check := func(caption any, event map[string]any) {
+				t.Helper()
+				raw, err := json.Marshal(map[string]any{"action": event})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var callback botcard.CardAction
+				if err := json.Unmarshal(raw, &callback); err != nil {
+					t.Fatal(err)
+				}
+				label := callback.Str("opt")
+				if label == "" {
+					return
+				}
+				for i, option := range options[1:] {
+					if label != option.Label {
+						continue
+					}
+					if got := caption.(map[string]any)["content"]; got != tc.prefix+strconv.Itoa(i+2) {
+						t.Errorf("caption = %v for %q", got, label)
+					}
+					if callback.Str("a") != "accept" || callback.Str("id") != "example-todo" {
+						t.Errorf("wrong callback: %+v", callback)
+					}
+					seen[label] = true
+					return
+				}
+				t.Errorf("changed callback label: %q", label)
+			}
+			var walk func(any)
+			walk = func(v any) {
+				switch v := v.(type) {
+				case []any:
+					for _, child := range v {
+						walk(child)
+					}
+				case map[string]any:
+					if behaviors, ok := v["behaviors"].([]any); ok && len(behaviors) > 0 {
+						value := behaviors[0].(map[string]any)["value"]
+						if v["tag"] == "overflow" {
+							for _, item := range v["options"].([]any) {
+								item := item.(map[string]any)
+								check(item["text"], map[string]any{"tag": "overflow", "value": value, "option": item["value"]})
+							}
+						} else {
+							check(v["text"], map[string]any{"tag": v["tag"], "value": value})
+						}
+					}
+					for _, child := range v {
+						walk(child)
+					}
+				}
+			}
+			walk(root)
+			if len(seen) != 3 {
+				t.Fatalf("missing numbered callbacks: %v", seen)
+			}
+		})
+	}
+}
 
 // TestDecisionCardM2WorstCaseFirstScreenAndCollapsible tests a synthetic worst-case decision card
 // across en, zh-Hans, and ja: 3 verbose options, long verification metrics, raw evidence URL,

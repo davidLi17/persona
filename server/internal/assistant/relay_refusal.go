@@ -179,11 +179,17 @@ func refusedForGood(err error) bool {
 }
 
 // relayPermanentRPCError reports whether err is a permanent downstream RPC failure (archived Codex thread,
-// missing rollout, or JSON-RPC -32600 Invalid Request) that should back off exponentially and stop after
+// missing rollout, JSON-RPC -32600 Invalid Request, or a node's code-less invalid-session answer) that should back off exponentially and stop after
 // relayPermanentMaxRetries instead of spinning forever at relayRetryGap.
 func relayPermanentRPCError(err error) (code string, permanent bool) {
 	if err == nil {
 		return "", false
+	}
+	var re *rpc.Error
+	if errors.As(err, &re) && re.Code == "" && strings.HasPrefix(re.Message, `invalid session id "`) {
+		// An older node may temporarily lose an Antigravity companion id. Use the existing capped backoff,
+		// rather than assuming the conversation is gone on the first refusal.
+		return "session_invalid", true
 	}
 	msg := strings.ToLower(err.Error())
 	switch {
