@@ -44,8 +44,10 @@ func TestMCPWindowsCheckout(t *testing.T) {
 // cross-machine/cross-harness A2A subagent launches (#14215), and the Agent
 // presets an Agent starts another on (#14672). This covers the description
 // and schema of every tool, not only a representative golden.
+// UPDATE_GOLDEN=1 refreshes legacy digests after intentional prompt changes.
 func TestMCPLegacyBytes(t *testing.T) {
-	raw, err := os.ReadFile("testdata/mcp_legacy.json")
+	const path = "testdata/mcp_legacy.json"
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +62,7 @@ func TestMCPLegacyBytes(t *testing.T) {
 	newTools = append(newTools, workspaceConfigTools...)
 	newTools = append(newTools, workspaceOrchestrationTools...)
 	newTools = append(newTools, workspaceGovernanceTools...)
-	newTools = append(newTools, "inbox_draft_agent", "agent_search", "side_chats_list", "expand_event", "owner_decisions_query", "owner_decision_edit")
+	newTools = append(newTools, "inbox_draft_agent", "agent_search", "side_chats_list", "expand_event", "owner_decisions_query", "owner_decision_edit", "routine_run_now")
 	for _, name := range newTools {
 		if _, exists := expected[name]; exists {
 			t.Fatalf("%s is not a legacy tool", name)
@@ -68,6 +70,20 @@ func TestMCPLegacyBytes(t *testing.T) {
 	}
 	if len(expected)+len(newTools) != len(mcpTools()) {
 		t.Fatal("legacy inventory changed; classify new tools explicitly")
+	}
+	if os.Getenv("UPDATE_GOLDEN") == "1" {
+		for name := range expected {
+			tool := Tool(name)
+			digest := sha256.Sum256([]byte(tool.Description + "\x00" + string(tool.InputSchema)))
+			expected[name] = hex.EncodeToString(digest[:])
+		}
+		raw, err := json.MarshalIndent(expected, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(raw, '\n'), 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for name, want := range expected {
 		for _, lang := range []string{"", "zh-Hans"} {

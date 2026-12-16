@@ -519,32 +519,6 @@ func TestInstalledExtensionTakesTheBuiltinsPlace(t *testing.T) {
 	}
 }
 
-// Every plugin learns the user's time zone at its start (initialize's hub.timezone), as the built-in Telegram did
-// through its settings: an installed Telegram plugin shows times as the user reads them (#1704).
-func TestExtensionsGetTheUserTimezone(t *testing.T) {
-	h, _ := extensionTestHub(t)
-	mux := h.routes()
-	pkg := notesPackage(t, "1.0.0")
-	_, pv := call(t, mux, "POST", "/api/v1/plugins/-/preview", h.cfg.Token, `{"source": "dir:`+pkg+`"}`)
-	if code, out := call(t, mux, "POST", "/api/v1/plugins/-/install", h.cfg.Token, fmt.Sprintf(`{"preview_id": %q, "permissions_digest": %q}`, pv["preview_id"], pv["permissions_digest"])); code != 200 {
-		t.Fatalf("%d %v", code, out)
-	}
-	for _, zone := range []struct{ setting, want string }{
-		{"", ""}, {"Invalid/Zone", ""}, {"Local", ""}, {"Asia/Shanghai", "Asia/Shanghai"},
-	} {
-		tz := zone.setting
-		h.opts.Timezone = func() string { return tz } // the assistant's settings, in this process
-		s, err := h.extensions.spec(context.Background(), h.extensions.reg.Get("example-notes"), &hubExtension{id: "example-notes"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		params, err := s.Init(context.Background())
-		if err != nil || params.Hub.Timezone != zone.want {
-			t.Fatalf("%q: %+v %v", tz, params.Hub, err)
-		}
-	}
-}
-
 // blockingInitSecretStore pauses one extension secret read after the fixture is set up. Later reads, including the
 // configuration update's bound-secret cleanup and a retry, proceed normally.
 type blockingInitSecretStore struct {

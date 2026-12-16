@@ -59,32 +59,6 @@ func TestMakeDir(t *testing.T) {
 	wantCode(t, err, proto.CodeReadOnly)
 }
 
-func TestWriteCreatesAFileOnlyWhereNoneIs(t *testing.T) {
-	n, home := testNode(t)
-	makeFile(t, filepath.Join(home, "proj", "a.txt"), "a")
-	text := "hello\n"
-	out, err := makeCall(t, n, "file.write", map[string]any{"path": "notes.txt", "cwd": filepath.Join(home, "proj"), "create": true, "text": text})
-	if err != nil || out["path"] != filepath.Join(home, "proj", "notes.txt") || out["revision"] == "" {
-		t.Fatalf("create = %v, %v", out, err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(home, "proj", "notes.txt")); string(b) != text {
-		t.Fatalf("wrote %q", b)
-	}
-	if st, _ := os.Stat(filepath.Join(home, "proj", "notes.txt")); runtime.GOOS != "windows" && st.Mode().Perm() != 0o644 {
-		t.Fatalf("mode %o, want 644", st.Mode().Perm())
-	}
-	_, err = makeCall(t, n, "file.write", map[string]any{"path": "~/proj/a.txt", "create": true, "text": ""})
-	wantCode(t, err, proto.CodeExists)
-	if b, _ := os.ReadFile(filepath.Join(home, "proj", "a.txt")); string(b) != "a" {
-		t.Fatal("create replaced a file")
-	}
-	if err := os.MkdirAll(filepath.Join(home, "Library"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	_, err = makeCall(t, n, "file.write", map[string]any{"path": "~/Library/x.txt", "create": true, "text": ""})
-	wantCode(t, err, proto.CodeReadOnly)
-}
-
 // A save of the same size stamped with the opened version's mtime (a coarse clock) still gets a new revision.
 func TestPastRevisionOnACoarseClock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run.sh")

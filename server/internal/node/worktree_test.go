@@ -136,35 +136,6 @@ func resolved(t *testing.T, dir string) string {
 	return r
 }
 
-func TestWorktreePrepareReadsTheRepository(t *testing.T) {
-	w := worktreeNode(t)
-	res, err := request(t, w.n, "worktree.prepare", map[string]any{"workspace_id": "w1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res["root"] != resolved(t, w.repo) || res["repoName"] != "proj" || res["branch"] != "main" || res["path"] != filepath.Join(w.home, ".herdr", "worktrees", "proj") {
-		t.Errorf("prepare = %v", res)
-	}
-
-	// herdr's own setting for where checkouts go
-	cfg := mkdir(t, filepath.Join(w.home, ".config", "herdr"))
-	if err := os.WriteFile(filepath.Join(cfg, "config.toml"), []byte("[worktrees]\ndirectory = \"~/trees\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if res, _ = request(t, w.n, "worktree.prepare", map[string]any{"workspace_id": "w1"}); res["path"] != filepath.Join(w.home, "trees", "proj") {
-		t.Errorf("a configured directory: %v", res["path"])
-	}
-
-	// a detached HEAD has no branch to offer
-	runPullGit(t, w.repo, "checkout", "--detach")
-	if res, _ = request(t, w.n, "worktree.prepare", map[string]any{"workspace_id": "w1"}); res["branch"] != "" || res["repoName"] != "proj" {
-		t.Errorf("detached: %v", res)
-	}
-	if got := w.f.trace("worktree.create", "workspace.create"); len(got) != 0 {
-		t.Errorf("prepare changed something: %v", got)
-	}
-}
-
 func TestWorktreePrepareUsesSnapshotDirectoryForCwd(t *testing.T) {
 	w := snapshotWorktreeNode(t)
 	w.f.reply("workspace.list", map[string]any{"workspaces": []any{

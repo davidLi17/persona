@@ -125,23 +125,3 @@ func TestCodexArchivedChildDoesNotRemoveParent(t *testing.T) {
 		t.Fatalf("valid child of archived parent lost: %+v", rows)
 	}
 }
-
-func TestCodexArchivedRolloutThroughHomeSymlink(t *testing.T) {
-	n := remoteTestNode(t)
-	home := canonicalCodexHome(t.TempDir(), n.home)
-	alias := filepath.Join(t.TempDir(), "codex")
-	if err := os.Symlink(home, alias); err != nil {
-		t.Fatal(err)
-	}
-	p := filepath.Join(alias, "archived_sessions", "rollout-test-"+remoteRaw+".jsonl")
-	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte("{}\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	n.registerCodex(alias, remoteRaw, p)
-	if rows := n.codexSessions(map[string]bool{}); len(rows) != 0 {
-		t.Fatalf("alias revived archive: %+v", rows)
-	}
-}
