@@ -88,7 +88,15 @@ func TestClosedWorkspaceReconcilesExternalRemoval(t *testing.T) {
 			})
 			f.answerNode(taskworkspace.MethodPrefix+"release", func(_ string, raw json.RawMessage) (any, error) {
 				releases++
-				return cloneWorkspaceRecord(r), nil // the exact stopped launch is accepted by the Node
+				var req taskworkspace.Request
+				if err := json.Unmarshal(raw, &req); err != nil {
+					t.Fatal(err)
+				}
+				obs := cloneWorkspaceRecord(r)
+				if !req.ClosedCleanup || !req.CheckIdle {
+					obs.Error = taskworkspace.Failure("worktree_in_use", "release", r.OperationID, p.RepoID, p.AbsolutePath)
+				}
+				return obs, nil
 			})
 			f.answerNode(taskworkspace.MethodPrefix+"cleanup", func(_ string, raw json.RawMessage) (any, error) {
 				cleanups++

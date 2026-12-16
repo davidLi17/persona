@@ -375,13 +375,16 @@ func (s *Service) CheckBackendWorkspaceUse(ctx context.Context, id, op, use stri
 	}
 	return st.MutateTaskWorkspace(ctx, id, op, 0, "check", use)
 }
-func (s *Service) ReleaseBackendWorkspace(ctx context.Context, id, op, use string) (*taskworkspace.Record, error) {
+func (s *Service) ReleaseBackendWorkspace(ctx context.Context, id, op, use string, closedCleanup ...bool) (*taskworkspace.Record, error) {
 	st, r, err := s.backendWorkspace(ctx, id, op)
 	if err != nil {
 		return r, err
 	}
 	req := r.Request()
 	req.UseID = use
+	if len(closedCleanup) > 0 && closedCleanup[0] {
+		req.CheckIdle, req.ClosedCleanup = true, true
+	}
 	result, err := s.backendWorkspaceCall(ctx, "release", req)
 	if err != nil {
 		return r, err

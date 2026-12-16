@@ -542,7 +542,7 @@ func (n *Node) taskWorkspace(ctx context.Context, method string, raw, start json
 		return e.fail("operation_conflict", method, "", j.Plan.RootPath), nil
 	}
 	j.Error = nil
-	if req.ClosedCleanup && (!req.CheckIdle || req.Force || req.DeleteBranch || method != "inspect" && method != "cleanup") {
+	if req.ClosedCleanup && (!req.CheckIdle || req.Force || req.DeleteBranch || method != "inspect" && method != "cleanup" && method != "release") {
 		return e.fail("invalid_input", method, "", j.Plan.RootPath), nil
 	}
 	switch method {
@@ -634,7 +634,17 @@ func (n *Node) taskWorkspace(ctx context.Context, method string, raw, start json
 	case "release":
 		if j.Launch != nil && j.Launch.UseID == req.UseID {
 			if !e.launchStopped(ctx) {
-				return e.conflict(req, "worktree_in_use", "release"), nil
+				// An absent checkout has no files to remove. A closed task may
+				// reconcile its stale launch only after fresh ownership checks;
+				// cleanup must still recheck before touching any filesystem entry.
+				if !req.ClosedCleanup || !e.closedCheckoutGone(ctx) {
+					return e.conflict(req, "worktree_in_use", "release"), nil
+				}
+				if problem := e.inspectIdleWorkspace(ctx); problem != nil {
+					result := j.Record
+					result.Error = problem
+					return result, nil
+				}
 			}
 			j.Launch = nil
 		}

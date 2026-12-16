@@ -583,7 +583,7 @@ func (s *Service) releaseStoppedBackendUses(ctx context.Context, r *taskworkspac
 		if !unstarted && (obs.Launch == nil || obs.Launch.UseID != use || launchID == "") {
 			return taskworkspace.Failure("worktree_in_use", "release", r.OperationID, "", r.Plan.RootPath)
 		}
-		if _, err = s.ReleaseBackendWorkspace(ctx, r.Plan.Source.TodoID, r.OperationID, use); err != nil {
+		if _, err = s.ReleaseBackendWorkspace(ctx, r.Plan.Source.TodoID, r.OperationID, use, closedCleanup...); err != nil {
 			session := use
 			if launchID != "" {
 				session = launchID

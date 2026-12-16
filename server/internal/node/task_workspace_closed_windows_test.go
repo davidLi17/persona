@@ -110,6 +110,23 @@ func TestClosedWorkspaceExternalRemoval(t *testing.T) {
 			if mode == "content" {
 				keep()
 			}
+			if mode != "failed_missing" {
+				path, journal := workspaceJournalAt(t, n, req.WorkspaceID)
+				journal.Uses = []string{"launch_unknown"}
+				journal.Launch = &taskworkspace.Launch{UseID: "launch_unknown", SessionID: "unknown_session"}
+				data, err := json.Marshal(journal)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				ordinary := req
+				ordinary.UseID = "launch_unknown"
+				if got := workspaceCall(t, n, "release", ordinary); got.Error == nil || got.Error.Code != "worktree_in_use" {
+					t.Fatal("ordinary release accepted an unknown launch", got)
+				}
+			}
 			req.CheckIdle, req.ClosedCleanup = true, true
 			observed := workspaceCall(t, n, "inspect", req)
 			if mode == "registered" || mode == "content" {
@@ -130,6 +147,18 @@ func TestClosedWorkspaceExternalRemoval(t *testing.T) {
 			}
 			if mode == "changed" {
 				keep()
+			}
+			if mode != "failed_missing" {
+				release := req
+				release.UseID = "launch_unknown"
+				got := workspaceCall(t, n, "release", release)
+				if mode == "missing" || mode == "empty" {
+					if got.Error != nil || len(got.Uses) != 0 || got.Launch != nil {
+						t.Fatal("absent checkout retained stale launch", got)
+					}
+				} else if got.Error == nil {
+					t.Fatal("unsafe launch release", got)
+				}
 			}
 			got := workspaceCall(t, n, "cleanup", req)
 			if mode == "missing" || mode == "empty" || mode == "failed_missing" {

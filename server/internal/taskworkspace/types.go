@@ -149,6 +149,7 @@ type Request struct {
 	CheckIdle bool `json:"check_idle,omitempty"`
 	// ClosedCleanup permits a clean checkout on another branch to be removed,
 	// preserving all branches. It requires CheckIdle and forbids Force/DeleteBranch.
+	// On release it may reconcile a stale launch only after confirming the checkout is gone and idle.
 	ClosedCleanup       bool                 `json:"closed_cleanup,omitempty"`
 	WorkspaceID         string               `json:"workspace_id"`
 	OperationID         string               `json:"operation_id"`
