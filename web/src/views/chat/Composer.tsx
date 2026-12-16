@@ -1,3 +1,4 @@
+import { FollowUpModeToggle, type FollowUpChoice } from "./FollowUpModeToggle";
 import { conversationDeletionScope, conversationKeyDeleted } from "../../lib/conversation-deleted";
 import { storedValue } from "../../lib/compatibility";
 // Beautiful UI's Prompt Bar, wired to a session: multi-line input, / commands, @ files and sessions, image attachments
@@ -144,6 +145,7 @@ export const Composer = memo(function Composer({
   onSend = async () => false,
   onStop,
   onSendNow,
+  followUp,
   onEditLastMessage,
   loadingDraft,
   stopping,
@@ -185,6 +187,7 @@ export const Composer = memo(function Composer({
   onStop?: () => void;
   /** Ctrl/⌘+Enter while the agent works or waits: after the message is queued, hands the queue over now (the queue panel's
    *  Send now). Absent where the agent cannot take messages now; Ctrl/⌘+Enter then queues as Enter does. */
+  followUp?: FollowUpChoice;
   onSendNow?: () => void | Promise<void>;
   /** Starts editing the last editable message in place (↑ in an empty box, Esc twice; #4503, #2945, #18238). */
   onEditLastMessage?: () => void;
@@ -1081,7 +1084,7 @@ export const Composer = memo(function Composer({
     settleImages(!ok && current);
     settlePasted(!ok && current);
     if (!current) return;
-    if (ok && now && queues) await onSendNow?.();
+    if (ok && now && queues && (!followUp || followUp.mode === "legacy")) await onSendNow?.();
     if (ok) {
       history.record(skillDraft(refs, writeInlineDraft(fullDoc)));
     } else {
@@ -1464,7 +1467,7 @@ export const Composer = memo(function Composer({
               e.preventDefault();
               // any Enter while blocked says why (also an empty box or attachments only): submit() would do nothing
               if (blocked) nudgeBlocked(e.repeat);
-              else void submit(doc, modEnter && Boolean(onSendNow));
+              else void submit(doc, modEnter && Boolean(onSendNow || (followUp && followUp.mode !== "legacy")));
             }
           }}
           placeholder={pill && hasFinePointer() ? t("chat-composer.suggestion", { suggestion: pill }) : placeholder}
@@ -1541,6 +1544,7 @@ export const Composer = memo(function Composer({
             {trailing}
           </AskAdvisor.Provider>
           {/* while the agent works and something is typed, Stop stays left of the action and Send queues (cindy's second slot) */}
+          {followUp && <FollowUpModeToggle {...followUp} />}
           {secondStop && <StopButton stopping={stopping} onStop={onStop!} />}
           {action && !roundAction && (
             <button
@@ -1611,8 +1615,8 @@ export const Composer = memo(function Composer({
               type="button"
               data-testid="composer-send"
               // a message sent while the agent works or waits on you goes in its queue (Session.queued)
-              aria-label={queues ? t("chat-composer.queue") : t("chat-composer.send")}
-              title={queues ? t("chat-composer.queue_hint") : t("chat-composer.send_hint")}
+              aria-label={queues && followUp?.mode !== "steer" ? t("chat-composer.queue") : t("chat-composer.send")}
+              title={queues && followUp?.mode !== "steer" ? t("chat-composer.queue_hint") : t("chat-composer.send_hint")}
               disabled={!canSend}
               onClick={() => void submit()}
               className={ROUND}

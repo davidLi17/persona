@@ -235,8 +235,8 @@ func codexSandboxPolicy(mode, memDir string) map[string]any {
 	return codexPolicySpec(mode).sandboxPolicy(memDir)
 }
 
-// deliver hands a user message to the thread: a new turn when idle, steered into the running turn otherwise. live is
-// the <persona-context> block it starts with ("" for none; assistant_context.go).
+// deliver starts an idle thread or sends a follow-up to the active thread.
+// live is the optional <persona-context> block (assistant_context.go).
 func (c *codexConn) deliver(ctx context.Context, live, text string, images []proto.Image, skills ...assistantskills.Entry) error {
 	n := c.p.ownerOr(c.n)
 	input := []map[string]any{}
@@ -259,14 +259,22 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 	}
 	c.mu.Lock()
 	thread, turn := c.threadID, c.turnID
+	waiting := len(c.asks) != 0
 	c.mu.Unlock()
 	if turn != "" {
+		// Older Assistant sends omit the choice and merge into the live turn.
+		if explicitQueue(ctx) || (ctx.Value(steerChoiceKey{}) == true && (waiting || c.p.compactionInProgress() || n.steerBlocked(c.p.id))) {
+			return c.queueInput(ctx, thread, input)
+		}
 		err := c.call(ctx, "turn/steer", map[string]any{"threadId": thread, "input": input, "expectedTurnId": turn}, nil)
 		if err == nil {
 			if c.p != nil {
 				c.p.printed()
 			}
 			return nil
+		}
+		if ctx.Value(steerChoiceKey{}) == true && !codexNoActiveTurn(err) {
+			return codexSendError(err)
 		}
 		// Only a server rejection confirms that steer did not take the input.
 		// Losing its acknowledgement must never dispatch the same message again.

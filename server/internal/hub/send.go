@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -142,6 +143,20 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 	p, ok := optionalObject(w, r, proto.MessageBodyLimit)
 	if !ok {
 		return
+	}
+	// encoding/json matches struct fields case-insensitively at the node.
+	for key := range p {
+		if key != "steer" && strings.EqualFold(key, "steer") {
+			delete(p, key)
+		}
+	}
+	if raw, present := p["steer"]; present {
+		if !m.announces(nodeproto.SessionSteer) {
+			delete(p, "steer")
+		} else if _, ok := raw.(bool); !ok {
+			writeErrCode(w, http.StatusBadRequest, "invalid_steer", i18n.Err("hub-send.invalid_steer"))
+			return
+		}
 	}
 	if id, _ := p["client_msg_id"].(string); strings.HasPrefix(id, assistantwire.FirstMessageIDPrefix) || strings.HasPrefix(id, proto.A2ADeliveryPrefix) || strings.HasPrefix(id, proto.SegmentOnceIDPrefix) {
 		// Reserve first-message and internal relay IDs for server delivery.
@@ -451,6 +466,12 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 	row := s
 	if !terminal {
 		row, _ = m.session(sid)
+	}
+	// The manager may already show a card that has not reached the node.
+	// Explicit Queue also overrides Codex Assistant's legacy mid-turn steer.
+	if _, explicit := p["steer"]; explicit && row.BlocksSteer() {
+		p["steer"] = false
+		delete(p, "interject_background")
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), sendWait(p, row))
 	defer cancel()

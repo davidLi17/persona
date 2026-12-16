@@ -633,6 +633,11 @@ func (s *Service) allOwnSettings() []ownSetting {
 			get: s.moduleSettingGet(weeklyReviewSettingKey),
 			set: s.moduleSettingSet(weeklyReviewSettingKey, "change_weekly_review",
 				weeklyReviewSettingKey+" updated; the next weekly review follows it.")},
+		{Setting: Setting{Key: "assistant.follow_up_mode", Title: "Follow-up messages", Actions: getSet,
+			About: "How web chats on supported computers send messages during a reply. Steer may stop ongoing work. Pending decisions and compaction always queue.",
+			Value: "legacy (default, keep existing behavior), queue or steer"},
+			get: func(ctx context.Context) (string, error) { return followUpModeOf(s.settings(ctx)), nil },
+			set: s.setFollowUpMode},
 		{Setting: Setting{Key: "assistant.interject_background", Title: "Move running work to the background when I interject", Actions: getSet,
 			About: "off (the default): a message the user sends while a Claude conversation is still answering waits until the command " +
 				"or subagent running in the foreground ends; on: that work moves to the background (it goes on and reports when done) " +
@@ -1361,6 +1366,7 @@ var settingTitles = map[string]string{assistantwire.FeishuCardChartsSetting: "ti
 	"assistant.machine_fallbacks": "title_machine_fallbacks", "assistant.machine_fallback_minutes": "title_machine_fallback_minutes",
 	"assistant.recording_days": "title_recording_days", "assistant.recording_audio_days": "title_recording_audio_days", "assistant.recording_text_days": "title_recording_text_days", "assistant.delivery_gate": "title_delivery_gate", "assistant.done_needs_delivery": "title_done_needs_delivery",
 	"assistant.review_sample_percent": "title_review_sample_percent", "assistant.leaders": "title_leaders", "assistant.briefing_waits": "title_briefing_waits", "assistant.background_supervisor_keeps_context": "title_background_supervisor_keeps_context", "assistant.main_handoff_skips_background": "title_main_handoff_skips_background", "assistant.chat_reply_relay": "title_chat_reply_relay", chatReplyMutedChatsKey: "title_chat_reply_relay_muted_chats",
+	"assistant.follow_up_mode":       "title_follow_up_mode",
 	"assistant.interject_background": "title_interject_background", "assistant.claude_interactive": "title_claude_interactive", "assistant.agent_tasks": "title_agent_tasks", "assistant.task_lessons": "title_task_lessons", "assistant.memory_dreaming": "title_memory_dreaming", "assistant.close_ended_terminals": "title_close_ended_terminals", "assistant.agent_card_supervision": "title_agent_card_supervision", "assistant.agent_cards_to_owner": "title_agent_cards_to_owner", "assistant.inbox_signals": "title_inbox_signals", "assistant.auto_supervision_messages": "title_auto_supervision_messages", "assistant.auto_supervision_mode": "title_auto_supervision_mode", "inbox.todo_forward.enabled": "title_inbox_todo_forward", "assistant.pr_events_route_to_agent": "title_pr_events_route_to_agent", "assistant.main_supervises_own_tasks": "title_main_supervises_own_tasks", "assistant.supervision_batch_minutes": "title_supervision_batch_minutes", "assistant.question_timeout_minutes": "title_question_timeout_minutes", modelProfileBindingsKey: "title_model_bindings", "model_profiles.tiers": "title_model_tiers",
 	supervisionTriageSettingKey:               "title_supervision_triage",
 	"assistant.load_all_tools":                "title_load_all_tools",
@@ -2563,4 +2569,41 @@ func (s *Service) setLauncher(ctx context.Context, v json.RawMessage) (*ownChang
 			}
 			return "New Persona conversations start with " + name + ".", nil
 		}}, nil
+}
+
+func validFollowUpMode(mode string) bool {
+	return mode == "legacy" || mode == "queue" || mode == "steer"
+}
+
+func followUpModeOf(v Settings) string {
+	if validFollowUpMode(v.FollowUpMode) {
+		return v.FollowUpMode
+	}
+	return "legacy"
+}
+
+func (s *Service) setFollowUpMode(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+	var mode string
+	if err := json.Unmarshal(raw, &mode); err != nil || !validFollowUpMode(mode) {
+		return nil, i18n.Err("assistant-settings_tool.bad_follow_up_mode")
+	}
+	before := followUpModeOf(s.settings(ctx))
+	if before == mode {
+		return &ownChange{summary: "assistant.follow_up_mode is unchanged"}, nil
+	}
+	if s.store() == nil {
+		return nil, errors.New("no database on this manager")
+	}
+	return &ownChange{
+		cardText: func(l i18n.Lang) string {
+			return i18n.T(l, "assistant-settings_tool.change_follow_up_mode", i18n.Args{"before": before, "after": mode})
+		},
+		apply: func(ctx context.Context) (string, error) {
+			if _, err := s.updateSettings(ctx, func(v *Settings) error { v.FollowUpMode = mode; return nil }); err != nil {
+				return "", err
+			}
+			s.settingsChanged(ctx)
+			return "assistant.follow_up_mode is " + mode, nil
+		},
+	}, nil
 }

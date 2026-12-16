@@ -87,6 +87,7 @@ type runtimeHello struct {
 		Start          bool `json:"start"`
 		Send           bool `json:"send"`
 		Interrupt      bool `json:"interrupt"`
+		Steer          bool `json:"steer,omitempty"`
 		InterruptAsync bool `json:"interrupt_async,omitempty"` // optional: interactive Stop may return before the turn ends
 		Rename         bool `json:"rename"`
 		Close          bool `json:"close"`

@@ -144,6 +144,17 @@ describe.sequential("composer keyboard sending without a reliable pointer query"
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("reverses an explicit follow-up with Mod+Enter in a single send", async () => {
+    const onSend = vi.fn(async (_m: Outgoing) => true);
+    const onSendNow = vi.fn();
+    mount({ working: true, onSend, onSendNow, followUp: { manager: "assistant", mode: "queue", onError: vi.fn() } });
+    expect(host.querySelector<HTMLSelectElement>('[data-testid="composer-follow-up-mode"]')?.value).toBe("queue");
+    await type("next");
+    await press({ ctrlKey: true });
+    expect(onSend).toHaveBeenCalledWith({ text: "next", images: [], sendNow: true });
+    expect(onSendNow).not.toHaveBeenCalled();
+  });
+
   it("marks Mod+Enter as Send now only where the running chat supports it", async () => {
     const onSend = vi.fn(async (_m: Outgoing) => true);
     const onSendNow = vi.fn();

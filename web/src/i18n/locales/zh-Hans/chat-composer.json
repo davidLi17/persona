@@ -1,4 +1,10 @@
 {
+  "follow_up_mode": "回复中追发消息",
+  "follow_up_legacy": "沿用原行为",
+  "follow_up_queue": "排队",
+  "follow_up_steer": "插话",
+  "follow_up_hint": "适用于支持此功能的电脑。插话可能停止当前工作。等待审批或压缩时始终排队。",
+  "follow_up_unconfirmed": "未能确认追发设置",
   "dictate": "开始语音输入",
   "skills_changed": "执行环境已变化，草稿已保留。请移除所选技能并重新选择。",
   "reference_load_failed": "无法加载引用。草稿已保留，请重试。",

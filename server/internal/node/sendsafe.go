@@ -103,6 +103,7 @@ func (n *Node) promptChanged(id, pane, rev string, d *screen.Dialog) error {
 
 // sendOpts are the optional fields of session.send.
 type sendOpts struct {
+	Steer            bool   `json:"steer,omitempty"`
 	TerminalInstance string `json:"terminal_instance,omitempty"`
 	ClientMsgID      string `json:"client_msg_id"`
 	TaskID           string `json:"task_id"`

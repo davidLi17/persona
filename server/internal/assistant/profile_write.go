@@ -43,6 +43,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		WorkspaceRulesPatch         json.RawMessage `json:"workspace_rules"`
 		Permission                  json.RawMessage `json:"default_permission_mode"`
 		Readonly                    json.RawMessage `json:"readonly_mode"`
+		FollowUpModeRaw             json.RawMessage `json:"follow_up_mode"`
 		OrchestrationPolicyRaw      json.RawMessage `json:"orchestration_policy"`
 		// Supervision prompts are saved only after the persona_settings approval. Keep ignoring these keys here.
 		LeaderAcceptancePromptIgnored json.RawMessage `json:"leader_acceptance_prompt"`
@@ -112,6 +113,12 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !s.explicitSettingsTarget(w, r) {
+			return
+		}
+	}
+	if in.FollowUpModeRaw != nil {
+		if err := json.Unmarshal(in.FollowUpModeRaw, &in.FollowUpMode); err != nil || !validFollowUpMode(in.FollowUpMode) {
+			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-settings_tool.bad_follow_up_mode"))
 			return
 		}
 	}
@@ -694,6 +701,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.ReviewSamplePercent != nil {
 			v.ReviewSamplePercent = in.ReviewSamplePercent
+		}
+		if in.FollowUpModeRaw != nil {
+			v.FollowUpMode = in.FollowUpMode
 		}
 		if in.InterjectBackground != nil {
 			v.InterjectBackground = in.InterjectBackground

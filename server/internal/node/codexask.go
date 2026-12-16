@@ -988,7 +988,7 @@ func (n *Node) codexReplyDesktop(ctx context.Context, session string, card *code
 	t := codexDesktopQueue.thread(src)
 	t.send.Lock()
 	defer t.send.Unlock()
-	working, mark := n.codexDesktopTurnState(src)
+	working, mark := n.codexDesktopTurnState(ctx, src)
 	if len(t.held) != 0 || working || t.recentlyStarted(mark) {
 		return refusal("codex_busy", "Codex is still working. Wait for this turn to finish, then answer again.", nil)
 	}

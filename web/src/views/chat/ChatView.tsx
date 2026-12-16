@@ -1,3 +1,4 @@
+import { followUpGuarded, followUpSteer } from "./follow-up-delivery";
 // One conversation: an agent in herdr on one of your computers, or a Persona assistant conversation.
 import { useAssistantIdentity } from "../../lib/assistant-identity";
 import { useAssistantTitle, useManagerOffline } from "../ManagerParts";
@@ -682,6 +683,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const outbox = useStore((s) => s.outbox[outboxKey(mid, sid)] ?? []);
   const online = useStore((s) => s.conn === "online");
   const state = session ? activityOf(session) : "unknown";
+  const supportsSteer = useStore((s) => s.machines.find((m) => m.id === mid)?.session_steer === true);
+  const followUpMode = supportsSteer && (assistantInfo?.manager ?? shownManager) === skillManager ? assistantInfo?.follow_up_mode : undefined;
+  const followUpWait = useRef(false);
   const canQueueSend = queuesWhileWorking(session);
   useEffect(() => {
     if (canQueueSend) void preloadQueuePanel().catch(() => {});
@@ -1930,7 +1934,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         setPinSendEpoch((n) => n + 1);
       }
       const flight = beginMessageSend(mid, sid, id, out.text);
-      const queueing = !backgroundEndedRef.current && queuesWhileWorking(row) && !out.sendNow && !out.edit && !meta?.afterRewind &&
+      const steer = out.edit || meta?.afterRewind || backgroundEndedRef.current || /^\/(compact|exit|quit)$/.test(out.text.trim())
+        ? undefined : followUpSteer(row, followUpMode, followUpWait.current, Boolean(out.sendNow));
+      const queueing = steer !== undefined ? !steer : !backgroundEndedRef.current && queuesWhileWorking(row) && !out.sendNow && !out.edit && !meta?.afterRewind &&
         (out.images.length > 0 || !/^\/(compact|exit|quit)$/.test(out.text.trim()));
       const p: Pending = { id, raw: out.text, images: out.images, at: Date.now(), posting: true, queueing,
         msg: { id: `pending:${id}`, ...parseUserText(out.text), images: out.images.map((image, i) => ({ id: `pending:${id}#${i}`, seq: 0, role: "user", kind: "image", image })) } };
@@ -1981,6 +1987,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               text: out.text,
               images: out.images.length ? out.images : undefined,
               client_msg_id: id,
+              ...(steer !== undefined ? { steer } : {}),
               clear_draft: clearDraft,
               launcher,
               model,
@@ -2065,7 +2072,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `failed` reads only stable setters and these
-    [mid, sid, session, assistant, closeWindow, cancelNavigation, follow, inPage],
+    [mid, sid, session, assistant, followUpMode, closeWindow, cancelNavigation, follow, inPage],
   );
 
   /** Keeps a message that did not go as a failed bubble where it was sent, with why, "Retry" and "Delete", the box empty
@@ -3566,6 +3573,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // A card waits in this chat's dock (its own or a child's, a task decision here or in To Decide): the composer offers no
   // suggested reply, so the card stays the one place to answer it (#23226).
   const cardWaits = docked.length > 0 || taskDecisions.length > 0 || Boolean(decisionTodo && !decisionDeferred);
+  followUpWait.current = cardWaits || heldBackground.length > 0;
+  const guarded = session && followUpGuarded(session, followUpWait.current);
   const routeCardKey = useSyncExternalStore(subscribeRoute, focusedCardKey, () => undefined);
   const routeCardId = routeCardKey?.split("\0")[0];
   const commandInSlot = stacked.some((request) => request.id === commandReveal?.id);
@@ -4245,7 +4254,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           working={foregroundWorking}
           needsYou={state === "needs_you"}
           onSend={send}
-          onSendNow={session && (session.capabilities?.queue_send_now ?? (assistant || (((session.agent === "claude" || session.agent === "agy" || session.agent === "codex")) && session.source_kind !== "runtime"))) ? sendQueueNow : undefined}
+          followUp={followUpMode && session && state === "working" && !backgroundEnded && !guarded && !session.guest && session.origin !== "inbox" && skillManager
+            ? { mode: followUpMode, manager: skillManager, onError: (error) => toast(error, "error") } : undefined}
+          onSendNow={!(supportsSteer && guarded) && session && (session.capabilities?.queue_send_now ?? (assistant || (((session.agent === "claude" || session.agent === "agy" || session.agent === "codex")) && session.source_kind !== "runtime"))) ? sendQueueNow : undefined}
           disabled={composerDisabled}
           onEditLastMessage={onEditLastMessage}
           loadingDraft={editingLast}

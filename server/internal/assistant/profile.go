@@ -340,6 +340,8 @@ type Settings struct {
 	// prepared on its own and which sources it reads. Kept here as stored, also while the module is off; nil uses the
 	// module's defaults.
 	WeeklyReview moduleValue `json:"weekly_review,omitempty"`
+	// FollowUpMode is opt-in for clients that send steer. Older clients keep InterjectBackground.
+	FollowUpMode string `json:"follow_up_mode,omitempty"`
 	// InterjectBackground: a message the user sends while a Claude conversation is still answering moves what runs in
 	// the foreground (Bash commands, subagents) to the background, so the message is taken up at once instead of after
 	// them (Claude Code 2.1.139 or later, node/assistant_interject.go). nil is off (the default). A round the
@@ -1256,7 +1258,8 @@ type assistantView struct {
 	// ArchiveClosedDays is in effect (0: off).
 	ArchiveClosedDays int `json:"archive_closed_days"`
 	// ReviewSamplePercent is in effect (100: every finished task waits for task_review).
-	ReviewSamplePercent int `json:"review_sample_percent"`
+	ReviewSamplePercent int    `json:"review_sample_percent"`
+	FollowUpMode        string `json:"follow_up_mode"`
 	// InterjectBackground is in effect, like DoneNeedsDelivery.
 	InterjectBackground bool   `json:"interject_background"`
 	AdvisorEnabled      bool   `json:"advisor_enabled"`
@@ -1389,6 +1392,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		DoneNeedsDelivery:               deliveryGateOf(v) == deliveryGateLive, IdleCloseHours: int(s.idleCloseAfter(ctx) / time.Hour),
 		ArchiveClosedDays:            int(s.archiveClosedAfter(ctx) / (24 * time.Hour)),
 		ReviewSamplePercent:          s.reviewSamplePercent(ctx),
+		FollowUpMode:                 followUpModeOf(v),
 		InterjectBackground:          v.InterjectBackground != nil && *v.InterjectBackground,
 		AdvisorEnabled:               v.advisorEnabled(),
 		AdvisorModel:                 v.advisorModel(),

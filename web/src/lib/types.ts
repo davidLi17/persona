@@ -35,6 +35,7 @@ export interface Machine {
   node_version?: string;
   /** Explicit support for git.stage patch/discard; absent on older nodes and hubs. */
   git_hunks?: boolean;
+  session_steer?: boolean;
   node_mismatch?: boolean;
   deploying?: boolean;
   can_deploy?: boolean;
@@ -1439,6 +1440,7 @@ export interface AssistantInfo extends TodoReadMetadata {
   /** Unified experimental Integrations & Extensions Labs toggle (#14802, #14805); off by default and absent from older hubs. */
   integrations_v2?: boolean;
   /** Experimental chat timeline highlights Labs toggle (#18813, #18863); off by default and absent from older hubs. */
+  follow_up_mode?: "legacy" | "queue" | "steer";
   timeline_highlights?: boolean;
   /** Experimental Agents Highlights tab Labs toggle (#18803, #18807); off by default and absent from older hubs. */
   agents_highlights?: boolean;
