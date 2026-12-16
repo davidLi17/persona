@@ -177,7 +177,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 	if v.deny != "" && !v.credential {
 		return larkCheckOutcome{decision: "deny", reason: v.deny}, nil
 	}
-	if autoApprove && (v.credential || n.commandMentionsCredentials(command, cwd)) {
+	if autoApprove && (v.credential || n.commandMentionsCredentials(command, cwd, cfg.Gates)) {
 		return n.confirmSensitiveCommand(ctx, session, command, ix)
 	}
 	if v.deny != "" {

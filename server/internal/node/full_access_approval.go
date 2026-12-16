@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // ownerFullAccessCommand requires manager-attested user provenance. A task may
@@ -31,15 +32,63 @@ func (n *Node) ownerFullAccessSession(session, cwd string) bool {
 
 // commandMentionsCredentials checks names only, never opening a credential file.
 // Resolved aliases use the same path guard as Inbox credential protection.
-func (n *Node) commandMentionsCredentials(command, cwd string) bool {
-	words := strings.FieldsFunc(command, func(r rune) bool {
-		return strings.ContainsRune(" \t\r\n\"'`;|&()<>=", r)
-	})
-	for _, word := range words {
+func (n *Node) commandMentionsCredentials(command, cwd string, gates []proto.CommandGate) bool {
+	wordsOf := func(text string) []string {
+		return strings.FieldsFunc(text, func(r rune) bool {
+			return strings.ContainsRune(" \t\r\n\"'`;|&()<>=", r)
+		})
+	}
+	for _, word := range wordsOf(command) {
 		word = strings.ReplaceAll(strings.ReplaceAll(word, "${HOME}", n.home), "$HOME", n.home)
 		name := strings.ToLower(filepath.Base(filepath.FromSlash(word)))
-		if credentialName(name) || strings.HasSuffix(name, ".token") ||
-			(strings.ContainsAny(word, "/\\") && n.inboxSecretPathDeniedIn(word, cwd)) {
+		if credentialName(name) || strings.HasSuffix(name, ".token") {
+			return true
+		}
+	}
+	// Configured proxy routes are URL data. Keep other arguments, redirections,
+	// query values and executable substitutions visible to the credential scan.
+	if tree, err := syntax.NewParser().Parse(strings.NewReader(command), ""); err == nil {
+		masked := []byte(command)
+		syntax.Walk(tree, func(node syntax.Node) bool {
+			call, ok := node.(*syntax.CallExpr)
+			if !ok || len(call.Args) < 3 {
+				return true
+			}
+			name, literal := literalOnlyWord(call.Args[0])
+			method, methodLiteral := literalOnlyWord(call.Args[1])
+			if !literal || !methodLiteral || gateOf(gates, name) < 0 {
+				return true
+			}
+			switch strings.ToUpper(method) {
+			case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS":
+			default:
+				return true
+			}
+			route := call.Args[2]
+			executable := false
+			syntax.Walk(route, func(part syntax.Node) bool {
+				switch part.(type) {
+				case *syntax.CmdSubst, *syntax.ProcSubst:
+					executable = true
+				}
+				return !executable
+			})
+			if !executable {
+				start, end := route.Pos().Offset(), route.End().Offset()
+				if query := strings.IndexByte(command[start:end], '?'); query >= 0 {
+					end = start + uint(query) + 1
+				}
+				for i := start; i < end; i++ {
+					masked[i] = ' '
+				}
+			}
+			return true
+		})
+		command = string(masked)
+	}
+	for _, word := range wordsOf(command) {
+		word = strings.ReplaceAll(strings.ReplaceAll(word, "${HOME}", n.home), "$HOME", n.home)
+		if strings.ContainsAny(word, "/\\") && n.inboxSecretPathDeniedIn(word, cwd) {
 			return true
 		}
 	}

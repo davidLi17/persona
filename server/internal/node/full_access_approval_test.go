@@ -85,7 +85,11 @@ func TestOwnerFullAccessExcludedConversations(t *testing.T) {
 }
 
 func TestOwnerFullAccessCredentialReadsAsk(t *testing.T) {
-	for _, command := range []string{`cat ~/.ssh/id_ed25519`, `cat ~/.persona/dsh-runtime.token`, `cat ~/.lark-cli/config.json`, `echo $EXAMPLE_TOKEN`} {
+	for _, command := range []string{
+		`cat ~/.ssh/id_ed25519`, `cat ~/.persona/dsh-runtime.token`, `cat ~/.lark-cli/config.json`, `echo $EXAMPLE_TOKEN`,
+		`ol GET '/conversations/c1/messages?file=~/.ssh/id_ed25519'`,
+		`ol POST /conversations/c1/messages '{}' && cat ~/.ssh/id_ed25519`,
+	} {
 		t.Run(command, func(t *testing.T) {
 			n, fh, cwd := ownerAutoApproveNode(t, "user", false)
 			out := checkOwnerCommand(t, n, cwd, command)
