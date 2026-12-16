@@ -25,6 +25,7 @@ import { navigate } from "../../lib/router";
 import { settingsHref } from "../../lib/settings-href";
 import { useStore } from "../../lib/store";
 import { TERMINAL_LABS_FIELD, terminalLabsSource } from "../../lib/labs-terminal";
+import { SELECTION_MENU_LABS_ID, selectionMenuLabsSource } from "../../lib/labs-selection-menu";
 import { Dialog, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { ConfigurationForm } from "./configuration/ConfigurationForm";
@@ -41,6 +42,7 @@ export interface LabsModule {
 const terminal = terminalLabsSource();
 const keepPlace = sidebarKeepPlaceLabsSource();
 const codeProjects = codeProjectsLabsSource();
+const selectionMenu = selectionMenuLabsSource();
 const mainTasks = sidebarMainTasksLabsSource();
 const assistantSources = {
   todos_v2: todosV2LabsSource,
@@ -122,6 +124,7 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
         <div data-settings-group="review-report-lab" className="mb-6"><ConfigurationForm source={taskDisplayLabsSource(manager, "review_report")} /></div>
         <div data-settings-group="todo-detail-layout-lab" className="mb-6"><ConfigurationForm source={taskDisplayLabsSource(manager, "todo_detail_layout")} /></div>
       </>}
+      <div key={SELECTION_MENU_LABS_ID} data-settings-group="selection-menu-lab" className="mb-6"><ConfigurationForm source={selectionMenu} /></div>
       {card(TERMINAL_LABS_ID, terminal)}
       <div key={SIDEBAR_KEEP_PLACE_ID} className="mb-6"><ConfigurationForm source={keepPlace} /></div>
       <div key={CODE_PROJECTS_LABS_ID} className="mb-6"><ConfigurationForm source={codeProjects} /></div>

@@ -57,6 +57,7 @@ import {
   unlinkInboxItemFromTask,
   unmarkTaskSeen,
   type TaskDetailsResponse,
+  type TaskCreateRetry,
   type TaskSummary,
 } from "./index";
 
@@ -75,6 +76,7 @@ describe("Core Task Kernel API client & capability negotiation", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
     clearTaskCache();
   });
 
@@ -305,6 +307,100 @@ describe("Core Task Kernel API client & capability negotiation", () => {
     expect(seen.some((s) => s.method === "DELETE" && s.url.endsWith("/api/v1/tasks/todo_42/links?id=link_1"))).toBe(true);
     expect(seen.some((s) => s.method === "PUT" && s.url.endsWith("/api/v1/tasks/todo_42/external-run"))).toBe(true);
     expect(seen.some((s) => s.method === "DELETE" && s.url.endsWith("/api/v1/tasks/todo_42/agents/mac-1/sess-1"))).toBe(true);
+  });
+
+  it("sends a bare UUID as the default op id, which is all the hub's receipts accept", async () => {
+    const opIds: (string | null)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: string, init?: RequestInit) => {
+        opIds.push(new Headers(init?.headers).get("X-Persona-Op-Id"));
+        return Promise.resolve(jsonRes({ ok: true, task: { id: "todo_42", manager: "mgr-b", title: "New item", notes: "", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", quiet: false } }));
+      }),
+    );
+
+    await createTask({ title: "New item" }, "mgr-b");
+    await createTask({ title: "New item" }, "mgr-b");
+    await answerTaskAsk("todo_42", "todo:decision@2026-12-01T01:00:00Z", { text: "Go ahead" }, "mgr-b");
+
+    expect(opIds).toHaveLength(3);
+    for (const id of opIds) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    expect(new Set(opIds).size).toBe(3);
+  });
+
+  it("reuses one op id across automatic retries of the same create", async () => {
+    vi.useFakeTimers();
+    const opIds: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((_input: string, init?: RequestInit) => {
+      opIds.push(new Headers(init?.headers).get("X-Persona-Op-Id")!);
+      if (opIds.length === 1) return Promise.reject(new TypeError("connection lost"));
+      return Promise.resolve(jsonRes({ ok: true, task: { id: "todo_42", manager: "mgr-b", title: "New item", notes: "", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", quiet: false } }));
+    }));
+    const created = createTask({ title: "New item" }, "mgr-b");
+    const completed = expect(created).resolves.toMatchObject({ ok: true });
+    await vi.advanceTimersByTimeAsync(500);
+    await completed;
+    expect(opIds).toHaveLength(2);
+    expect(opIds[1]).toBe(opIds[0]);
+  });
+
+  it("reuses the saved op id for the same draft's manual retry, then clears it", async () => {
+    vi.useFakeTimers();
+    const retry: TaskCreateRetry = {};
+    const opIds: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((_input: string, init?: RequestInit) => {
+      opIds.push(new Headers(init?.headers).get("X-Persona-Op-Id")!);
+      return Promise.reject(new TypeError("connection lost"));
+    }));
+    const first = createTask({ title: "Same draft" }, "mgr-b", undefined, retry);
+    const failed = expect(first).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(400_000);
+    await failed;
+    const firstId = opIds[0];
+
+    vi.stubGlobal("fetch", vi.fn((_input: string, init?: RequestInit) => {
+      opIds.push(new Headers(init?.headers).get("X-Persona-Op-Id")!);
+      return Promise.resolve(jsonRes({ ok: true, task: { id: "todo_42", manager: "mgr-b", title: "Same draft", notes: "", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", quiet: false } }));
+    }));
+    await createTask({ title: "Same draft" }, "mgr-b", undefined, retry);
+    expect(opIds.at(-1)).toBe(firstId);
+
+    await createTask({ title: "Changed draft" }, "mgr-b", undefined, retry);
+    expect(opIds.at(-1)).not.toBe(firstId);
+  }, 10_000);
+
+  it("keeps an uncertain draft's op id while another draft succeeds", async () => {
+    vi.useFakeTimers();
+    const retry: TaskCreateRetry = {};
+    const ids: Record<string, string[]> = { A: [], B: [] };
+    let failA = true;
+    vi.stubGlobal("fetch", vi.fn((_input: string, init?: RequestInit) => {
+      const title = String((JSON.parse(String(init?.body ?? "{}")) as { title?: string }).title ?? "");
+      ids[title].push(new Headers(init?.headers).get("X-Persona-Op-Id")!);
+      if (title === "A" && failA) return Promise.reject(new TypeError("connection lost"));
+      return Promise.resolve(jsonRes({ ok: true, task: { id: `todo_${title}`, manager: "mgr-b", title, notes: "", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", quiet: false } }));
+    }));
+
+    const first = createTask({ title: "A" }, "mgr-b", undefined, retry);
+    const failed = expect(first).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(400_000);
+    await failed;
+    failA = false;
+    await createTask({ title: "B" }, "mgr-b", undefined, retry);
+    await createTask({ title: "A" }, "mgr-b", undefined, retry);
+
+    expect(ids.A.at(-1)).toBe(ids.A[0]);
+    expect(ids.B[0]).not.toBe(ids.A[0]);
+    expect(retry.pending ?? {}).toEqual({});
+  }, 10_000);
+
+  it("does not automatically retry a definite create refusal", async () => {
+    const retry: TaskCreateRetry = {};
+    const fetcher = vi.fn(() => Promise.resolve(jsonRes({ error: "invalid title" }, 400)));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(createTask({ title: "Bad" }, "mgr-b", undefined, retry)).rejects.toBeInstanceOf(ApiError);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(retry.pending).toBeUndefined();
   });
 
   it("keeps cache entries isolated by (manager, id), filters flat summaries, and validates task image paths", () => {

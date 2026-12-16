@@ -17,6 +17,9 @@ vi.mock("../../lib/store", () => ({
   onHubEvent: () => () => {},
   // the grouped list reads the computers' online state (GroupedSessions, #13522): none here
   useStore: (select: (state: { machines: [] }) => unknown) => select({ machines: [] }),
+  // Credential changes clear pending sends.
+  getState: () => ({ outbox: {} }),
+  setOutbox: () => {},
 }));
 const agents = vi.hoisted(() => ({
   sources: null as AgentSourceStatus[] | null,
