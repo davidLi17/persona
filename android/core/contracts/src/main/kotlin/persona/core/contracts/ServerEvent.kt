@@ -324,6 +324,8 @@ data class ExtensionAuthEvent(val extension: String, val auth: persona.core.cont
  */
 data object DirectionsEvent : ServerEvent
 
+data object AssistantSettingsEvent : ServerEvent
+
 /**
  * The assistant's Dashboards places changed (#15017, `assistant_pages`, payload `{}`): a page was kept, pinned,
  * unpinned, renamed, removed or restored, or the switch in Settings › Assistant was turned. Only from a hub that
@@ -483,6 +485,7 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
                 require(it.conversation.isNotBlank()) { "A conversation_topics event names its conversation" }
             }
             "directions" -> DirectionsEvent
+            "assistant_settings" -> AssistantSettingsEvent
             "assistant_pages" -> AssistantPagesEvent
             "navigation" -> decodeNavigationEvent(obj)
             "workspace_board" -> decodeWorkspaceBoardEvent(obj)
@@ -557,6 +560,7 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             is WorkspaceBoardEvent -> "workspace_board" to output.json.encodeToJsonElement(value)
             is WorkspaceBoardSettingsEvent -> "workspace_board_settings" to output.json.encodeToJsonElement(value)
             DirectionsEvent -> "directions" to JsonObject(emptyMap())
+            AssistantSettingsEvent -> "assistant_settings" to JsonObject(emptyMap())
             AssistantPagesEvent -> "assistant_pages" to JsonObject(emptyMap())
             is TaskPlanEvent -> "task_plan" to output.json.encodeToJsonElement(value)
             is AssistantViewEvent -> "assistant_view" to output.json.encodeToJsonElement(value)

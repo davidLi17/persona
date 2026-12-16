@@ -84,13 +84,14 @@ fun LargeWindowComposer(
     wrapPlaceholder: Boolean = false,
     covered: Boolean = false,
     imageLimits: ImageLimits = LocalHubImageLimits.current.forAgent(null),
+    willQueue: Boolean = working,
 ) {
     val largeWindow = LocalLargeWindowInput.current
     val dictate = rememberComposerDictation(session, state, visible && enabled, onNotice)
     if (covered) SideEffect { dictate?.session?.cover() }
     val composer: @Composable () -> Unit = {
         ChatComposer(
-            session = session, state = state, working = working, sending = sending, canClear = canClear,
+            session = session, state = state, working = working, willQueue = willQueue, sending = sending, canClear = canClear,
             service = service, uploadDestination = uploadDestination, upload = upload, onSend = onSend, onCommand = onCommand, onNotice = onNotice,
             extraContent = extraContent, assistantChat = assistantChat, enabled = enabled, placeholder = placeholder, leading = leading,
             accessory = accessory, hintChips = hintChips, modeHint = modeHint, onOverlay = onOverlay, visible = visible, dictate = dictate.takeUnless { covered },

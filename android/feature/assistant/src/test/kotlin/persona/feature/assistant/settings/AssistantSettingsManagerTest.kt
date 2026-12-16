@@ -60,6 +60,7 @@ class AssistantSettingsManagerTest {
                 },
                 memoryExtensionStandingBytes = update.memoryExtensionStandingBytes ?: previous.memoryExtensionStandingBytes,
                 orchestrationPolicy = update.orchestrationPolicy ?: previous.orchestrationPolicy,
+                followUpMode = update.followUpMode ?: previous.followUpMode,
             ).also { values[owner] = it }
         }
         override suspend fun memory() = emptyList<MemoryFile>()

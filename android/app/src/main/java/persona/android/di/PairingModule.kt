@@ -72,6 +72,8 @@ private class SelectedGroupAssistantSettings(
     override fun forManager(manager: String?): AssistantManagement =
         SelectedGroupAssistantSettings(stacks, manager.orEmpty())
     override suspend fun warm() = api().warm()
+    override suspend fun pinConversation(session: SessionKey, pinned: Boolean) = api().pinConversation(session, pinned)
+    override suspend fun fileSessionToDirection(session: SessionKey, direction: String?) = api().fileSessionToDirection(session, direction)
     override suspend fun config() = api().config()
     override suspend fun updateConfig(update: AssistantConfigUpdate) = api().updateConfig(update)
     override suspend fun endConversation(session: SessionKey) = api().endConversation(session)

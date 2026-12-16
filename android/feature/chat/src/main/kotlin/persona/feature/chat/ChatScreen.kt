@@ -401,6 +401,7 @@ private class ChatPageContext(
     val pageContent: ChatPageContent,
     val glass: Boolean,
     val agentChat: Boolean,
+    val followUpSteer: Boolean?,
     val compactGlassAgent: Boolean,
     val errorLine: String?,
     val status: StatusLineState,
@@ -555,11 +556,25 @@ private class ChatPageContext(
         }
     }
 
+    fun followUpPlan(command: String? = null) = persona.core.domain.FollowUpDelivery.sendPlan(
+        session,
+        persona.core.domain.FollowUpDeliveryOptions(
+            assistant = !agentChat,
+            interject = followUpSteer == true,
+            interjectAvailable = followUpSteer != null,
+            heldBackground = session?.backgroundWaiting == true,
+            cardWaits = decisionIds.isNotEmpty() || pageRequests.requests.any { it.sessionKey == key },
+            next = if (agentChat || persistModelPick) null else persona.core.domain.FollowUpTurnOptions(
+                saveables.conversationLauncher.value, saveables.conversationModel.value),
+        ),
+        controlOrEdit = command != null,
+    )
+
     fun send(command: String? = null, onFailed: () -> Unit = {}): Boolean {
         val composer = inputs.composer
         val contexts = saveables.linkContexts.value
         return interactionController.send(
-            command,
+            command, steer = followUpPlan(command).steer,
             draft = composer.draft, contexts = contexts, hasContent = composer.hasContent, ready = composer.ready,
             wireText = command ?: linkMessage(composer.message(), contexts, pageReader.context.resources),
             paneId = session?.paneId,
@@ -905,6 +920,8 @@ private fun ChatPage(inputs: ChatPageInputs) {
         activityInHeader = activityInHeader, pageAwait = pageAwait, waitingOnYou = waitingOnYou,
         rewindEdit = rewindEdit, pageProjection = pageProjection, childCards = childCards, pageLines = pageLines,
         earlierEngines = earlierEngines, asyncProjections = asyncProjections, pageContent = pageContent,
+        followUpSteer = rememberFollowUpSteer(chrome.assistantManagement, chrome.connection, connection,
+            session?.manager ?: pageSources.managerChoice.value.shown, pageRequests.machine?.sessionSteer == true),
         glass = glass, agentChat = agentChat, compactGlassAgent = compactGlassAgent, errorLine = errorLine,
         status = status, assistantFooterStatus = assistantFooterStatus, personaName = personaName,
         readyLine = readyLine, pageRecap = pageRecap, pageReader = pageReader, imageLimits = imageLimits,
@@ -1655,6 +1672,7 @@ private fun ChatPageActiveFooter(
     LargeWindowComposer(
         ctx.key, composer, session?.isForegroundWorking == true && !(ctx.agentChat && ctx.pageRequests.machine?.online == false),
         ctx.interactionController.sending.value || ctx.interactionController.submittedDraft.value != null,
+        willQueue = session?.isForegroundWorking == true && (ctx.followUpSteer == null || ctx.followUpPlan().queueing),
         canClear = saveables.clearingPane.value == null && session?.canTypeClaudeCommands == true,
         service = inputs.composerService,
         uploadDestination = if (inputs.healthChat || session?.isHealth == true) "health" else null,

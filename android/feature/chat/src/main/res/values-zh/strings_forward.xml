@@ -39,4 +39,5 @@
     <string name="chat_forward_group_line">%1$s：%2$s</string>
     <string name="chat_forward_group_more">还有 %1$d 条</string>
     <string name="chat_forward_several_no_note">请看上面转发的这些消息。</string>
+    <string name="chat_forward_pinned">置顶</string>
 </resources>

@@ -384,6 +384,15 @@ internal class AssistantSettingsState(
         if (!ok) set { copy(config = this.config?.copy(mainSupervisesOwnTasks = !on)) }
     }
 
+    suspend fun setFollowUpMode(mode: String) {
+        val current = state.value.config?.followUpMode ?: return
+        if (state.value.busy || current == mode) return
+        confirmConfigUpdate(
+            AssistantConfigUpdate(followUpMode = mode),
+            SettingsText(R.string.assistant_settings_follow_up_behavior_unconfirmed),
+        ) { it.followUpMode == mode }
+    }
+
     /** Task orchestration policy (#18766): confirmed by hub echo. */
     suspend fun setOrchestrationPolicy(policy: OrchestrationPolicy) {
         val config = state.value.config ?: return

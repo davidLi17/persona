@@ -165,6 +165,7 @@ fun AssistantSidebarContent(
     var busy by remember { mutableStateOf(false) }
     var leaderBusy by remember { mutableStateOf(false) }
     // The 设为常驻 / 取消常驻 menu asks before the hub call (#6214).
+    val mutations = AssistantConversationMutations(management, repository, operationScope, haptics, feedback, toast, resources)
     var leaderConfirm by remember { mutableStateOf<Session?>(null) }
     var leaderArchiveConfirm by remember(management, demo) { mutableStateOf<Session?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
@@ -290,6 +291,7 @@ fun AssistantSidebarContent(
                         else performArchive(session)
                     }
                 }) else null,
+                onPin = if (management != null && !demo && received.conversationPinsOrthogonal) mutations::pin else null,
                 onLeader = if (management != null && !demo) ({ session: Session ->
                     // Open the confirmation first; setLeader runs only on the second choice.
                     leaderConfirm = session
@@ -388,7 +390,10 @@ fun AssistantSidebarContent(
                 }
             }, dismiss = stringResource(R.string.assistant_cancel) to { if (!busy) ending = null })
     }
-    leaderConfirm?.let { session ->
+    if (received.conversationPinsOrthogonal) DirectionMembershipSheet(
+        leaderConfirm, received, words, { leaderConfirm = null }, ::setLeader, ::setLeader,
+        onFileToDirection = { session, id, _ -> mutations.file(session, id) },
+    ) else leaderConfirm?.let { session ->
         val leader = session.sessionId in received.leaders
         val title = session.conversationTitle(words)
         JDialog(onDismiss = { if (!leaderBusy) leaderConfirm = null },

@@ -216,4 +216,10 @@
     <string name="assistant_settings_orchestration_policy_guided">Guided (default)</string>
     <string name="assistant_settings_orchestration_policy_model_led">Model-led</string>
     <string name="assistant_settings_orchestration_policy_unconfirmed">The assistant did not confirm the task orchestration policy. Reload before trying again.</string>
+    <string name="assistant_settings_follow_up_behavior">Follow-up messages</string>
+    <string name="assistant_settings_follow_up_behavior_legacy">Use existing behavior</string>
+    <string name="assistant_settings_follow_up_behavior_queue">Queue</string>
+    <string name="assistant_settings_follow_up_behavior_immediate">Steer (send immediately)</string>
+    <string name="assistant_settings_follow_up_behavior_caption">Applies to Assistant and Agents on supported machines. Messages wait during approval.</string>
+    <string name="assistant_settings_follow_up_behavior_unconfirmed">Could not confirm follow-up mode.</string>
 </resources>

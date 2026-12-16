@@ -108,6 +108,8 @@ interface AssistantManagement {
      * the main conversation, a chat that is already one, and any past the most it allows.
      */
     suspend fun makeDirection(session: SessionKey): Unit = throw UnsupportedOperationException("Directions unavailable")
+    suspend fun pinConversation(session: SessionKey, pinned: Boolean): Unit = throw UnsupportedOperationException("Pins unavailable")
+    suspend fun fileSessionToDirection(session: SessionKey, direction: String?): Unit = throw UnsupportedOperationException("Directions unavailable")
     /**
      * Ends a conversation's leadership (POST /api/v1/assistant/directions/{id}/end, #4331): it leaves 常驻; its open
      * tasks go to the main chat's supervision. The conversation itself stays, an ordinary chat now.

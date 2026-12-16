@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -397,6 +398,68 @@ class AssistantSidebarContentTest {
         rule.onNodeWithText("重命名…").assertExists()
         rule.onNodeWithText("归档").assertExists()
         rule.onNodeWithText("拷贝会话 ID").assertExists()
+    }
+
+    @Test fun pinsKeepHubOrderAndUnpinnedLeadersKeepTheirTreeInRecent() {
+        fun chat(id: String) = Session(machineId = "box", sessionId = id, title = id, assistant = true)
+        val main = chat("main")
+        val leader = chat("dir")
+        val pinned = chat("pin")
+        val words = ConversationWords("untitled", "handoff", "%s")
+        val snapshot = AssistantSnapshot(mainSession = main.key, conversations = listOf(main, leader, pinned),
+            leaders = listOf("dir"), directionNames = mapOf("dir" to "Growth"),
+            directionTree = DirectionTree(listOf(Direction("dir", "Growth", running = true))),
+            pinnedConversations = listOf("pin", "main", "pin", "dir").map { persona.core.contracts.api.ConversationPin(it, "box") })
+        assertEquals(listOf(leader), conversationGroups(snapshot, "", words).directions)
+        val modern = snapshot.copy(conversationPinsOrthogonal = true)
+        assertEquals(listOf(pinned, leader), conversationGroups(modern, "", words).directions)
+        val unpinned = conversationGroups(modern.copy(pinnedConversations = modern.pinnedConversations.dropLast(1)), "", words)
+        assertEquals(listOf(leader), unpinned.recent)
+        assertTrue("dir" in unpinned.leaderIds)
+        assertEquals(true, unpinned.sidebarTreeNode(leader)?.running)
+    }
+
+    @Test fun orthogonalPinCanBeRemovedWithoutEndingDirection() {
+        val choice = AssistantManagerChoice.current.value
+        val main = Session(machineId = "hub", sessionId = "main", title = "主对话", assistant = true)
+        val first = Session(machineId = "hub", sessionId = "first", title = "First conversation", assistant = true)
+        var unpinned: SessionKey? = null
+        val snapshot = AssistantSnapshot(mainSession = main.key, conversations = listOf(main, first),
+            conversationPinsOrthogonal = true,
+            pinnedConversations = listOf(persona.core.contracts.api.ConversationPin("first", "hub")),
+            leaders = listOf("first"), directionNames = mapOf("first" to "增长方向"),
+            manager = choice.manager, managerId = choice.shown)
+        val repository = object : AssistantRepository {
+            override val assistant = MutableStateFlow(snapshot)
+            override suspend fun refresh() = Unit
+        }
+        val management = object : AssistantManagement by testManagement(emptyList()) {
+            override suspend fun pinConversation(session: SessionKey, pinned: Boolean) {
+                if (!pinned) unpinned = session
+            }
+            override fun forManager(manager: String?): AssistantManagement = this
+        }
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Brief, reduceMotion = true) {
+                Box(Modifier.width(400.dp).height(1200.dp)) {
+                    AssistantSidebarContent(snapshot, repository, first.key, operations, demo = false,
+                        onOpen = {}, onAction = {}, onSettings = {}, onInbox = {}, onKnowledge = {}, onTodos = {},
+                        todoCount = 0, showTodos = false, inboxCount = 0, settingsCount = 0, settingsDot = false,
+                        settingsBadge = null, pages = emptyList(), onPage = {}, onRetired = {},
+                        management = management)
+                }
+            }
+        }
+        rule.onNodeWithTag("sidebar-pinned-heading").assertExists()
+        rule.onAllNodesWithTag("sidebar-directions-heading").assertCountEquals(0)
+        rule.onNodeWithTag("conversation-direction-mark-first", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("增长方向").performTouchInput { longClick() }
+        rule.onNodeWithText("方向归属…").assertExists()
+        rule.onNodeWithText("取消置顶").performClick()
+        rule.runOnIdle { assertEquals(first.key, unpinned) }
+        rule.onNodeWithTag("sidebar-all-chats").performClick()
+        rule.onNodeWithTag("sidebar-all-chats-directions-filter").performClick()
+        rule.onNodeWithTag("sidebar-all-chats-directions-filter").assertExists()
     }
 
     @Test fun selectedConversationExposesSingleSelectedSemanticsAcrossStyles() {

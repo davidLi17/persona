@@ -392,6 +392,8 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
         }
         override suspend fun renameConversation(session: SessionKey, title: String) = source.renameConversation(names.raw(session), title)
         override suspend fun makeDirection(session: SessionKey) = source.makeDirection(names.raw(session))
+        override suspend fun pinConversation(session: SessionKey, pinned: Boolean) = source.pinConversation(names.raw(session), pinned)
+        override suspend fun fileSessionToDirection(session: SessionKey, direction: String?) = source.fileSessionToDirection(names.raw(session), direction)
         override suspend fun endDirection(session: SessionKey) = source.endDirection(names.raw(session))
         override suspend fun newMainConversation(carrySummary: Boolean, expect: String?) =
             source.newMainConversation(carrySummary, expect)
@@ -462,6 +464,10 @@ internal fun AssistantConversations.inGroup(names: GroupNames, scope: CoroutineS
                 snapshot.leaders, snapshot.directionNames,
                 directionTree = snapshot.directionTree?.mapMachines(names::machineId),
                 backgroundSupervisor = snapshot.backgroundSupervisor, recentTaskChats = snapshot.recentTaskChats,
+                conversationPinsOrthogonal = snapshot.conversationPinsOrthogonal,
+                pinnedConversations = snapshot.pinnedConversations.map { pin ->
+                    if (pin.machineId.isBlank()) pin else pin.copy(machineId = names.machineId(pin.machineId))
+                },
                 externalDirections = snapshot.externalDirections.mapValues { it.value.mapMachine(names::machineId) })
         }
         override val pinned = source.pinned.mapIn(scope) { keys -> keys.mapTo(LinkedHashSet(), names::key) }

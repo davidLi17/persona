@@ -335,4 +335,24 @@
     <string name="assistant_sidebar_more_collapse">その他のページを閉じる</string>
     <string name="assistant_recent_about">最近について</string>
     <string name="assistant_recent_help">最近使った順に表示します。メインチャット、固定したチャット、アーカイブ済みのチャット、スケジュール済みタスクやバックグラウンド作業のチャットは含みません。</string>
+    <string name="assistant_direction_membership_menu">方向設定…</string>
+    <string name="assistant_direction_membership_title">方向設定</string>
+    <string name="assistant_direction_assign_standalone">独立したチャット</string>
+    <string name="assistant_direction_assign_standalone_desc">方向にもせず、どの方向にも属さない通常のチャットとして扱います。</string>
+    <string name="assistant_direction_assign_filed">既存の方向にまとめる</string>
+    <string name="assistant_direction_assign_filed_desc">既存の方向の下に整理し、自動アーカイブを防ぎます。</string>
+    <string name="assistant_direction_assign_search">方向を絞り込む</string>
+    <string name="assistant_direction_assign_direction">独立した方向にする</string>
+    <string name="assistant_direction_assign_direction_desc">このチャットを方向にし、独自のタスクと関連セッションを追跡します。</string>
+    <string name="assistant_direction_assign_direction_confirm_detail">方向にすると、このチャットが始めたタスクを単独で追跡し、既定でピン留めされます。方向を終了せずにいつでもピン留めを外せます。</string>
+    <string name="assistant_direction_assign_active_title">現在の方向</string>
+    <string name="assistant_direction_assign_active_desc">配下のタスクと関連セッションを監督しています。ピン留めの有無は方向に影響しません。</string>
+    <string name="assistant_direction_assign_end_confirm_detail">このチャットは方向ではなくなります。進行中のタスクはメインチャットの監督への引き継ぎを試みます。終了や削除はされず、現在のピン留め状態も維持されます。</string>
+    <string name="assistant_direction_none_available">進行中の方向はありません</string>
+    <string name="assistant_pinned_chats">ピン留め</string>
+    <string name="assistant_pin_chat">ピン留め</string>
+    <string name="assistant_unpin_chat">ピン留めを解除</string>
+    <string name="assistant_make_leader_confirm">方向に設定</string>
+    <string name="assistant_end_leader_confirm">方向を終了</string>
+    <string name="assistant_directions_only">方向</string>
 </resources>

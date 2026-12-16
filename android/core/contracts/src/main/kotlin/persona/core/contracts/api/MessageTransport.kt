@@ -28,6 +28,7 @@ data class MessageRequest(
     val applySwitch: Boolean = false,
     /** External provenance ([MessageVia]); null for the user's typed words. Restored and retried per message. */
     val via: String? = null,
+    val steer: Boolean? = null,
 ) {
     val headers: Map<String, String> get() = ProtocolCompatibility.operationHeaders(opId) + ("X-Persona-Features" to AgentMessageHoldFeature)
 }
@@ -54,6 +55,7 @@ sealed interface MessageTransportResult {
 interface MessageTransport {
     /** True only after the connection's initial catch-up has completed. */
     val readyToSend: StateFlow<Boolean>
+    fun supportsSteer(machineId: String): Boolean = false
     val supportsClientOps: Boolean
     /** Emits false as soon as the connection can no longer hold queued messages in a reconnect or connect send grace. */
     val canHoldInSendGrace: StateFlow<Boolean> get() = AlwaysFalseSendGrace

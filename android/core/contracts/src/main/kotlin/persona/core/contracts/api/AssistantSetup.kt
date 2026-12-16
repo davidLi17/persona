@@ -24,6 +24,12 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.serializer
 
+@Serializable
+data class ConversationPin(
+    @SerialName("conversation_id") val conversationId: String,
+    @SerialName("machine_id") val machineId: String = "",
+)
+
 /**
  * GET /api/v1/assistant without the conversations: which machine the assistant runs on, with which launcher, in
  * which directory, and what it is told about the user (docs/protocol/protocol.md, docs/assistant/assistant.md).
@@ -144,6 +150,10 @@ data class AssistantConfig(
      */
     @Serializable(with = StrictOptionalBooleanSerializer::class)
     @SerialName("agents_highlights") val agentsHighlights: Boolean? = null,
+    @SerialName("conversation_pins_supported") val conversationPinsSupported: Boolean = false,
+    @SerialName("conversation_pins_orthogonal") val conversationPinsOrthogonal: Boolean = false,
+    @SerialName("pinned_conversations") val pinnedConversations: List<ConversationPin> = emptyList(),
+    @SerialName("follow_up_mode") val followUpMode: String? = null,
     /**
      * Background curation of durable knowledge points by topic (`kb_topics` on `GET` / `PUT /api/v1/assistant`,
      * docs/assistant/knowledge.md "Topics"): on by default; null from an older hub that omits it.
@@ -265,6 +275,7 @@ data class AssistantConfigUpdate(
     @SerialName("expected_timeline_highlights") val expectedTimelineHighlights: Boolean? = null,
     /** Agents Highlights tab toggle (`agents_highlights`, #18803); null leaves the setting unchanged. */
     @SerialName("agents_highlights") val agentsHighlights: Boolean? = null,
+    @SerialName("follow_up_mode") val followUpMode: String? = null,
     /** Optimistic-lock expected current value for `agents_highlights`; serialized only when non-null. */
     @SerialName("expected_agents_highlights") val expectedAgentsHighlights: Boolean? = null,
     /** Background knowledge-point topic curation (`kb_topics`); null leaves the setting unchanged. */

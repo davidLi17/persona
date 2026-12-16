@@ -255,6 +255,16 @@ class ForwardTest {
         recents.mapNotNull { id -> (agents + conversations).firstOrNull { it.sessionId == id }?.key }, main, machines, query,
         online = { id -> machines.firstOrNull { it.id == id }?.online == true }, title = { it.title })
 
+    @Test fun pinnedDirectionsAndChatsFollowRecentsWithoutDuplicates() {
+        val direction = conversations.first().copy(sessionId = "dir")
+        val notes = conversations.first().key
+        val result = ForwardTargets.sections(agents, conversations + direction, here, listOf(notes), main, machines,
+            "", { true }, { it.title }, pinned = listOf(direction.key, notes, main))
+        assertEquals(ForwardTargets.Kind.Recent, result.first().kind)
+        assertEquals(ForwardTargets.Kind.Pinned, result[1].kind)
+        assertEquals(listOf("dir"), result[1].sessions.map { it.sessionId })
+    }
+
     @Test fun theListIsRecentThenEachComputersLiveAgents() {
         val s = sections()
         assertEquals(listOf("MacBook Pro", "Mac Studio"), s.map { it.title })

@@ -287,7 +287,7 @@ object ForwardTargets {
     /** Recent targets shown at most. */
     const val RECENT_LIMIT = 5
 
-    enum class Kind { Recent, Machine, Results }
+    enum class Kind { Recent, Pinned, Machine, Results }
 
     data class Section(val id: String, val kind: Kind, val title: String, val sessions: List<Session>)
 
@@ -316,7 +316,8 @@ object ForwardTargets {
      * [agents] are the Agents list's sessions, [conversations] Persona's.
      */
     fun sections(agents: List<Session>, conversations: List<Session>, from: SessionKey, recents: List<SessionKey>, main: SessionKey?,
-        machines: List<Machine>, query: String, online: (String) -> Boolean, title: (Session) -> String): List<Section> {
+        machines: List<Machine>, query: String, online: (String) -> Boolean, title: (Session) -> String,
+        pinned: List<SessionKey> = emptyList()): List<Section> {
         val name: (String) -> String = { id -> machines.firstOrNull { it.id == id }?.displayName ?: id }
         val seen = HashSet<SessionKey>()
         val all = (agents.filterNot { it.assistant } + conversations.map { it.copy(assistant = true) }).filter { seen.add(it.key) }
@@ -334,6 +335,10 @@ object ForwardTargets {
         val recent = recents.mapNotNull { byKey[it] }.filter { it.key != main && takes(it, from, ended = false, online) }.take(RECENT_LIMIT)
         if (recent.isNotEmpty()) out += Section("recent", Kind.Recent, "", recent)
         val shown = recent.map { it.key }.toSet()
+        val pins = pinned.distinct().mapNotNull { byKey[it] }.filter {
+            it.assistant && it.key != main && it.key !in shown && takes(it, from, ended = false, online)
+        }
+        if (pins.isNotEmpty()) out += Section("pinned", Kind.Pinned, "", pins)
         val rest = all.filter { !it.assistant && it.key !in shown && takes(it, from, ended = false, online) }
         for (m in machines) {
             val rows = rest.filter { it.machineId == m.id }.sortedWith(latest)

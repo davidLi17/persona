@@ -103,6 +103,11 @@ class RealAssistantRepository(
             integrationsV2 = data.strictBooleanOrNull("integrations_v2"),
             todosV2 = data.strictBooleanOrNull("todos_v2"),
             timelineHighlights = data.strictBooleanOrNull("timeline_highlights"),
+            conversationPinsOrthogonal = data.supportsOrthogonalPins(),
+            pinnedConversations = data.array("pinned_conversations").mapNotNull { raw ->
+                val pin = raw as? JsonObject ?: return@mapNotNull null
+                persona.core.contracts.api.ConversationPin(pin.string("conversation_id"), pin.string("machine_id"))
+            },
             agentsHighlights = data.strictBooleanOrNull("agents_highlights"),
         )
     }
@@ -215,6 +220,7 @@ class RealAssistantRepository(
         scope.launch {
             events.collect { event ->
                 when (event) {
+                    persona.core.contracts.AssistantSettingsEvent -> detailRefreshes.trySend(Unit)
                     DirectionsEvent, is Hello -> {
                         refreshDirections()
                         if (event is Hello) detailRefreshes.trySend(Unit)
@@ -461,6 +467,8 @@ class RealAssistantRepository(
                 integrationsV2 = config.integrationsV2,
                 todosV2 = config.todosV2,
                 timelineHighlights = config.timelineHighlights,
+                conversationPinsOrthogonal = config.conversationPinsSupported && config.conversationPinsOrthogonal,
+                pinnedConversations = config.pinnedConversations,
                 agentsHighlights = config.agentsHighlights,
             )
             cached[key] = updated
@@ -691,7 +699,10 @@ private const val DIRECTION_CACHE = "_persona_direction_cache"
 
 /** The drawer's direction metadata inside the existing assistant snapshot; absent from older cache files and wire answers. */
 private fun withDirectionCache(data: JsonObject, snapshot: AssistantSnapshot): JsonObject = buildJsonObject {
-    data.forEach { (key, value) -> put(key, value) }
+    // Only a live profile authorizes the new layout after a reconnect to a different hub version.
+    data.forEach { (key, value) ->
+        if (key != "conversation_pins_supported" && key != "conversation_pins_orthogonal") put(key, value)
+    }
     put(DIRECTION_CACHE, buildJsonObject {
         put("order", JsonArray(snapshot.leaders.map(::JsonPrimitive)))
         put("names", buildJsonObject { snapshot.directionNames.forEach { (id, name) -> put(id, name) } })
@@ -803,6 +814,9 @@ internal fun JsonObject.optional(key: String): String? = string(key).takeIf { it
 internal fun JsonObject.array(key: String): JsonArray = this[key] as? JsonArray ?: JsonArray(emptyList())
 internal fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 internal fun JsonObject.flag(key: String): Boolean = (this[key] as? JsonPrimitive)?.booleanOrNull == true
+internal fun JsonObject.supportsOrthogonalPins(): Boolean =
+    strictBooleanOrNull("conversation_pins_supported") == true && strictBooleanOrNull("conversation_pins_orthogonal") == true
+
 internal fun JsonObject.strictBooleanOrNull(key: String): Boolean? =
     (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
 internal fun JsonObject.number(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
